@@ -1,0 +1,314 @@
+// Cortex web client. No build step, no dependencies. It uses the same operations an agent uses
+// (see /llms.txt): JSON calls plus one event stream per open session.
+const $app = document.getElementById('app');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(3)) { if (kid == null || kid === false) continue; el.append(kid.nodeType ? kid : document.createTextNode(String(kid))); }
+  return el;
+}
+
+// ---- state -------------------------------------------------------------------------------------
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
+const state = { token: store.get('cortex.token') || '', info: null, agents: [], sessions: [], permissions: [], online: true, timeline: null };
+if (location.hash.startsWith('#token=')) {
+  state.token = decodeURIComponent(location.hash.slice(7)); store.set('cortex.token', state.token);
+  history.replaceState(null, '', location.pathname);
+}
+const theme = store.get('cortex.theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+document.documentElement.dataset.theme = theme;
+
+async function api(method, path, body) {
+  const res = await fetch(path, { method, headers: { authorization: `Bearer ${state.token}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { const e = new Error(data.error?.message || `The host answered ${res.status}.`); e.fix = data.error?.fix; e.status = res.status; throw e; }
+  return data;
+}
+async function* sse(path, signal) {
+  const res = await fetch(path, { headers: { authorization: `Bearer ${state.token}`, accept: 'text/event-stream' }, signal });
+  if (!res.ok) throw new Error(`stream ${res.status}`);
+  const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const block = buf.slice(0, i); buf = buf.slice(i + 2);
+      const data = block.split('\n').filter((l) => l.startsWith('data: ')).map((l) => l.slice(6)).join('\n');
+      if (data) yield JSON.parse(data);
+      else if (block.startsWith(': ready')) yield { type: '_ready' };
+    }
+  }
+}
+/** Follow a stream for as long as the page lives, reconnecting from where it stopped. */
+function follow(pathFn, onEvent) {
+  const ctl = new AbortController(); let stopped = false;
+  (async () => {
+    let delay = 500;
+    while (!stopped) {
+      try { for await (const ev of sse(pathFn(), ctl.signal)) { delay = 500; setOnline(true); onEvent(ev); } }
+      catch { if (stopped) return; setOnline(false); }
+      await sleep(delay); delay = Math.min(delay * 2, 8000);
+    }
+  })();
+  return () => { stopped = true; ctl.abort(); };
+}
+function setOnline(v) { if (state.online !== v) { state.online = v; renderSide(); } }
+
+// ---- small renderers ---------------------------------------------------------------------------
+const ago = (iso) => { const s = Math.max(0, (Date.now() - new Date(iso)) / 1000); return s < 60 ? 'now' : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`; };
+const folder = (p) => (p || '').split('/').filter(Boolean).pop() || '/';
+const dotClass = (s) => (s.state === 'running' ? 'running' : s.state === 'waiting' ? 'waiting' : s.last_turn === 'failed' ? 'failed' : s.last_turn === 'completed' ? 'ok' : '');
+const stateWord = (s) => (s.state === 'running' ? 'Working' : s.state === 'waiting' ? 'Needs you' : s.state === 'closed' ? 'Closed' : s.last_turn === 'failed' ? 'Stopped with an error' : 'Ready');
+/** Markdown, lightly: fenced code, inline code, bold, links. Everything else is shown as written. */
+function md(text) {
+  const out = [];
+  String(text).split(/```/).forEach((part, i) => {
+    if (i % 2) { out.push(h('pre', null, h('code', null, part.replace(/^[\w-]*\n/, '')))); return; }
+    const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/g; let last = 0, m;
+    while ((m = re.exec(part))) {
+      if (m.index > last) out.push(part.slice(last, m.index));
+      const t = m[0];
+      if (t[0] === '`') out.push(h('code', null, t.slice(1, -1)));
+      else if (t[0] === '*') out.push(h('b', null, t.slice(2, -2)));
+      else { const mm = /\[([^\]]+)\]\(([^)]+)\)/.exec(t); out.push(h('a', { href: mm[2], target: '_blank', rel: 'noopener noreferrer' }, mm[1])); }
+      last = m.index + t.length;
+    }
+    if (last < part.length) out.push(part.slice(last));
+  });
+  return out;
+}
+function toast(err) {
+  const el = h('div', { class: 'card fail', role: 'alert' }, h('h3', null, err.message || String(err)), err.fix ? h('p', null, err.fix) : null);
+  document.querySelector('.mainpane .scroll')?.prepend(el); setTimeout(() => el.remove(), 9000);
+}
+async function decide(id, decision, btn) {
+  if (btn) btn.disabled = true;
+  try { await api('POST', `/v1/permissions/${id}`, { decision }); await refresh(); } catch (e) { toast(e); if (btn) btn.disabled = false; }
+}
+function permCard(p, withContext) {
+  const input = p.input == null ? '' : typeof p.input === 'string' ? p.input : JSON.stringify(p.input, null, 2);
+  return h('div', { class: 'card need', 'data-perm': p.id },
+    h('h3', null, p.title),
+    withContext ? h('p', null, `${p.agent} in ${folder(p.cwd)} wants to ${p.kind === 'edit' ? 'change a file' : p.kind === 'execute' ? 'run a command' : 'do this'}.`) : null,
+    input && input !== '{}' ? h('pre', null, input) : null,
+    h('div', { class: 'acts' },
+      h('button', { class: 'btn primary', onclick: (e) => decide(p.id, 'allow', e.currentTarget) }, 'Allow'),
+      h('button', { class: 'btn', onclick: (e) => decide(p.id, 'allow_session', e.currentTarget) }, 'Allow for this session'),
+      h('button', { class: 'btn danger', onclick: (e) => decide(p.id, 'deny', e.currentTarget) }, 'Deny')));
+}
+
+// ---- the session timeline ----------------------------------------------------------------------
+class Timeline {
+  constructor(id, root, onBusy) {
+    this.id = id; this.root = root; this.onBusy = onBusy; this.after = 0; this.tools = new Map(); this.live = null;
+    this.stop = follow(() => `/v1/sessions/${id}/events?after=${this.after}`, (ev) => this.apply(ev));
+  }
+  add(el) {
+    const box = this.root.parentElement; const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+    this.root.append(el); if (stick) box.scrollTop = box.scrollHeight;
+  }
+  endLive() { if (this.live) { this.live.remove(); this.live = null; } }
+  apply(ev) {
+    if (ev.type === '_ready') return;
+    if (!ev.ephemeral) { if (ev.seq <= this.after) return; this.after = ev.seq; }
+    const d = ev.data || {};
+    switch (ev.type) {
+      case 'turn.started': this.add(h('div', { class: 'msg user' }, d.text)); this.onBusy(true); break;
+      case 'message.delta':
+        if (!this.live) { this.live = h('div', { class: 'msg agent live', 'aria-live': 'polite' }); this.add(this.live); }
+        if (d.snapshot) this.live.textContent = d.text; else this.live.append(d.text);
+        this.root.parentElement.scrollTop = this.root.parentElement.scrollHeight;
+        break;
+      case 'message.completed': this.endLive(); this.add(h('div', { class: 'msg agent' }, md(d.text))); break;
+      case 'tool.started': {
+        this.endLive();
+        const out = h('pre', null, 'Running…');
+        const el = h('details', { class: 'tool' }, h('summary', null, h('span', { class: 'kind' }, d.kind), d.title), out);
+        this.tools.set(d.id, { el, out }); this.add(el); break;
+      }
+      case 'tool.completed': { const t = this.tools.get(d.id); if (t) { t.el.classList.add(d.status); t.out.textContent = d.output || '(no output)'; } break; }
+      case 'permission.requested': this.endLive(); this.add(permCard(d, false)); break;
+      case 'permission.resolved': {
+        const card = this.root.querySelector(`[data-perm="${d.id}"]`);
+        if (card) { card.classList.remove('need'); card.querySelector('.acts')?.replaceWith(h('p', null, d.decision === 'deny' ? 'Denied.' : d.decision === 'cancelled' ? `Cancelled. ${d.note || ''}` : d.decision === 'allow_session' ? 'Allowed for this session.' : 'Allowed.')); }
+        break;
+      }
+      case 'permission.auto': this.add(h('div', { class: 'note' }, `Allowed without asking: ${d.title} (${d.rule}).`)); break;
+      case 'plan.updated': this.add(h('div', { class: 'card' }, h('h3', null, 'Plan'), d.entries.map((e) => h('p', null, `${e.status === 'completed' ? '✓' : e.status === 'in_progress' ? '→' : '·'} ${e.content}`)))); break;
+      case 'turn.completed': this.endLive(); this.onBusy(false); break;
+      case 'turn.failed': this.endLive(); this.add(h('div', { class: 'card fail' }, h('h3', null, d.message), h('p', null, d.fix))); this.onBusy(false); break;
+      case 'session.closed': this.add(h('div', { class: 'note' }, 'This session is closed. Its log stays on the host.')); this.onBusy(false); break;
+    }
+  }
+}
+
+// ---- screens -----------------------------------------------------------------------------------
+const route = () => { const [, a, b] = location.hash.split('/'); return { name: a || 'home', id: b }; };
+let side, main;
+
+function renderSide() {
+  if (!side) return;
+  const r = route();
+  const row = (s) => h('button', { class: `row${r.name === 's' && r.id === s.id ? ' on' : ''}`, onclick: () => { location.hash = `#/s/${s.id}`; } },
+    h('span', { class: `dot ${dotClass(s)}`, title: stateWord(s) }),
+    h('span', { class: 'main' }, h('span', { class: 'title' }, s.title), h('span', { class: 'meta' }, `${s.agent_label}${s.model ? ` · ${s.model}` : ''} · ${folder(s.cwd)} · ${ago(s.updated_at)}`), s.last_message ? h('span', { class: 'snip' }, s.last_message) : null));
+  const open = state.sessions.filter((s) => s.state !== 'closed');
+  const working = open.filter((s) => s.state === 'running' || s.state === 'waiting');
+  const rest = open.filter((s) => !working.includes(s));
+  document.title = state.permissions.length ? `(${state.permissions.length}) Cortex` : 'Cortex';
+  side.replaceChildren(
+    h('header', { class: 'bar' },
+      h('h1', null, 'Cortex', h('span', { class: 'sub' }, state.online ? `${state.info?.machine || 'this host'} · ${state.info?.agents_ready?.length || 0} agents ready` : 'Reconnecting to the host…')),
+      h('button', { class: 'btn quiet', 'aria-label': 'Switch between light and dark', onclick: () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; store.set('cortex.theme', t); } }, 'Theme'),
+      h('button', { class: 'btn primary', onclick: () => { location.hash = '#/new'; } }, 'New')),
+    h('div', { class: 'scroll' },
+      state.permissions.length ? [h('div', { class: 'label' }, 'Needs you'), state.permissions.map((p) => permCard(p, true))] : null,
+      working.length ? [h('div', { class: 'label' }, 'Working'), working.map(row)] : null,
+      rest.length ? [h('div', { class: 'label' }, 'Sessions'), rest.map(row)] : null,
+      !open.length ? h('div', { class: 'empty' }, h('h2', null, 'No sessions yet'), h('p', null, 'Start an agent in a folder on this machine. It keeps working when you close this tab.'), h('button', { class: 'btn primary', onclick: () => { location.hash = '#/new'; } }, 'Start a session')) : null));
+}
+
+function renderSession(id) {
+  const s = state.sessions.find((x) => x.id === id);
+  const timeline = h('div', { class: 'timeline' });
+  const text = h('textarea', { rows: 1, placeholder: 'Message the agent', 'aria-label': 'Message the agent' });
+  const send = h('button', { class: 'btn primary' }, 'Send');
+  const stopBtn = h('button', { class: 'btn danger hide' }, 'Stop');
+  const busy = (v) => { send.classList.toggle('hide', v); stopBtn.classList.toggle('hide', !v); };
+  const submit = async () => {
+    const value = text.value.trim(); if (!value) return;
+    send.disabled = true;
+    try { await api('POST', `/v1/sessions/${id}/turns`, { text: value }); text.value = ''; } catch (e) { toast(e); }
+    send.disabled = false;
+  };
+  send.addEventListener('click', submit);
+  text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(min-width: 900px)').matches) { e.preventDefault(); submit(); } });
+  stopBtn.addEventListener('click', () => api('POST', `/v1/sessions/${id}/interrupt`).catch(toast));
+  main.replaceChildren(
+    h('header', { class: 'bar' },
+      h('button', { class: 'btn quiet only-phone', 'aria-label': 'Back to sessions', onclick: () => { location.hash = '#/'; } }, '‹ Back'),
+      h('h1', null, s?.title || 'Session', h('span', { class: 'sub' }, s ? `${s.agent_label}${s.model ? ` · ${s.model}` : ''} · mode ${s.mode} · ${s.cwd}` : id)),
+      h('button', { class: 'btn quiet', onclick: async () => { if (confirm('Close this session? The agent process stops. The log stays on the host.')) { await api('DELETE', `/v1/sessions/${id}`).catch(toast); location.hash = '#/'; refresh(); } } }, 'Close')),
+    h('div', { class: 'scroll' }, timeline),
+    h('div', { class: 'composer' }, text, send, stopBtn));
+  state.timeline?.stop();
+  state.timeline = new Timeline(id, timeline, busy);
+  busy(s?.state === 'running' || s?.state === 'waiting');
+}
+
+function renderNew() {
+  const recent = [...new Set(state.sessions.map((s) => s.cwd))].slice(0, 12);
+  const ready = state.agents.filter((a) => a.runs !== 'test' || a.available);
+  const pick = (a, type) => h('label', { class: 'pick' }, h('input', { type, name: 'agent', value: a.id, disabled: !a.available }), h('b', null, a.label), h('span', null, a.available ? (a.runs === 'local' ? 'Stays on this machine' : a.runs === 'test' ? 'Scripted test agent' : `Your ${a.vendor} login`) : 'Not installed here'));
+  const modes = [['ask', 'Ask', 'Every edit and command waits for you.'], ['edits', 'Edits', 'File edits go ahead. Commands wait for you.'], ['full', 'Full', 'Nothing waits for you.']];
+  const modeHelp = h('p', { class: 'note' }, modes[0][2]);
+  const modeSel = h('select', { name: 'mode', 'aria-label': 'Approval mode', onchange: (e) => { modeHelp.textContent = modes.find((m) => m[0] === e.target.value)[2]; } }, modes.map((m) => h('option', { value: m[0] }, m[1])));
+  const model = h('select', { name: 'model' }, h('option', { value: '' }, 'Agent default'));
+  const agentsBox = h('div', { class: 'picks' });
+  const raceBox = h('input', { type: 'checkbox', name: 'race' });
+  const drawAgents = () => agentsBox.replaceChildren(...ready.map((a) => pick(a, raceBox.checked ? 'checkbox' : 'radio')));
+  raceBox.addEventListener('change', drawAgents); drawAgents();
+  agentsBox.addEventListener('change', () => {
+    const chosen = state.agents.find((a) => a.id === agentsBox.querySelector('input:checked')?.value);
+    model.replaceChildren(h('option', { value: '' }, chosen?.needs_model ? 'Largest installed model' : 'Agent default'), ...(chosen?.models || []).map((m) => h('option', { value: m }, m)));
+  });
+  const form = h('form', { class: 'form', onsubmit: async (e) => {
+    e.preventDefault();
+    const f = new FormData(form); const agents = f.getAll('agent');
+    const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
+    try {
+      if (!agents.length) throw new Error('Pick an agent first.');
+      if (raceBox.checked) {
+        const race = await api('POST', '/v1/races', { prompt: f.get('prompt'), cwd: f.get('cwd'), agents, mode: f.get('mode') });
+        await refresh(); location.hash = `#/race/${race.id}`;
+      } else {
+        const s = await api('POST', '/v1/sessions', { agent: agents[0], cwd: f.get('cwd'), prompt: f.get('prompt'), mode: f.get('mode'), model: f.get('model') || undefined });
+        await refresh(); location.hash = `#/s/${s.id}`;
+      }
+    } catch (err) { toast(err); btn.disabled = false; }
+  } },
+    h('div', { class: 'label' }, 'Agent'), agentsBox,
+    h('label', null, h('span', null, h('span', null, 'Send the same task to several agents and compare '), raceBox)),
+    h('label', null, 'Folder on this machine', h('input', { type: 'text', name: 'cwd', required: true, placeholder: '/Users/you/project', list: 'recent', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', value: recent[0] || '' }), h('datalist', { id: 'recent' }, recent.map((d) => h('option', { value: d })))),
+    h('label', null, 'Model', model),
+    h('label', null, 'Approvals', modeSel), modeHelp,
+    h('label', null, 'Task', h('textarea', { name: 'prompt', required: true, placeholder: 'What should the agent do?' })),
+    h('button', { class: 'btn primary', type: 'submit' }, 'Start'));
+  main.replaceChildren(
+    h('header', { class: 'bar' }, h('button', { class: 'btn quiet only-phone', onclick: () => { location.hash = '#/'; } }, '‹ Back'), h('h1', null, 'New session')),
+    h('div', { class: 'scroll' }, form));
+}
+
+async function renderRace(id) {
+  const box = h('div', { class: 'race' });
+  main.replaceChildren(h('header', { class: 'bar' }, h('button', { class: 'btn quiet only-phone', onclick: () => { location.hash = '#/'; } }, '‹ Back'), h('h1', null, 'Race')), h('div', { class: 'scroll' }, box));
+  const draw = async () => {
+    if (route().name !== 'race' || route().id !== id) return;
+    try {
+      const race = await api('GET', `/v1/races/${id}`);
+      box.replaceChildren(...race.sessions.map((s) => h('div', { class: 'card' },
+        h('h3', null, h('span', { class: `dot ${dotClass(s)}` }), ` ${s.agent_label}${s.model ? ` · ${s.model}` : ''}`),
+        h('p', null, `${stateWord(s)} · ${s.usage.input_tokens + s.usage.output_tokens} tokens${s.usage.cost_usd ? ` · $${s.usage.cost_usd.toFixed(4)}` : ''}`),
+        h('div', { class: 'msg' }, s.last_message ? md(s.last_message) : s.last_error ? s.last_error.message : 'No answer yet.'),
+        h('div', { class: 'acts' }, h('button', { class: 'btn', onclick: () => { location.hash = `#/s/${s.id}`; } }, 'Open')))));
+      if (!race.done) setTimeout(draw, 1500);
+    } catch (e) { toast(e); }
+  };
+  draw();
+}
+
+function renderMain() {
+  const r = route();
+  $app.classList.toggle('detail', r.name !== 'home');
+  if (r.name !== 's') { state.timeline?.stop(); state.timeline = null; }
+  if (r.name === 's') renderSession(r.id);
+  else if (r.name === 'new') renderNew();
+  else if (r.name === 'race') renderRace(r.id);
+  else main.replaceChildren(h('div', { class: 'empty' }, h('h2', null, 'Pick a session, or start one'), h('p', null, 'Agents run on this machine under your own logins. Local models stay on it.')));
+  renderSide();
+}
+
+let refreshing = null;
+function refresh() {
+  refreshing ||= (async () => {
+    try {
+      const [info, sessions, perms] = await Promise.all([api('GET', '/v1'), api('GET', '/v1/sessions'), api('GET', '/v1/permissions')]);
+      state.info = info; state.sessions = sessions.sessions; state.permissions = perms.permissions;
+      renderSide();
+    } finally { refreshing = null; }
+  })();
+  return refreshing;
+}
+
+function askToken(message) {
+  const input = h('input', { type: 'text', name: 'token', required: true, autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', 'aria-label': 'Host token' });
+  $app.replaceChildren(h('form', { class: 'form scroll', onsubmit: (e) => { e.preventDefault(); state.token = input.value.trim(); store.set('cortex.token', state.token); boot(); } },
+    h('div', { class: 'empty' }, h('h2', null, 'Connect to this host'), h('p', null, message || 'Paste the host token. On the host machine, run `cortex-host url` and open the address it prints, or run `cortex-host token`.')),
+    h('label', null, 'Host token', input), h('button', { class: 'btn primary', type: 'submit' }, 'Connect')));
+}
+
+async function boot() {
+  if (!state.token) return askToken();
+  try { state.info = await api('GET', '/v1'); } catch (e) { return askToken(e.status === 401 ? 'That token was not accepted. Run `cortex-host token` on the host machine and paste it here.' : `${e.message} ${e.fix || ''}`); }
+  side = h('aside', { class: 'pane side' }); main = h('main', { class: 'pane mainpane' });
+  $app.replaceChildren(side, main);
+  state.agents = (await api('GET', '/v1/agents')).agents;
+  await refresh(); renderMain();
+  addEventListener('hashchange', renderMain);
+  let timer = null;
+  follow(() => '/v1/events', (ev) => {
+    if (ev.type === '_ready') { refresh(); return; }
+    if (ev.type === 'permission.requested' && document.hidden && 'Notification' in window && Notification.permission === 'granted') new Notification('An agent needs you', { body: ev.data.title });
+    clearTimeout(timer); timer = setTimeout(refresh, 120);
+  });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+boot();
