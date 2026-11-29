@@ -25,10 +25,25 @@ export function buildAdapters(config = {}) {
 }
 
 let cache = null;
-/** What is installed and reachable on this machine right now. Cached briefly: detection spawns CLIs. */
-export async function detectAgents(adapters, config = {}, { fresh = false } = {}) {
-  if (cache && !fresh && Date.now() - cache.at < 30_000 && cache.adapters === adapters) return cache.list;
-  const list = await Promise.all([...adapters.values()].map(async (a) => {
+let pending = null;
+/**
+ * What is installed and reachable on this machine right now. Detection spawns CLIs, so the last
+ * answer is served at once and refreshed behind it when older than 30 seconds. `fresh` waits.
+ */
+export function detectAgents(adapters, config = {}, { fresh = false } = {}) {
+  const mine = cache && cache.adapters === adapters ? cache : null;
+  const stale = !mine || Date.now() - mine.at >= 30_000;
+  if ((stale || fresh) && !pending) {
+    pending = scan(adapters, config)
+      .then((list) => { cache = { at: Date.now(), list, adapters }; return list; })
+      .finally(() => { pending = null; });
+    pending.catch(() => {});
+  }
+  return mine && !fresh ? Promise.resolve(mine.list) : pending;
+}
+
+async function scan(adapters, config) {
+  return Promise.all([...adapters.values()].map(async (a) => {
     let found = null;
     try { found = await a.detect(config.agents?.[a.id] || {}); } catch { /* treated as not available */ }
     return {
@@ -36,6 +51,4 @@ export async function detectAgents(adapters, config = {}, { fresh = false } = {}
       available: Boolean(found), version: found?.version || null, models: found?.models || [], needs_model: Boolean(a.needs_model),
     };
   }));
-  cache = { at: Date.now(), list, adapters };
-  return list;
 }

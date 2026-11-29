@@ -1,7 +1,7 @@
 // The hub owns sessions, turns, approvals and the event log. Every surface (HTTP, the browser,
 // the phone, the CLI, MCP) goes through these methods, so they cannot disagree.
 import { EventEmitter } from 'node:events';
-import { realpathSync, statSync, mkdirSync, existsSync } from 'node:fs';
+import { realpathSync, statSync, mkdirSync } from 'node:fs';
 import { resolve as resolvePath, basename, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { ApiError, newId, now, clip } from './util.js';

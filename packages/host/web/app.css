@@ -54,6 +54,14 @@ pre code { background: none; padding: 0; }
 .tool .kind { font-family: var(--font-mono); font-size: var(--text-caption2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0 var(--space-2xs); flex: none; }
 .tool.failed { border-left-color: var(--danger); }
 .tool.completed { border-left-color: var(--success); }
+pre.cmd { color: var(--ink); }
+pre.diff span { display: block; }
+pre.diff .del { color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); }
+pre.diff .add { color: var(--success); background: color-mix(in srgb, var(--success) 10%, transparent); }
+pre.diff .more { color: var(--ink-muted); }
+.card .path { font-family: var(--font-mono); color: var(--ink); }
+.foot { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: center; padding: var(--space-xs) var(--space-md) calc(var(--space-xs) + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); font-size: var(--text-caption1); color: var(--ink-muted); }
+.foot a { color: var(--accent); min-height: var(--hit-floor); display: inline-flex; align-items: center; }
 .note { font-size: var(--text-footnote); color: var(--ink-muted); }
 .composer { display: flex; gap: var(--space-xs); align-items: flex-end; padding: var(--space-xs) var(--space-md) calc(var(--space-xs) + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--surface); }
 .composer textarea { flex: 1; min-height: var(--hit-touch); max-height: 40dvh; resize: none; padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-lg); border: 1px solid var(--border-strong); background: var(--bg); font-size: var(--text-callout); }
@@ -61,6 +69,11 @@ pre code { background: none; padding: 0; }
 .form label { font-size: var(--text-footnote); color: var(--ink-muted); display: flex; flex-direction: column; gap: var(--space-2xs); }
 .form input[type=text], .form textarea, .form select { min-height: var(--hit-touch); padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-md); border: 1px solid var(--border-strong); background: var(--surface); font-size: var(--text-callout); color: var(--ink); }
 .form textarea { min-height: 120px; resize: vertical; }
+.form label.check { flex-direction: row; align-items: center; gap: var(--space-sm); min-height: var(--hit-touch); color: var(--ink); font-size: var(--text-subheadline); cursor: pointer; }
+.form label.check input { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
+.form .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-sm); }
+.form .submit { position: sticky; bottom: calc(var(--space-lg) * -1); padding: var(--space-xs) 0 var(--space-lg); background: var(--bg); }
+.form .submit .btn { width: 100%; }
 .picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-xs); }
 .pick { position: relative; display: block; border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-sm); background: var(--surface); min-height: 64px; cursor: pointer; transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
 .pick input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }

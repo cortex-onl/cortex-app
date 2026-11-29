@@ -67,6 +67,8 @@ const ago = (iso) => { const s = Math.max(0, (Date.now() - new Date(iso)) / 1000
 const folder = (p) => (p || '').split('/').filter(Boolean).pop() || '/';
 const dotClass = (s) => (s.state === 'running' ? 'running' : s.state === 'waiting' ? 'waiting' : s.last_turn === 'failed' ? 'failed' : s.last_turn === 'completed' ? 'ok' : '');
 const stateWord = (s) => (s.state === 'running' ? 'Working' : s.state === 'waiting' ? 'Needs you' : s.state === 'closed' ? 'Closed' : s.last_turn === 'failed' ? 'Stopped with an error' : 'Ready');
+const modeWord = (m) => (m === 'full' ? 'nothing waits for you' : m === 'edits' ? 'commands wait for you' : 'edits and commands wait for you');
+const usageWord = (u) => { const n = (u?.input_tokens || 0) + (u?.output_tokens || 0); return n ? ` · ${n >= 1000 ? `${(n / 1000).toFixed(1)}k` : n} tokens${u.cost_usd ? ` · $${u.cost_usd.toFixed(2)}` : ''}` : ''; };
 /** Markdown, lightly: fenced code, inline code, bold, links. Everything else is shown as written. */
 function md(text) {
   const out = [];
@@ -93,12 +95,36 @@ async function decide(id, decision, btn) {
   if (btn) btn.disabled = true;
   try { await api('POST', `/v1/permissions/${id}`, { decision }); await refresh(); } catch (e) { toast(e); if (btn) btn.disabled = false; }
 }
+/** What the agent is asking to do, shown the way a person checks it: a command as a command, an edit as a diff. */
+function permBody(p) {
+  const i = p.input && typeof p.input === 'object' ? p.input : null;
+  const lines = (text, sign, cls, max = 14) => {
+    const all = String(text).split('\n'); const shown = all.slice(0, max).map((l) => h('span', { class: cls }, `${sign} ${l}\n`));
+    if (all.length > max) shown.push(h('span', { class: 'more' }, `  … ${all.length - max} more lines\n`));
+    return shown;
+  };
+  if (i && p.kind === 'execute' && (i.command || i.cmd)) {
+    const cmd = i.command || i.cmd;
+    return [h('pre', { class: 'cmd' }, `$ ${Array.isArray(cmd) ? cmd.join(' ') : cmd}`), i.description ? h('p', null, i.description) : null];
+  }
+  const path = i && (i.file_path || i.path || i.notebook_path);
+  if (i && p.kind === 'edit' && path) {
+    const body = [];
+    if (typeof i.old_string === 'string') body.push(...lines(i.old_string, '-', 'del'));
+    if (typeof i.new_string === 'string') body.push(...lines(i.new_string, '+', 'add'));
+    if (typeof i.content === 'string') body.push(...lines(i.content, '+', 'add'));
+    if (Array.isArray(i.edits)) i.edits.forEach((e) => { body.push(...lines(e.old_string ?? '', '-', 'del', 6), ...lines(e.new_string ?? '', '+', 'add', 6)); });
+    return [h('p', { class: 'path' }, path), body.length ? h('pre', { class: 'diff' }, body) : null];
+  }
+  const raw = p.input == null ? '' : typeof p.input === 'string' ? p.input : JSON.stringify(p.input, null, 2);
+  return raw && raw !== '{}' ? h('pre', null, raw) : null;
+}
 function permCard(p, withContext) {
-  const input = p.input == null ? '' : typeof p.input === 'string' ? p.input : JSON.stringify(p.input, null, 2);
-  return h('div', { class: 'card need', 'data-perm': p.id },
+  const what = p.kind === 'edit' ? 'change a file' : p.kind === 'execute' ? 'run a command' : p.kind === 'fetch' ? 'reach the network' : 'do this';
+  return h('div', { class: 'card need', 'data-perm': p.id, role: 'group', 'aria-label': `Approval: ${p.title}` },
     h('h3', null, p.title),
-    withContext ? h('p', null, `${p.agent} in ${folder(p.cwd)} wants to ${p.kind === 'edit' ? 'change a file' : p.kind === 'execute' ? 'run a command' : 'do this'}.`) : null,
-    input && input !== '{}' ? h('pre', null, input) : null,
+    withContext ? h('p', null, `${p.agent} in ${folder(p.cwd)} wants to ${what}.`) : null,
+    permBody(p),
     h('div', { class: 'acts' },
       h('button', { class: 'btn primary', onclick: (e) => decide(p.id, 'allow', e.currentTarget) }, 'Allow'),
       h('button', { class: 'btn', onclick: (e) => decide(p.id, 'allow_session', e.currentTarget) }, 'Allow for this session'),
@@ -168,12 +194,14 @@ function renderSide() {
     h('header', { class: 'bar' },
       h('h1', null, 'Cortex', h('span', { class: 'sub' }, state.online ? `${state.info?.machine || 'this host'} · ${state.info?.agents_ready?.length || 0} agents ready` : 'Reconnecting to the host…')),
       h('button', { class: 'btn quiet', 'aria-label': 'Switch between light and dark', onclick: () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; store.set('cortex.theme', t); } }, 'Theme'),
-      h('button', { class: 'btn primary', onclick: () => { location.hash = '#/new'; } }, 'New')),
+      'Notification' in window && Notification.permission === 'default' ? h('button', { class: 'btn quiet', title: 'Tell me when an agent needs an answer and this tab is hidden', onclick: () => Notification.requestPermission().then(renderSide) }, 'Alerts') : null,
+      h('button', { class: 'btn primary', title: 'New session (n)', onclick: () => { location.hash = '#/new'; } }, 'New')),
     h('div', { class: 'scroll' },
       state.permissions.length ? [h('div', { class: 'label' }, 'Needs you'), state.permissions.map((p) => permCard(p, true))] : null,
       working.length ? [h('div', { class: 'label' }, 'Working'), working.map(row)] : null,
       rest.length ? [h('div', { class: 'label' }, 'Sessions'), rest.map(row)] : null,
-      !open.length ? h('div', { class: 'empty' }, h('h2', null, 'No sessions yet'), h('p', null, 'Start an agent in a folder on this machine. It keeps working when you close this tab.'), h('button', { class: 'btn primary', onclick: () => { location.hash = '#/new'; } }, 'Start a session')) : null));
+      !open.length ? h('div', { class: 'empty' }, h('h2', null, 'No sessions yet'), h('p', null, 'Start an agent in a folder on this machine. It keeps working when you close this tab.'), h('button', { class: 'btn primary', onclick: () => { location.hash = '#/new'; } }, 'Start a session')) : null),
+    h('footer', { class: 'foot' }, h('span', null, 'Agents can drive this host too:'), h('a', { href: '/llms.txt', target: '_blank', rel: 'noopener' }, 'llms.txt'), h('a', { href: '/openapi.json', target: '_blank', rel: 'noopener' }, 'openapi.json')));
 }
 
 function renderSession(id) {
@@ -195,7 +223,7 @@ function renderSession(id) {
   main.replaceChildren(
     h('header', { class: 'bar' },
       h('button', { class: 'btn quiet only-phone', 'aria-label': 'Back to sessions', onclick: () => { location.hash = '#/'; } }, '‹ Back'),
-      h('h1', null, s?.title || 'Session', h('span', { class: 'sub' }, s ? `${s.agent_label}${s.model ? ` · ${s.model}` : ''} · mode ${s.mode} · ${s.cwd}` : id)),
+      h('h1', null, s?.title || 'Session', h('span', { class: 'sub' }, s ? `${s.agent_label}${s.model ? ` · ${s.model}` : ''} · ${modeWord(s.mode)} · ${s.cwd}${usageWord(s.usage)}` : id)),
       h('button', { class: 'btn quiet', onclick: async () => { if (confirm('Close this session? The agent process stops. The log stays on the host.')) { await api('DELETE', `/v1/sessions/${id}`).catch(toast); location.hash = '#/'; refresh(); } } }, 'Close')),
     h('div', { class: 'scroll' }, timeline),
     h('div', { class: 'composer' }, text, send, stopBtn));
@@ -214,7 +242,7 @@ function renderNew() {
   const model = h('select', { name: 'model' }, h('option', { value: '' }, 'Agent default'));
   const agentsBox = h('div', { class: 'picks' });
   const raceBox = h('input', { type: 'checkbox', name: 'race' });
-  const drawAgents = () => agentsBox.replaceChildren(...ready.map((a) => pick(a, raceBox.checked ? 'checkbox' : 'radio')));
+  const drawAgents = () => agentsBox.replaceChildren(...(ready.length ? ready.map((a) => pick(a, raceBox.checked ? 'checkbox' : 'radio')) : [h('p', { class: 'note' }, 'Looking for agents on this machine…')]));
   raceBox.addEventListener('change', drawAgents); drawAgents();
   agentsBox.addEventListener('change', () => {
     const chosen = state.agents.find((a) => a.id === agentsBox.querySelector('input:checked')?.value);
@@ -235,13 +263,12 @@ function renderNew() {
       }
     } catch (err) { toast(err); btn.disabled = false; }
   } },
+    h('label', null, 'Task', h('textarea', { name: 'prompt', required: true, autofocus: true, placeholder: 'What should the agent do?' })),
     h('div', { class: 'label' }, 'Agent'), agentsBox,
-    h('label', null, h('span', null, h('span', null, 'Send the same task to several agents and compare '), raceBox)),
+    h('label', { class: 'check' }, raceBox, h('span', null, 'Send the same task to several agents and compare the answers')),
     h('label', null, 'Folder on this machine', h('input', { type: 'text', name: 'cwd', required: true, placeholder: '/Users/you/project', list: 'recent', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', value: recent[0] || '' }), h('datalist', { id: 'recent' }, recent.map((d) => h('option', { value: d })))),
-    h('label', null, 'Model', model),
-    h('label', null, 'Approvals', modeSel), modeHelp,
-    h('label', null, 'Task', h('textarea', { name: 'prompt', required: true, placeholder: 'What should the agent do?' })),
-    h('button', { class: 'btn primary', type: 'submit' }, 'Start'));
+    h('div', { class: 'pair' }, h('label', null, 'Model', model), h('label', null, 'Approvals', modeSel)), modeHelp,
+    h('div', { class: 'submit' }, h('button', { class: 'btn primary', type: 'submit' }, 'Start')));
   main.replaceChildren(
     h('header', { class: 'bar' }, h('button', { class: 'btn quiet only-phone', onclick: () => { location.hash = '#/'; } }, '‹ Back'), h('h1', null, 'New session')),
     h('div', { class: 'scroll' }, form));
@@ -300,7 +327,7 @@ async function boot() {
   try { state.info = await api('GET', '/v1'); } catch (e) { return askToken(e.status === 401 ? 'That token was not accepted. Run `cortex-host token` on the host machine and paste it here.' : `${e.message} ${e.fix || ''}`); }
   side = h('aside', { class: 'pane side' }); main = h('main', { class: 'pane mainpane' });
   $app.replaceChildren(side, main);
-  state.agents = (await api('GET', '/v1/agents')).agents;
+  api('GET', '/v1/agents').then((r) => { state.agents = r.agents; if (route().name === 'new') renderMain(); }).catch(() => {});
   await refresh(); renderMain();
   addEventListener('hashchange', renderMain);
   let timer = null;
@@ -308,6 +335,18 @@ async function boot() {
     if (ev.type === '_ready') { refresh(); return; }
     if (ev.type === 'permission.requested' && document.hidden && 'Notification' in window && Notification.permission === 'granted') new Notification('An agent needs you', { body: ev.data.title });
     clearTimeout(timer); timer = setTimeout(refresh, 120);
+  });
+  addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) {
+      if (e.key === 'Escape') document.activeElement.blur();
+      return;
+    }
+    const open = state.sessions.filter((x) => x.state !== 'closed'); const at = open.findIndex((x) => x.id === route().id);
+    if (e.key === 'n') { e.preventDefault(); location.hash = '#/new'; }
+    else if (e.key === 'j' && open.length) location.hash = `#/s/${open[Math.min(open.length - 1, at + 1)].id}`;
+    else if (e.key === 'k' && open.length) location.hash = `#/s/${open[Math.max(0, at - 1)].id}`;
+    else if (e.key === '/') { e.preventDefault(); document.querySelector('.composer textarea, .form textarea')?.focus(); }
+    else if (e.key === 'Escape') location.hash = '#/';
   });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 }

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { Store } from './store.js';
 import { Hub } from './hub.js';
-import { buildAdapters } from './agents/index.js';
+import { buildAdapters, detectAgents } from './agents/index.js';
 import { OPS, bindOps } from './ops.js';
 import { llmsTxt, openapi } from './docs.js';
 import { ApiError, validate } from './util.js';
@@ -34,6 +34,7 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
   const token = loadToken(home);
   const store = new Store(home);
   const adapters = buildAdapters(config);
+  detectAgents(adapters, config).catch(() => {}); // warm, so the first screen does not wait on CLI probes
   const hub = new Hub({ store, adapters, config });
   const run = bindOps({ hub, adapters, config });
   const routes = OPS.map((op) => ({ op, re: new RegExp(`^${op.path.replace(/\{(\w+)\}/g, '(?<$1>[^/]+)')}$`) }));
