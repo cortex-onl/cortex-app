@@ -1,0 +1,220 @@
+import SwiftUI
+
+typealias Theme = HouseTheme
+
+/// The three button looks, each at least 44 points tall.
+struct HouseButton: ButtonStyle {
+    enum Look { case primary, plain, danger }
+    var look: Look = .plain
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(look == .primary ? .semibold : .regular))
+            .padding(.horizontal, Theme.Space.md)
+            .frame(maxWidth: .infinity, minHeight: Theme.HitTarget.touch)
+            .foregroundStyle(look == .primary ? Theme.Palette.accentInk : look == .danger ? Theme.Palette.danger : Theme.Palette.ink)
+            .background(look == .primary ? Theme.Palette.accent : Theme.Palette.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).stroke(look == .primary ? Theme.Palette.accent : look == .danger ? Theme.Palette.danger : Theme.Palette.borderStrong, lineWidth: 1))
+            .opacity(enabled ? 1 : 0.5)
+            .scaleEffect(configuration.isPressed ? Theme.Motion.pressScale : 1)
+            .animation(Theme.Motion.standard(duration: Theme.Motion.fast), value: configuration.isPressed)
+    }
+}
+
+struct Card<Content: View>: View {
+    var edge: Color = Theme.Palette.border
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xs) { content }
+            .padding(Theme.Space.md)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.Palette.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.lg).stroke(edge, lineWidth: 1))
+    }
+}
+
+struct StateDot: View {
+    let mark: Session.Mark
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dim = false
+
+    var body: some View {
+        Circle()
+            .fill(color)
+            .frame(width: 8, height: 8)
+            .opacity(mark == .running && dim ? 0.35 : 1)
+            .onAppear {
+                guard mark == .running, !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true)) { dim = true }
+            }
+            .accessibilityHidden(true)
+    }
+
+    private var color: Color {
+        switch mark {
+        case .running: return Theme.Palette.accent
+        case .waiting: return Theme.Palette.warning
+        case .failed: return Theme.Palette.danger
+        case .ok: return Theme.Palette.success
+        case .none: return Theme.Palette.borderStrong
+        }
+    }
+}
+
+struct SectionLabel: View {
+    let text: String
+    var body: some View {
+        Text(text.uppercased())
+            .font(.caption)
+            .kerning(0.5)
+            .foregroundStyle(Theme.Palette.inkMuted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, Theme.Space.md)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct CodeBlock: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.footnote.monospaced())
+            .foregroundStyle(Theme.Palette.ink)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(Theme.Space.sm)
+            .background(Theme.Palette.bg, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).stroke(Theme.Palette.border, lineWidth: 1))
+    }
+}
+
+/// What the agent is asking to do, shown the way a person checks it: a command as a command, an edit as a diff.
+struct ApprovalBody: View {
+    let permission: Permission
+
+    private struct DiffLine: Identifiable { let id: Int; let sign: String; let text: String }
+
+    private var command: String? {
+        guard permission.kind == "execute", let input = permission.input else { return nil }
+        return (input["command"] ?? input["cmd"])?.commandLine
+    }
+    private var path: String? {
+        guard permission.kind == "edit", let input = permission.input else { return nil }
+        return (input["file_path"] ?? input["path"] ?? input["notebook_path"])?.string
+    }
+    private var diff: [DiffLine] {
+        guard let input = permission.input else { return [] }
+        var out: [(String, String)] = []
+        func add(_ value: JSONValue?, _ sign: String, max: Int = 14) {
+            guard let text = value?.string else { return }
+            let lines = text.components(separatedBy: "\n")
+            out += lines.prefix(max).map { (sign, $0) }
+            if lines.count > max { out.append((" ", "… \(lines.count - max) more lines")) }
+        }
+        add(input["old_string"], "-")
+        add(input["new_string"], "+")
+        add(input["content"], "+")
+        for edit in input["edits"]?.array ?? [] { add(edit["old_string"], "-", max: 6); add(edit["new_string"], "+", max: 6) }
+        return out.enumerated().map { DiffLine(id: $0.offset, sign: $0.element.0, text: $0.element.1) }
+    }
+
+    var body: some View {
+        if let command {
+            CodeBlock(text: "$ \(command)")
+        } else if let path {
+            Text(path).font(.footnote.monospaced()).foregroundStyle(Theme.Palette.ink)
+            if !diff.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(diff) { line in
+                        Text("\(line.sign) \(line.text)")
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(line.sign == "-" ? Theme.Palette.danger : line.sign == "+" ? Theme.Palette.success : Theme.Palette.inkMuted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background((line.sign == "-" ? Theme.Palette.danger : line.sign == "+" ? Theme.Palette.success : Color.clear).opacity(0.1))
+                    }
+                }
+                .padding(Theme.Space.sm)
+                .background(Theme.Palette.bg, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).stroke(Theme.Palette.border, lineWidth: 1))
+            }
+        } else if let input = permission.input, input != .null, input.pretty != "{}" {
+            CodeBlock(text: input.pretty)
+        }
+    }
+}
+
+struct ApprovalCard: View {
+    @Environment(AppModel.self) private var model
+    let permission: Permission
+    var showContext = false
+    var answer: String?
+    @State private var sending = false
+
+    var body: some View {
+        Card(edge: answer == nil ? Theme.Palette.warning : Theme.Palette.border) {
+            Text(permission.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.Palette.ink)
+            if showContext {
+                Text("\(permission.agent ?? "An agent") in \(permission.folder) wants to \(permission.ask).")
+                    .font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+            }
+            ApprovalBody(permission: permission)
+            if let answer {
+                Text(answer).font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+            } else {
+                HStack(spacing: Theme.Space.xs) {
+                    Button("Allow") { decide("allow") }.buttonStyle(HouseButton(look: .primary))
+                    Button("Deny") { decide("deny") }.buttonStyle(HouseButton(look: .danger))
+                }
+                Button("Allow for this session") { decide("allow_session") }.buttonStyle(HouseButton())
+                    .accessibilityHint("Stops asking about this tool until the session ends")
+            }
+        }
+        .disabled(sending)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Approval: \(permission.title)")
+    }
+
+    private func decide(_ decision: String) {
+        sending = true
+        Task { await model.decide(permission, decision); sending = false }
+    }
+}
+
+/// Markdown, lightly: fenced code as a block, the rest with inline styles. Anything else is shown as written.
+struct MessageText: View {
+    let text: String
+
+    private struct Part: Identifiable { let id: Int; let code: Bool; let text: String }
+    private var parts: [Part] {
+        text.components(separatedBy: "```").enumerated().compactMap { index, raw in
+            let code = index % 2 == 1
+            var body = raw
+            if code, let newline = body.firstIndex(of: "\n"), !body[..<newline].contains(" ") { body = String(body[body.index(after: newline)...]) }
+            body = body.trimmingCharacters(in: .newlines)
+            return body.isEmpty ? nil : Part(id: index, code: code, text: body)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            ForEach(parts) { part in
+                if part.code {
+                    CodeBlock(text: part.text)
+                } else {
+                    Text(styled(part.text))
+                        .font(.callout)
+                        .foregroundStyle(Theme.Palette.ink)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    private func styled(_ text: String) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+    }
+}

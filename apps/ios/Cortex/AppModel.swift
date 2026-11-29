@@ -1,0 +1,307 @@
+import SwiftUI
+import Observation
+
+enum Route: Hashable {
+    case session(String)
+    case newSession
+    case race(String)
+
+    /// Links another app, a notification or an agent can hand to a person: cortex://session/<id>
+    init?(link: URL) {
+        guard link.scheme?.lowercased() == "cortex", let host = link.host else { return nil }
+        let id = link.pathComponents.dropFirst().first
+        switch host {
+        case "session": guard let id else { return nil }; self = .session(id)
+        case "race": guard let id else { return nil }; self = .race(id)
+        case "new": self = .newSession
+        default: return nil
+        }
+    }
+}
+
+/// Everything the screens show about one host: who is paired, what is running, what is waiting.
+@MainActor
+@Observable
+final class AppModel {
+    var pairing: Pairing?
+    var info: HostInfo?
+    var agents: [Agent] = []
+    var sessions: [Session] = []
+    var permissions: [Permission] = []
+    var online = false
+    var failure: ApiFailure?
+    var path: [Route] = []
+
+    private var feed: Task<Void, Never>?
+    private var pendingRefresh: Task<Void, Never>?
+
+    var client: HostClient? { pairing.map { HostClient(base: $0.url, token: $0.token) } }
+    var openSessions: [Session] { sessions.filter { $0.state != "closed" } }
+    var working: [Session] { openSessions.filter { $0.isBusy } }
+    var resting: [Session] { openSessions.filter { !$0.isBusy } }
+    var recentFolders: [String] {
+        var seen = Set<String>()
+        return sessions.map(\.cwd).filter { seen.insert($0).inserted }.prefix(12).map { $0 }
+    }
+
+    func start() {
+        if pairing == nil { pairing = PairingStore.load() }
+        #if DEBUG
+        // For screenshots and UI checks in the simulator, where a link shows a confirm sheet:
+        //   simctl launch <device> onl.cortex.app -cortexPair "<host link>" -cortexOpen "cortex://session/<id>"
+        if let link = UserDefaults.standard.string(forKey: "cortexPair"), let debugPairing = Pairing.parse(link) { pairing = debugPairing }
+        if let open = UserDefaults.standard.string(forKey: "cortexOpen"), let url = URL(string: open), let route = Route(link: url) { path = [route] }
+        #endif
+        connect()
+    }
+
+    /// Checks the address and token against the host before keeping them.
+    func pair(_ candidate: Pairing) async throws {
+        let probe = HostClient(base: candidate.url, token: candidate.token)
+        let info: HostInfo = try await probe.send("GET", "/v1")
+        PairingStore.save(candidate)
+        pairing = candidate
+        self.info = info
+        connect()
+    }
+
+    func unpair() {
+        feed?.cancel(); feed = nil
+        PairingStore.clear()
+        pairing = nil; info = nil; agents = []; sessions = []; permissions = []; online = false; path = []
+    }
+
+    /// One long-lived stream of everything that happens on the host. Reconnects by itself.
+    func connect() {
+        feed?.cancel()
+        guard let client else { return }
+        feed = Task { [weak self] in
+            var delay: UInt64 = 1
+            while !Task.isCancelled {
+                do {
+                    for try await item in client.events(path: "/v1/events", after: 0) {
+                        guard let self else { return }
+                        self.online = true
+                        delay = 1
+                        switch item {
+                        case .ready:
+                            await self.refresh()
+                            await self.loadAgents()
+                        case .event(let event):
+                            if event.type == "permission.requested" { Haptics.attention() }
+                            self.refreshSoon()
+                        }
+                    }
+                } catch is CancellationError { return } catch { /* reconnect below */ }
+                guard let self, !Task.isCancelled else { return }
+                self.online = false
+                try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
+                delay = min(delay * 2, 15)
+            }
+        }
+    }
+
+    func refreshSoon() {
+        pendingRefresh?.cancel()
+        pendingRefresh = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.refresh()
+        }
+    }
+
+    func refresh() async {
+        guard let client else { return }
+        do {
+            async let info: HostInfo = client.send("GET", "/v1")
+            async let list: SessionList = client.send("GET", "/v1/sessions")
+            async let perms: PermissionList = client.send("GET", "/v1/permissions")
+            let (i, l, p) = try await (info, list, perms)
+            self.info = i; self.sessions = l.sessions; self.permissions = p.permissions
+            self.online = true
+        } catch let error as ApiFailure {
+            if error.code == "unauthorized" { failure = error; unpair() }
+        } catch {}
+    }
+
+    func loadAgents() async {
+        guard let client else { return }
+        if let list: AgentList = try? await client.send("GET", "/v1/agents") { agents = list.agents }
+    }
+
+    func session(_ id: String) -> Session? { sessions.first { $0.id == id } }
+
+    /// Runs one call and turns a refusal into the banner every screen shows.
+    @discardableResult
+    func attempt<T>(_ work: (HostClient) async throws -> T) async -> T? {
+        guard let client else { return nil }
+        do {
+            let value = try await work(client)
+            failure = nil
+            return value
+        } catch let error as ApiFailure { failure = error }
+        catch is CancellationError {}
+        catch { failure = ApiFailure.unreachable(error) }
+        return nil
+    }
+
+    func decide(_ permission: Permission, _ decision: String) async {
+        await attempt { client in
+            let _: JSONValue = try await client.send("POST", "/v1/permissions/\(permission.id)", body: ["decision": decision])
+        }
+        await refresh()
+    }
+
+    func send(_ text: String, to id: String) async -> Bool {
+        let done: JSONValue? = await attempt { try await $0.send("POST", "/v1/sessions/\(id)/turns", body: ["text": text]) }
+        return done != nil
+    }
+
+    func interrupt(_ id: String) async {
+        await attempt { client in let _: JSONValue = try await client.send("POST", "/v1/sessions/\(id)/interrupt") }
+    }
+
+    func close(_ id: String) async {
+        await attempt { client in let _: JSONValue = try await client.send("DELETE", "/v1/sessions/\(id)") }
+        await refresh()
+    }
+
+    func create(agents chosen: [String], cwd: String, prompt: String, mode: String, model: String?) async {
+        if chosen.count > 1 {
+            let race: Race? = await attempt { try await $0.send("POST", "/v1/races", body: ["prompt": prompt, "cwd": cwd, "agents": chosen, "mode": mode]) }
+            await refresh()
+            if let race { path = [.race(race.id)] }
+        } else if let agent = chosen.first {
+            var body: [String: Any] = ["agent": agent, "cwd": cwd, "prompt": prompt, "mode": mode]
+            if let model, !model.isEmpty { body["model"] = model }
+            let made: Session? = await attempt { try await $0.send("POST", "/v1/sessions", body: body) }
+            await refresh()
+            if let made { path = [.session(made.id)] }
+        }
+    }
+}
+
+enum Haptics {
+    @MainActor static func attention() {
+        #if canImport(UIKit)
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        #endif
+    }
+}
+
+// ---- one session's timeline ---------------------------------------------------------------------
+
+struct ToolRun: Equatable {
+    let id: String
+    let kind: String
+    let title: String
+    var status: String?
+    var output: String?
+}
+
+struct PlanStep: Equatable { let content: String; let status: String }
+
+enum TimelineEntry: Equatable {
+    case user(String)
+    case agent(String)
+    case tool(ToolRun)
+    case approval(Permission, answer: String?)
+    case plan([PlanStep])
+    case failure(message: String, fix: String)
+    case note(String)
+}
+
+struct TimelineItem: Identifiable, Equatable {
+    let id: String
+    var entry: TimelineEntry
+}
+
+/// Turns the host's event log into what a person reads. The same rules as the browser client.
+@MainActor
+@Observable
+final class TimelineModel {
+    private(set) var items: [TimelineItem] = []
+    private(set) var live: String?
+    private(set) var busy = false
+    private(set) var after = 0
+
+    func apply(_ event: HostEvent) {
+        let stored = event.ephemeral != true
+        if stored {
+            if event.seq <= after { return }
+            after = event.seq
+        }
+        let data = event.data ?? .null
+        let key = "\(event.seq)-\(event.type)"
+        switch event.type {
+        case "turn.started":
+            items.append(.init(id: key, entry: .user(data["text"]?.string ?? "")))
+            busy = true
+        case "message.delta":
+            let text = data["text"]?.string ?? ""
+            if case .bool(true)? = data["snapshot"] { live = text } else { live = (live ?? "") + text }
+        case "message.completed":
+            live = nil
+            items.append(.init(id: key, entry: .agent(data["text"]?.string ?? "")))
+        case "tool.started":
+            live = nil
+            let run = ToolRun(id: data["id"]?.string ?? key, kind: data["kind"]?.string ?? "tool", title: data["title"]?.string ?? "Tool", status: nil, output: nil)
+            items.append(.init(id: "tool-\(run.id)-\(event.seq)", entry: .tool(run)))
+        case "tool.completed":
+            let id = data["id"]?.string
+            if let index = items.lastIndex(where: { if case .tool(let run) = $0.entry { return run.id == id }; return false }), case .tool(var run) = items[index].entry {
+                run.status = data["status"]?.string
+                run.output = data["output"]?.string
+                items[index].entry = .tool(run)
+            }
+        case "permission.requested":
+            live = nil
+            if let permission = data.decoded(as: Permission.self) { items.append(.init(id: "perm-\(permission.id)", entry: .approval(permission, answer: nil))) }
+        case "permission.resolved":
+            let id = data["id"]?.string
+            if let index = items.lastIndex(where: { if case .approval(let p, _) = $0.entry { return p.id == id }; return false }), case .approval(let permission, _) = items[index].entry {
+                let answer: String
+                switch data["decision"]?.string {
+                case "deny": answer = "Denied."
+                case "cancelled": answer = "Cancelled. \(data["note"]?.string ?? "")"
+                case "allow_session": answer = "Allowed for this session."
+                default: answer = "Allowed."
+                }
+                items[index].entry = .approval(permission, answer: answer)
+            }
+        case "permission.auto":
+            items.append(.init(id: key, entry: .note("Allowed without asking: \(data["title"]?.string ?? "") (\(data["rule"]?.string ?? "rule")).")))
+        case "plan.updated":
+            let steps = (data["entries"]?.array ?? []).map { PlanStep(content: $0["content"]?.string ?? "", status: $0["status"]?.string ?? "pending") }
+            items.append(.init(id: key, entry: .plan(steps)))
+        case "turn.completed":
+            live = nil; busy = false
+        case "turn.failed":
+            live = nil; busy = false
+            items.append(.init(id: key, entry: .failure(message: data["message"]?.string ?? "The turn failed.", fix: data["fix"]?.string ?? "")))
+        case "session.closed":
+            busy = false
+            items.append(.init(id: key, entry: .note("This session is closed. Its log stays on the host.")))
+        default:
+            break
+        }
+    }
+
+    func setBusy(_ value: Bool) { busy = value }
+
+    /// Follows the session until the view goes away. Picks up from the last event it has seen.
+    func follow(_ client: HostClient, session id: String) async {
+        var delay: UInt64 = 1
+        while !Task.isCancelled {
+            do {
+                for try await item in client.events(path: "/v1/sessions/\(id)/events", after: after) {
+                    delay = 1
+                    if case .event(let event) = item { apply(event) }
+                }
+            } catch is CancellationError { return } catch { /* reconnect below */ }
+            if Task.isCancelled { return }
+            try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
+            delay = min(delay * 2, 15)
+        }
+    }
+}

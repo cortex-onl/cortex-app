@@ -1,0 +1,506 @@
+import SwiftUI
+
+// ---- pairing --------------------------------------------------------------------------------------
+
+struct PairView: View {
+    @Environment(AppModel.self) private var model
+    @State private var link = ""
+    @State private var working = false
+    @State private var problem: ApiFailure?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.Space.md) {
+                Text("Connect to your host").font(.title2.weight(.semibold)).foregroundStyle(Theme.Palette.ink)
+                Text("Cortex runs coding agents on your own computer. This app is the remote.")
+                    .font(.callout).foregroundStyle(Theme.Palette.inkMuted)
+                Card {
+                    Text("On the computer").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.Palette.ink)
+                    CodeBlock(text: "cortex-host serve\ncortex-host url")
+                    Text("The second command prints a link. Paste it below.").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+                }
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    Text("Host link").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+                    TextField("Host link", text: $link, prompt: Text(verbatim: "http://your-computer:7717/#token=…").foregroundStyle(Theme.Palette.inkMuted), axis: .vertical)
+                        .font(.callout.monospaced())
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .focused($focused)
+                        .padding(Theme.Space.sm)
+                        .frame(minHeight: Theme.HitTarget.touch)
+                        .background(Theme.Palette.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).stroke(Theme.Palette.borderStrong, lineWidth: 1))
+                }
+                if let problem {
+                    Card(edge: Theme.Palette.danger) {
+                        Text(problem.message).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.Palette.ink)
+                        if let fix = problem.fix { Text(fix).font(.footnote).foregroundStyle(Theme.Palette.inkMuted) }
+                    }
+                }
+                Button(working ? "Connecting…" : "Connect") { connect() }
+                    .buttonStyle(HouseButton(look: .primary))
+                    .disabled(working || link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Paste from clipboard") {
+                    if let text = UIPasteboard.general.string { link = text }
+                }
+                .buttonStyle(HouseButton())
+                Text("The link holds a token that opens your host. It is kept in this phone's keychain and sent only to your host.")
+                    .font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+            }
+            .padding(Theme.Space.md)
+            .frame(maxWidth: 560)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Theme.Palette.bg)
+        .onAppear { problem = model.failure }
+    }
+
+    private func connect() {
+        guard let pairing = Pairing.parse(link) else {
+            problem = ApiFailure(code: "bad_link", message: "That is not a host link.", fix: "Paste the whole line that `cortex-host url` prints. It starts with http and ends with #token= and a long code.", field: nil)
+            return
+        }
+        working = true; problem = nil
+        Task {
+            do { try await model.pair(pairing); model.failure = nil }
+            catch let error as ApiFailure { problem = error }
+            catch { problem = ApiFailure.unreachable(error) }
+            working = false
+        }
+    }
+}
+
+// ---- home -----------------------------------------------------------------------------------------
+
+struct HomeView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: Theme.Space.xs) {
+                if !model.permissions.isEmpty {
+                    SectionLabel(text: "Needs you")
+                    ForEach(model.permissions) { ApprovalCard(permission: $0, showContext: true) }
+                }
+                if !model.working.isEmpty {
+                    SectionLabel(text: "Working")
+                    ForEach(model.working) { SessionRow(session: $0) }
+                }
+                if !model.resting.isEmpty {
+                    SectionLabel(text: "Sessions")
+                    ForEach(model.resting) { SessionRow(session: $0) }
+                }
+                if model.openSessions.isEmpty {
+                    VStack(spacing: Theme.Space.sm) {
+                        Text("No sessions yet").font(.title3.weight(.semibold)).foregroundStyle(Theme.Palette.ink)
+                        Text("Start an agent in a folder on your computer. It keeps working when you put the phone away.")
+                            .font(.callout).foregroundStyle(Theme.Palette.inkMuted).multilineTextAlignment(.center)
+                        Button("Start a session") { model.path = [.newSession] }.buttonStyle(HouseButton(look: .primary))
+                    }
+                    .padding(.vertical, Theme.Space.xxl)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .padding(.horizontal, Theme.Space.md)
+            .padding(.bottom, Theme.Space.lg)
+        }
+        .background(Theme.Palette.bg)
+        .refreshable { await model.refresh() }
+        .navigationTitle("Cortex")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 0) {
+                    Text("Cortex").font(.headline)
+                    Text(model.online ? "\(model.info?.machine ?? "your host") · \(model.info?.agentsReady.count ?? 0) agents ready" : "Reconnecting to the host…")
+                        .font(.caption).foregroundStyle(Theme.Palette.inkMuted)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            ToolbarItem(placement: .topBarLeading) {
+                Menu {
+                    Button("Disconnect from this host", role: .destructive) { model.unpair() }
+                } label: {
+                    Image(systemName: "ellipsis.circle").frame(minWidth: Theme.HitTarget.touch, minHeight: Theme.HitTarget.touch)
+                }
+                .accessibilityLabel("Host options")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { model.path = [.newSession] } label: {
+                    Image(systemName: "plus").frame(minWidth: Theme.HitTarget.touch, minHeight: Theme.HitTarget.touch)
+                }
+                .accessibilityLabel("New session")
+            }
+        }
+    }
+}
+
+struct SessionRow: View {
+    @Environment(AppModel.self) private var model
+    let session: Session
+
+    var body: some View {
+        Button { model.path = [.session(session.id)] } label: {
+            HStack(alignment: .top, spacing: Theme.Space.sm) {
+                StateDot(mark: session.mark).padding(.top, 7)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.title ?? "Session").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.Palette.ink).lineLimit(1)
+                    Text(session.summaryLine).font(.footnote).foregroundStyle(Theme.Palette.inkMuted).lineLimit(1)
+                    if let last = session.lastMessage, !last.isEmpty {
+                        Text(last).font(.footnote).foregroundStyle(Theme.Palette.inkMuted).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, Theme.Space.xs)
+            .frame(maxWidth: .infinity, minHeight: Theme.HitTarget.touch, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(session.title ?? "Session"). \(session.stateWord). \(session.agentLabel) in \(session.folder).")
+    }
+}
+
+// ---- one session ----------------------------------------------------------------------------------
+
+struct SessionView: View {
+    @Environment(AppModel.self) private var model
+    let id: String
+    @State private var timeline = TimelineModel()
+    @State private var draft = ""
+    @State private var sending = false
+    @State private var confirmClose = false
+    @FocusState private var composing: Bool
+
+    private var session: Session? { model.session(id) }
+    private let bottom = "bottom"
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: Theme.Space.sm) {
+                    ForEach(timeline.items) { item in
+                        TimelineRow(item: item)
+                    }
+                    if let live = timeline.live {
+                        Text(live + " ▍").font(.callout).foregroundStyle(Theme.Palette.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityLabel(live)
+                    } else if timeline.busy {
+                        HStack(spacing: Theme.Space.xs) {
+                            StateDot(mark: session?.state == "waiting" ? .waiting : .running)
+                            Text(session?.state == "waiting" ? "Waiting for your answer" : "Working").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+                        }
+                    }
+                    Color.clear.frame(height: 1).id(bottom)
+                }
+                .padding(Theme.Space.md)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: timeline.items.count) { _, _ in withAnimation(Theme.Motion.standard(duration: Theme.Motion.fast)) { proxy.scrollTo(bottom, anchor: .bottom) } }
+            .onChange(of: timeline.live) { _, _ in proxy.scrollTo(bottom, anchor: .bottom) }
+        }
+        .background(Theme.Palette.bg)
+        .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 0) {
+                    Text(session?.title ?? "Session").font(.headline).lineLimit(1)
+                    if let session {
+                        Text("\(session.agentLabel) · \(session.modeWord)").font(.caption).foregroundStyle(Theme.Palette.inkMuted).lineLimit(1)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Close") { confirmClose = true }.frame(minHeight: Theme.HitTarget.touch)
+            }
+        }
+        .confirmationDialog("Close this session? The agent process stops. The log stays on the host.", isPresented: $confirmClose, titleVisibility: .visible) {
+            Button("Close session", role: .destructive) { Task { await model.close(id); model.path = [] } }
+            Button("Keep it open", role: .cancel) {}
+        }
+        .task(id: id) {
+            timeline.setBusy(session?.isBusy ?? false)
+            if let client = model.client { await timeline.follow(client, session: id) }
+        }
+    }
+
+    private var composer: some View {
+        HStack(alignment: .bottom, spacing: Theme.Space.xs) {
+            TextField("Message the agent", text: $draft, axis: .vertical)
+                .lineLimit(1...6)
+                .font(.callout)
+                .focused($composing)
+                .padding(.horizontal, Theme.Space.sm)
+                .padding(.vertical, Theme.Space.xs)
+                .frame(minHeight: Theme.HitTarget.touch)
+                .background(Theme.Palette.bg, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.lg).stroke(Theme.Palette.borderStrong, lineWidth: 1))
+            if timeline.busy {
+                Button("Stop") { Task { await model.interrupt(id) } }
+                    .buttonStyle(HouseButton(look: .danger)).fixedSize()
+            } else {
+                Button("Send") { send() }
+                    .buttonStyle(HouseButton(look: .primary)).fixedSize()
+                    .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(.horizontal, Theme.Space.md)
+        .padding(.vertical, Theme.Space.xs)
+        .background(Theme.Palette.surface)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.Palette.border).frame(height: 1) }
+    }
+
+    private func send() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        sending = true
+        Task {
+            if await model.send(text, to: id) { draft = "" }
+            sending = false
+        }
+    }
+}
+
+struct TimelineRow: View {
+    let item: TimelineItem
+
+    var body: some View {
+        switch item.entry {
+        case .user(let text):
+            Text(text)
+                .font(.callout).foregroundStyle(Theme.Palette.ink)
+                .padding(.horizontal, Theme.Space.md).padding(.vertical, Theme.Space.xs)
+                .background(Theme.Palette.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: Theme.Radius.xl))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .accessibilityLabel("You: \(text)")
+        case .agent(let text):
+            MessageText(text: text)
+        case .tool(let run):
+            ToolRow(run: run)
+        case .approval(let permission, let answer):
+            ApprovalCard(permission: permission, answer: answer)
+        case .plan(let steps):
+            Card {
+                Text("Plan").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.Palette.ink)
+                ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                    Text("\(step.status == "completed" ? "✓" : step.status == "in_progress" ? "→" : "·") \(step.content)")
+                        .font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+                }
+            }
+        case .failure(let message, let fix):
+            Card(edge: Theme.Palette.danger) {
+                Text(message).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.Palette.ink)
+                if !fix.isEmpty { Text(fix).font(.footnote).foregroundStyle(Theme.Palette.inkMuted) }
+            }
+        case .note(let text):
+            Text(text).font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+        }
+    }
+}
+
+struct ToolRow: View {
+    let run: ToolRun
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+            Button { open.toggle() } label: {
+                HStack(spacing: Theme.Space.xs) {
+                    Text(run.kind).font(.caption2.monospaced())
+                        .padding(.horizontal, Theme.Space.xxs)
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.sm).stroke(Theme.Palette.border, lineWidth: 1))
+                    Text(run.title).font(.footnote).lineLimit(open ? nil : 1).multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(Theme.Palette.inkMuted)
+                .frame(minHeight: Theme.HitTarget.touch)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(run.kind): \(run.title). \(run.status ?? "running")")
+            .accessibilityHint(open ? "Hides the output" : "Shows the output")
+            if open { CodeBlock(text: run.output ?? "Running…") }
+        }
+        .padding(.leading, Theme.Space.sm)
+        .overlay(alignment: .leading) {
+            Rectangle().fill(run.status == "failed" ? Theme.Palette.danger : run.status == "completed" ? Theme.Palette.success : Theme.Palette.border).frame(width: 2)
+        }
+    }
+}
+
+// ---- new session ----------------------------------------------------------------------------------
+
+struct NewSessionView: View {
+    @Environment(AppModel.self) private var model
+    @State private var task = ""
+    @State private var chosen: [String] = []
+    @State private var compare = false
+    @State private var cwd = ""
+    @State private var modelName = ""
+    @State private var mode = "ask"
+    @State private var starting = false
+    @FocusState private var taskFocused: Bool
+
+    private let modes: [(id: String, label: String, help: String)] = [
+        ("ask", "Ask", "Every edit and command waits for you."),
+        ("edits", "Edits", "File edits go ahead. Commands wait for you."),
+        ("full", "Full", "Nothing waits for you."),
+    ]
+    private var listed: [Agent] { model.agents.filter { $0.runs != "test" || $0.available } }
+    private var picked: Agent? { chosen.first.flatMap { id in model.agents.first { $0.id == id } } }
+    private var ready: Bool { !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !cwd.isEmpty && (compare ? chosen.count >= 2 : chosen.count == 1) }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                field("Task") {
+                    TextField("What should the agent do?", text: $task, axis: .vertical)
+                        .lineLimit(4...10).font(.callout).focused($taskFocused)
+                }
+                SectionLabel(text: "Agent")
+                if listed.isEmpty {
+                    Text("Looking for agents on your host…").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: Theme.Space.xs)], spacing: Theme.Space.xs) {
+                    ForEach(listed) { agent in agentPick(agent) }
+                }
+                Toggle("Send the same task to several agents and compare the answers", isOn: $compare)
+                    .font(.subheadline).foregroundStyle(Theme.Palette.ink)
+                    .frame(minHeight: Theme.HitTarget.touch)
+                    .onChange(of: compare) { _, on in if !on, chosen.count > 1 { chosen = Array(chosen.prefix(1)) } }
+                field("Folder on your computer") {
+                    TextField("Folder", text: $cwd, prompt: Text(verbatim: "/Users/you/project").foregroundStyle(Theme.Palette.inkMuted))
+                        .font(.callout.monospaced()).textInputAutocapitalization(.never).autocorrectionDisabled()
+                }
+                if model.recentFolders.count > 1 {
+                    Menu("Recent folders") {
+                        ForEach(model.recentFolders, id: \.self) { folder in Button(folder) { cwd = folder } }
+                    }
+                    .font(.footnote).frame(minHeight: Theme.HitTarget.touch)
+                }
+                if let picked, !compare, !picked.models.isEmpty {
+                    HStack {
+                        Text("Model").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+                        Spacer()
+                        Picker("Model", selection: $modelName) {
+                            Text(picked.needsModel ? "Largest installed model" : "Agent default").tag("")
+                            ForEach(picked.models, id: \.self) { Text($0).tag($0) }
+                        }
+                    }
+                    .frame(minHeight: Theme.HitTarget.touch)
+                }
+                SectionLabel(text: "Approvals")
+                Picker("Approvals", selection: $mode) {
+                    ForEach(modes, id: \.id) { Text($0.label).tag($0.id) }
+                }
+                .pickerStyle(.segmented)
+                Text(modes.first { $0.id == mode }?.help ?? "").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+            }
+            .padding(Theme.Space.md)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Theme.Palette.bg)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Button(starting ? "Starting…" : "Start") { start() }
+                .buttonStyle(HouseButton(look: .primary))
+                .disabled(!ready || starting)
+                .padding(.horizontal, Theme.Space.md).padding(.vertical, Theme.Space.xs)
+                .background(Theme.Palette.bg)
+        }
+        .navigationTitle("New session")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            if cwd.isEmpty { cwd = model.recentFolders.first ?? "" }
+            if model.agents.isEmpty { await model.loadAgents() }
+            taskFocused = true
+        }
+    }
+
+    private func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+            Text(label).font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+            content()
+                .padding(Theme.Space.sm)
+                .frame(minHeight: Theme.HitTarget.touch)
+                .background(Theme.Palette.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).stroke(Theme.Palette.borderStrong, lineWidth: 1))
+        }
+    }
+
+    private func agentPick(_ agent: Agent) -> some View {
+        let on = chosen.contains(agent.id)
+        return Button {
+            if compare { if on { chosen.removeAll { $0 == agent.id } } else { chosen.append(agent.id) } }
+            else { chosen = [agent.id]; modelName = "" }
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(agent.label).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.Palette.ink).multilineTextAlignment(.leading)
+                Text(agent.note).font(.caption).foregroundStyle(Theme.Palette.inkMuted).multilineTextAlignment(.leading)
+            }
+            .padding(Theme.Space.sm)
+            .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
+            .background(on ? Theme.Palette.accent.opacity(0.1) : Theme.Palette.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.lg).stroke(on ? Theme.Palette.accent : Theme.Palette.border, lineWidth: on ? 2 : 1))
+            .opacity(agent.available ? 1 : 0.5)
+        }
+        .buttonStyle(.plain)
+        .disabled(!agent.available)
+        .accessibilityLabel("\(agent.label). \(agent.note)")
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func start() {
+        starting = true
+        Task {
+            await model.create(agents: chosen, cwd: cwd, prompt: task.trimmingCharacters(in: .whitespacesAndNewlines), mode: mode, model: modelName)
+            starting = false
+        }
+    }
+}
+
+// ---- a race ---------------------------------------------------------------------------------------
+
+struct RaceView: View {
+    @Environment(AppModel.self) private var model
+    let id: String
+    @State private var race: Race?
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: Theme.Space.sm) {
+                if let prompt = race?.prompt {
+                    Text(prompt).font(.callout).foregroundStyle(Theme.Palette.inkMuted)
+                }
+                ForEach(race?.sessions ?? []) { session in
+                    Card {
+                        HStack(spacing: Theme.Space.xs) {
+                            StateDot(mark: session.mark)
+                            Text(session.agentLabel + (session.model.map { " · \($0)" } ?? "")).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.Palette.ink)
+                        }
+                        Text("\(session.stateWord) · \(session.usage?.total ?? 0) tokens").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+                        if let last = session.lastMessage { MessageText(text: last) }
+                        else if let message = session.lastError?.message { Text(message).font(.footnote).foregroundStyle(Theme.Palette.danger) }
+                        else { Text("No answer yet.").font(.footnote).foregroundStyle(Theme.Palette.inkMuted) }
+                        Button("Open") { model.path.append(.session(session.id)) }.buttonStyle(HouseButton())
+                    }
+                }
+            }
+            .padding(Theme.Space.md)
+        }
+        .background(Theme.Palette.bg)
+        .navigationTitle("Race")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: id) {
+            while !Task.isCancelled {
+                if let latest: Race = await model.attempt({ try await $0.send("GET", "/v1/races/\(id)") }) { race = latest }
+                if race?.done == true { return }
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+            }
+        }
+    }
+}

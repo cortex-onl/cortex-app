@@ -1,0 +1,60 @@
+name: Cortex
+options:
+  bundleIdPrefix: onl.cortex
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  Cortex:
+    type: application
+    platform: iOS
+    sources: [Cortex]
+    info:
+      path: Cortex/Info.plist
+      properties:
+        CFBundleDisplayName: Cortex
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # The host is the person's own machine, reached on their own network.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Cortex connects to the host you run on your own computer.
+        CFBundleURLTypes:
+          - CFBundleURLName: onl.cortex.pair
+            CFBundleURLSchemes: [cortex]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: onl.cortex.app
+        GENERATE_INFOPLIST_FILE: NO
+  CortexTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [CortexTests]
+    dependencies:
+      - target: Cortex
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: onl.cortex.app.tests
+schemes:
+  Cortex:
+    build:
+      targets:
+        Cortex: all
+        CortexTests: [test]
+    test:
+      targets: [CortexTests]

@@ -1,0 +1,241 @@
+import Foundation
+
+// The shapes the host sends. Field names are the host's own (snake_case), mapped by hand so that
+// free-form tool input keeps its keys exactly as the agent wrote them.
+
+enum JSONValue: Codable, Hashable {
+    case null
+    case bool(Bool)
+    case number(Double)
+    case string(String)
+    case array([JSONValue])
+    case object([String: JSONValue])
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let v = try? c.decode(Bool.self) { self = .bool(v) }
+        else if let v = try? c.decode(Double.self) { self = .number(v) }
+        else if let v = try? c.decode(String.self) { self = .string(v) }
+        else if let v = try? c.decode([JSONValue].self) { self = .array(v) }
+        else { self = .object(try c.decode([String: JSONValue].self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .null: try c.encodeNil()
+        case .bool(let v): try c.encode(v)
+        case .number(let v): try c.encode(v)
+        case .string(let v): try c.encode(v)
+        case .array(let v): try c.encode(v)
+        case .object(let v): try c.encode(v)
+        }
+    }
+
+    subscript(key: String) -> JSONValue? {
+        if case .object(let o) = self { return o[key] }
+        return nil
+    }
+    var string: String? { if case .string(let s) = self { return s }; return nil }
+    var int: Int? { if case .number(let n) = self { return Int(n) }; return nil }
+    var array: [JSONValue]? { if case .array(let a) = self { return a }; return nil }
+
+    /// A command may arrive as one string or as a list of words.
+    var commandLine: String? {
+        if let s = string { return s }
+        if let a = array { return a.compactMap { $0.string }.joined(separator: " ") }
+        return nil
+    }
+
+    var pretty: String {
+        if let s = string { return s }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(self) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    func decoded<T: Decodable>(as type: T.Type) -> T? {
+        guard let data = try? JSONEncoder().encode(self) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+}
+
+struct HostInfo: Codable, Equatable {
+    let name: String
+    let version: String
+    let machine: String
+    let agentsReady: [String]
+    enum CodingKeys: String, CodingKey { case name, version, machine; case agentsReady = "agents_ready" }
+}
+
+struct Agent: Codable, Identifiable, Hashable {
+    let id: String
+    let label: String
+    let vendor: String?
+    let runs: String
+    let available: Bool
+    let version: String?
+    let models: [String]
+    let needsModel: Bool
+    enum CodingKeys: String, CodingKey { case id, label, vendor, runs, available, version, models; case needsModel = "needs_model" }
+
+    var note: String {
+        if !available { return "Not installed on the host" }
+        switch runs {
+        case "local": return "Stays on your machine"
+        case "test": return "Scripted test agent"
+        default: return "Your \(vendor ?? label) login"
+        }
+    }
+}
+
+struct Usage: Codable, Hashable {
+    let inputTokens: Int
+    let outputTokens: Int
+    let costUsd: Double
+    enum CodingKeys: String, CodingKey { case inputTokens = "input_tokens"; case outputTokens = "output_tokens"; case costUsd = "cost_usd" }
+    var total: Int { inputTokens + outputTokens }
+}
+
+struct TurnError: Codable, Hashable {
+    let code: String?
+    let message: String?
+    let fix: String?
+}
+
+struct Session: Codable, Identifiable, Hashable {
+    let id: String
+    let agent: String
+    let agentLabel: String
+    let cwd: String
+    let model: String?
+    let mode: String
+    let title: String?
+    let state: String
+    let seq: Int
+    let updatedAt: String
+    let usage: Usage?
+    let lastMessage: String?
+    let lastTurn: String?
+    let lastError: TurnError?
+    let raceId: String?
+    enum CodingKeys: String, CodingKey {
+        case id, agent, cwd, model, mode, title, state, seq, usage
+        case agentLabel = "agent_label", updatedAt = "updated_at", lastMessage = "last_message"
+        case lastTurn = "last_turn", lastError = "last_error", raceId = "race_id"
+    }
+
+    var folder: String { cwd.split(separator: "/").last.map(String.init) ?? "/" }
+    var isBusy: Bool { state == "running" || state == "waiting" }
+
+    enum Mark { case running, waiting, failed, ok, none }
+    var mark: Mark {
+        if state == "running" { return .running }
+        if state == "waiting" { return .waiting }
+        if lastTurn == "failed" { return .failed }
+        if lastTurn == "completed" { return .ok }
+        return .none
+    }
+    var stateWord: String {
+        switch state {
+        case "running": return "Working"
+        case "waiting": return "Needs you"
+        case "closed": return "Closed"
+        default: return lastTurn == "failed" ? "Stopped with an error" : "Ready"
+        }
+    }
+    var modeWord: String {
+        switch mode {
+        case "full": return "nothing waits for you"
+        case "edits": return "commands wait for you"
+        default: return "edits and commands wait for you"
+        }
+    }
+    var summaryLine: String {
+        var parts = [agentLabel]
+        if let model, !model.isEmpty { parts.append(model) }
+        parts.append(folder)
+        parts.append(Ago.short(updatedAt))
+        return parts.joined(separator: " · ")
+    }
+}
+
+struct Permission: Codable, Identifiable, Hashable {
+    let id: String
+    let sessionId: String
+    let agent: String?
+    let cwd: String?
+    let tool: String?
+    let title: String
+    let kind: String?
+    let input: JSONValue?
+    enum CodingKeys: String, CodingKey { case id, agent, cwd, tool, title, kind, input; case sessionId = "session_id" }
+
+    var folder: String { (cwd ?? "").split(separator: "/").last.map(String.init) ?? "/" }
+    var ask: String {
+        switch kind {
+        case "edit": return "change a file"
+        case "execute": return "run a command"
+        case "fetch": return "reach the network"
+        default: return "do this"
+        }
+    }
+}
+
+struct HostEvent: Codable {
+    let sessionId: String
+    let seq: Int
+    let type: String
+    let ephemeral: Bool?
+    let data: JSONValue?
+    enum CodingKeys: String, CodingKey { case seq, type, ephemeral, data; case sessionId = "session_id" }
+}
+
+struct Race: Codable, Identifiable {
+    let id: String
+    let prompt: String?
+    let sessions: [Session]
+    let done: Bool
+}
+
+struct SessionList: Codable { let sessions: [Session] }
+struct PermissionList: Codable { let permissions: [Permission] }
+struct AgentList: Codable { let agents: [Agent] }
+struct TurnAccepted: Codable { let turn: Int? }
+struct Empty: Codable {}
+
+/// A refusal from the host. It always says what went wrong and how to fix it.
+struct ApiFailure: Error, Codable, Equatable, LocalizedError {
+    let code: String
+    let message: String
+    let fix: String?
+    let field: String?
+    var errorDescription: String? { message }
+
+    struct Envelope: Codable { let error: ApiFailure }
+
+    static func unreachable(_ error: Error) -> ApiFailure {
+        ApiFailure(code: "host_unreachable", message: "The host did not answer.",
+                   fix: "Check that cortex-host is running and that this phone is on the same network. \(error.localizedDescription)", field: nil)
+    }
+}
+
+enum Ago {
+    private static let withFraction: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let plain = ISO8601DateFormatter()
+
+    static func short(_ iso: String, now: Date = Date()) -> String {
+        guard let date = withFraction.date(from: iso) ?? plain.date(from: iso) else { return "" }
+        let s = max(0, now.timeIntervalSince(date))
+        if s < 60 { return "now" }
+        if s < 3600 { return "\(Int(s / 60))m" }
+        if s < 86400 { return "\(Int(s / 3600))h" }
+        return "\(Int(s / 86400))d"
+    }
+}
