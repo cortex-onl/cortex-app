@@ -102,8 +102,13 @@ struct ApprovalBody: View {
     }
     private var path: String? {
         guard permission.kind == "edit", let input = permission.input else { return nil }
-        return (input["file_path"] ?? input["path"] ?? input["notebook_path"])?.string
+        guard let full = (input["file_path"] ?? input["path"] ?? input["notebook_path"])?.string else { return nil }
+        // Shown the way a person in that folder would name it.
+        if let cwd = permission.cwd, full.hasPrefix(cwd + "/") { return String(full.dropFirst(cwd.count + 1)) }
+        return full
     }
+    /// The title usually names the file already; saying it twice is noise.
+    private var titleNamesPath: Bool { path.map { permission.title.hasSuffix($0) } ?? false }
     private var diff: [DiffLine] {
         guard let input = permission.input else { return [] }
         var out: [(String, String)] = []
@@ -124,7 +129,7 @@ struct ApprovalBody: View {
         if let command {
             CodeBlock(text: "$ \(command)")
         } else if let path {
-            Text(path).font(.footnote.monospaced()).foregroundStyle(Theme.Palette.ink)
+            if !titleNamesPath { Text(path).font(.footnote.monospaced()).foregroundStyle(Theme.Palette.ink) }
             if !diff.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(diff) { line in

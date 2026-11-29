@@ -114,7 +114,8 @@ function permBody(p) {
     if (typeof i.new_string === 'string') body.push(...lines(i.new_string, '+', 'add'));
     if (typeof i.content === 'string') body.push(...lines(i.content, '+', 'add'));
     if (Array.isArray(i.edits)) i.edits.forEach((e) => { body.push(...lines(e.old_string ?? '', '-', 'del', 6), ...lines(e.new_string ?? '', '+', 'add', 6)); });
-    return [h('p', { class: 'path' }, path), body.length ? h('pre', { class: 'diff' }, body) : null];
+    const rel = p.cwd && path.startsWith(`${p.cwd}/`) ? path.slice(p.cwd.length + 1) : path;
+    return [rel === p.title.replace(/^[^:]+: /, '') ? null : h('p', { class: 'path' }, rel), body.length ? h('pre', { class: 'diff' }, body) : null];
   }
   const raw = p.input == null ? '' : typeof p.input === 'string' ? p.input : JSON.stringify(p.input, null, 2);
   return raw && raw !== '{}' ? h('pre', null, raw) : null;
@@ -223,7 +224,7 @@ function renderSession(id) {
   main.replaceChildren(
     h('header', { class: 'bar' },
       h('button', { class: 'btn quiet only-phone', 'aria-label': 'Back to sessions', onclick: () => { location.hash = '#/'; } }, '‹ Back'),
-      h('h1', null, s?.title || 'Session', h('span', { class: 'sub' }, s ? `${s.agent_label}${s.model ? ` · ${s.model}` : ''} · ${modeWord(s.mode)} · ${s.cwd}${usageWord(s.usage)}` : id)),
+      h('h1', null, h('span', { class: 't' }, s?.title || 'Session'), h('span', { class: 'sub' }, s ? `${s.agent_label}${s.model ? ` · ${s.model}` : ''} · ${modeWord(s.mode)} · ${s.cwd}${usageWord(s.usage)}` : id)),
       h('button', { class: 'btn quiet', onclick: async () => { if (confirm('Close this session? The agent process stops. The log stays on the host.')) { await api('DELETE', `/v1/sessions/${id}`).catch(toast); location.hash = '#/'; refresh(); } } }, 'Close')),
     h('div', { class: 'scroll' }, timeline),
     h('div', { class: 'composer' }, text, send, stopBtn));
@@ -276,11 +277,13 @@ function renderNew() {
 
 async function renderRace(id) {
   const box = h('div', { class: 'race' });
-  main.replaceChildren(h('header', { class: 'bar' }, h('button', { class: 'btn quiet only-phone', onclick: () => { location.hash = '#/'; } }, '‹ Back'), h('h1', null, 'Race')), h('div', { class: 'scroll' }, box));
+  const asked = h('p', { class: 'asked' });
+  main.replaceChildren(h('header', { class: 'bar' }, h('button', { class: 'btn quiet only-phone', onclick: () => { location.hash = '#/'; } }, '‹ Back'), h('h1', null, 'Race', h('span', { class: 'sub' }, 'The same task, several agents, side by side'))), h('div', { class: 'scroll' }, asked, box));
   const draw = async () => {
     if (route().name !== 'race' || route().id !== id) return;
     try {
       const race = await api('GET', `/v1/races/${id}`);
+      asked.textContent = race.prompt;
       box.replaceChildren(...race.sessions.map((s) => h('div', { class: 'card' },
         h('h3', null, h('span', { class: `dot ${dotClass(s)}` }), ` ${s.agent_label}${s.model ? ` · ${s.model}` : ''}`),
         h('p', null, `${stateWord(s)} · ${s.usage.input_tokens + s.usage.output_tokens} tokens${s.usage.cost_usd ? ` · $${s.usage.cost_usd.toFixed(4)}` : ''}`),

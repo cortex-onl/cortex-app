@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { ApiError, newId, now, clip } from './util.js';
 
 export const MODES = ['ask', 'edits', 'full'];
+const short = (session, title) => String(title ?? '').replaceAll(`${session.cwd}/`, '');
 export const ATTENTION = new Set(['turn.completed', 'turn.failed', 'permission.requested', 'session.closed']);
 const EPHEMERAL = new Set(['message.delta', 'thought.delta']);
 
@@ -129,8 +130,9 @@ export class Hub extends EventEmitter {
     const adapter = this.adapters.get(session.agent);
     if (!adapter) throw new ApiError(409, 'agent_missing', `The agent "${session.agent}" is not installed on this host any more.`, 'Call agents.list, then start a new session with an agent that is available.');
     const io = {
-      emit: (type, data) => this.event(session, type, data),
-      permission: (req) => this.requestPermission(session, req),
+      // Titles name files the way a person in that folder would: greet.js, not /Users/.../project/greet.js.
+      emit: (type, data) => this.event(session, type, typeof data?.title === 'string' ? { ...data, title: short(session, data.title) } : data),
+      permission: (req) => this.requestPermission(session, { ...req, title: short(session, req.title || req.tool) }),
       save: () => this.#save(session),
       store: this.store,
     };
