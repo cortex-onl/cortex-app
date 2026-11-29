@@ -74,13 +74,13 @@ function md(text) {
   const out = [];
   String(text).split(/```/).forEach((part, i) => {
     if (i % 2) { out.push(h('pre', null, h('code', null, part.replace(/^[\w-]*\n/, '')))); return; }
-    const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/g; let last = 0, m;
+    const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^\s)]+\))/g; let last = 0, m;
     while ((m = re.exec(part))) {
       if (m.index > last) out.push(part.slice(last, m.index));
       const t = m[0];
       if (t[0] === '`') out.push(h('code', null, t.slice(1, -1)));
       else if (t[0] === '*') out.push(h('b', null, t.slice(2, -2)));
-      else { const mm = /\[([^\]]+)\]\(([^)]+)\)/.exec(t); out.push(h('a', { href: mm[2], target: '_blank', rel: 'noopener noreferrer' }, mm[1])); }
+      else { const mm = /\[([^\]]+)\]\(([^)]+)\)/.exec(t); out.push(/^https?:\/\//.test(mm[2]) ? h('a', { href: mm[2], target: '_blank', rel: 'noopener noreferrer' }, mm[1]) : h('code', { title: mm[2] }, mm[1])); } // a file link becomes its name: the file is on the host, not here
       last = m.index + t.length;
     }
     if (last < part.length) out.push(part.slice(last));

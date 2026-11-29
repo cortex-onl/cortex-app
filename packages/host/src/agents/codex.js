@@ -79,6 +79,15 @@ export const codex = {
 export const codexLocal = {
   id: 'codex-local', label: 'Codex on a local model', vendor: 'OpenAI harness, your model', runs: 'local', transport: 'codex exec --json --oss', approvals,
   needs_model: true,
-  async detect(cfg = {}) { return cliVersion(cfg.command || 'codex'); },
+  // Needs both the Codex CLI and a running Ollama with at least one model; otherwise it is not offered.
+  async detect(cfg = {}) {
+    const cli = await cliVersion(cfg.command || 'codex');
+    if (!cli) return null;
+    try {
+      const res = await fetch('http://127.0.0.1:11434/api/tags', { signal: AbortSignal.timeout(1500) });
+      const models = ((await res.json()).models || []).sort((a, b) => (b.size || 0) - (a.size || 0)).map((m) => m.name);
+      return models.length ? { ...cli, models } : null;
+    } catch { return null; }
+  },
   create: (session, io, cfg) => new CodexRun(session, io, cfg, ['--oss', '--local-provider', 'ollama']),
 };

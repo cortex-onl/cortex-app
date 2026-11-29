@@ -262,6 +262,16 @@ test('a local model asking to run a command waits for the person', async () => {
   assert.match(done.data.output, /hi-from-test/);
 });
 
+test('a race picks the installed model for a local agent named without one', async () => {
+  script = [say('It returns a greeting.')];
+  const race = await ok('POST', '/v1/races', { prompt: 'race local', cwd: project, agents: ['mock', 'fake'] });
+  for (const s of race.sessions) await ok('GET', `/v1/sessions/${s.id}/wait?timeout_s=15`);
+  const done = await ok('GET', `/v1/races/${race.id}`);
+  const local = done.sessions.find((s) => s.agent === 'fake');
+  assert.equal(local.model, 'fake-1');
+  assert.equal(local.last_message, 'It returns a greeting.');
+});
+
 test('the MCP server lists one tool per operation and can call the host', async () => {
   const child = spawn(process.execPath, [CLI, 'mcp'], { env: { ...process.env, CORTEX_HOST_HOME: home, CORTEX_HOST_URL: base }, stdio: ['pipe', 'pipe', 'inherit'] });
   const replies = new Map(); let buf = '';

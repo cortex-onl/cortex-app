@@ -49,6 +49,19 @@ export const OPS = [
 
 /** Bind each operation name to the function that performs it. */
 export function bindOps({ hub, adapters, config }) {
+  /** A local agent named without a model gets the largest one installed. Vendor agents choose their own. */
+  async function defaultModel(agentId) {
+    const adapter = adapters.get(agentId);
+    if (!adapter?.needs_model) return undefined;
+    const found = (await detectAgents(adapters, config)).find((a) => a.id === agentId);
+    const model = config.agents?.[agentId]?.model || found?.models?.[0];
+    if (!model) {
+      throw new ApiError(400, 'missing_field', `${adapter.label} needs a model and none was found on this machine.`,
+        'Send "model", or install one first (for Ollama: `ollama pull <model>`), then call agents.list with fresh=true.', 'model');
+    }
+    return model;
+  }
+
   return {
     'host.info': async () => {
       const agents = await detectAgents(adapters, config);
@@ -64,18 +77,7 @@ export function bindOps({ hub, adapters, config }) {
       };
     },
     'agents.list': async ({ fresh }) => ({ agents: await detectAgents(adapters, config, { fresh }) }),
-    'sessions.create': async (input) => {
-      const adapter = adapters.get(input.agent);
-      if (adapter?.needs_model && !input.model) {
-        const found = (await detectAgents(adapters, config)).find((a) => a.id === input.agent);
-        input.model = config.agents?.[input.agent]?.model || found?.models?.[0];
-        if (!input.model) {
-          throw new ApiError(400, 'missing_field', `${adapter.label} needs a model and none was found on this machine.`,
-            'Send "model", or install one first (for Ollama: `ollama pull <model>`), then call agents.list with fresh=true.', 'model');
-        }
-      }
-      return hub.createSession(input);
-    },
+    'sessions.create': async (input) => hub.createSession({ ...input, model: input.model || await defaultModel(input.agent) }),
     'sessions.list': async (input) => ({ sessions: hub.list(input) }),
     'sessions.get': async ({ id }) => hub.view(hub.must(id)),
     'sessions.prompt': async ({ id, text }) => hub.prompt(id, text),
@@ -85,7 +87,14 @@ export function bindOps({ hub, adapters, config }) {
     'sessions.close': async ({ id }) => hub.close(id),
     'permissions.list': async () => ({ permissions: hub.pending() }),
     'permissions.decide': async ({ id, decision, note }) => hub.decide(id, decision, note),
-    'races.create': async (input) => hub.createRace(input),
+    'races.create': async (input) => {
+      const agents = [];
+      for (const spec of input.agents || []) {
+        const model = spec.includes(':') ? null : await defaultModel(spec);
+        agents.push(model ? `${spec}:${model}` : spec);
+      }
+      return hub.createRace({ ...input, agents });
+    },
     'races.list': async () => ({ races: hub.listRaces() }),
     'races.get': async ({ id }) => hub.getRace(id),
   };
