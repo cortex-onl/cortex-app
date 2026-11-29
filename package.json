@@ -1,0 +1,10 @@
+{
+  "name": "cortex-app-monorepo",
+  "private": true,
+  "license": "MIT",
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "test": "node --test packages/host/test/",
+    "serve": "node packages/host/src/cli.js serve"
+  }
+}

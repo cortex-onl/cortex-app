@@ -1,0 +1,84 @@
+// OpenAI Codex, driven through `codex exec --json` on the person's machine under their login.
+// exec cannot route an approval to a person, so the three modes map to Codex's own sandbox:
+// ask = read-only, edits = workspace-write, full = danger-full-access.
+import { cliVersion, start } from './proc.js';
+import { onLines, clip } from '../util.js';
+
+const SANDBOX = { ask: 'read-only', edits: 'workspace-write', full: 'danger-full-access' };
+
+class CodexRun {
+  constructor(session, io, cfg, extra) { this.session = session; this.io = io; this.cfg = cfg; this.extra = extra; }
+
+  prompt(text) {
+    const s = this.session;
+    const args = ['exec'];
+    if (s.native.thread_id) args.push('resume', s.native.thread_id);
+    args.push('--json', '--skip-git-repo-check');
+    if (!s.native.thread_id) args.push('-s', SANDBOX[s.mode] || 'read-only');
+    else args.push('-c', `sandbox_mode="${SANDBOX[s.mode] || 'read-only'}"`);
+    if (s.model) args.push('-m', s.model);
+    args.push(...this.extra, ...(this.cfg.args || []), text);
+    return new Promise((resolve, reject) => {
+      let proc;
+      try { proc = this.proc = start(this.cfg.command || 'codex', args, { cwd: s.cwd, env: this.cfg.env }); } catch (err) { reject(err); return; }
+      proc.stdin.end();
+      let failure = null, finished = false;
+      onLines(proc.stdout, (line) => {
+        let ev; try { ev = JSON.parse(line); } catch { return; }
+        const item = ev.item || {};
+        switch (ev.type) {
+          case 'thread.started': s.native.thread_id = ev.thread_id; this.io.save(); this.io.emit('agent.ready', { model: s.model }); break;
+          case 'item.started':
+            if (item.type === 'command_execution') this.io.emit('tool.started', { id: item.id, name: 'shell', kind: 'execute', title: `shell: ${String(item.command || '').slice(0, 160)}`, input: { command: item.command } });
+            break;
+          case 'item.completed':
+            if (item.type === 'agent_message' && item.text) this.io.emit('message.completed', { text: item.text });
+            else if (item.type === 'reasoning' && item.text) this.io.emit('thought.completed', { text: clip(item.text, 4000) });
+            else if (item.type === 'command_execution') this.io.emit('tool.completed', { id: item.id, status: item.exit_code === 0 ? 'completed' : 'failed', output: clip(item.aggregated_output), exit_code: item.exit_code });
+            else if (item.type === 'file_change') {
+              const title = `edit: ${(item.changes || []).map((c) => `${c.kind} ${c.path}`).join(', ').slice(0, 200)}`;
+              this.io.emit('tool.started', { id: item.id, name: 'apply_patch', kind: 'edit', title, input: { changes: item.changes } });
+              this.io.emit('tool.completed', { id: item.id, status: item.status === 'failed' ? 'failed' : 'completed', output: '' });
+            } else if (item.type === 'mcp_tool_call' || item.type === 'web_search') {
+              const title = `${item.type}: ${item.tool || item.query || ''}`.slice(0, 200);
+              this.io.emit('tool.started', { id: item.id, name: item.type, kind: item.type === 'web_search' ? 'fetch' : 'other', title, input: clip(item.arguments ?? item.query, 4000) });
+              this.io.emit('tool.completed', { id: item.id, status: item.status === 'failed' ? 'failed' : 'completed', output: clip(item.result ?? '') });
+            } else if (item.type === 'error' && item.message) failure = item.message;
+            break;
+          case 'turn.completed': {
+            const u = ev.usage || {};
+            this.io.emit('usage', { input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0, cost_usd: 0 });
+            finished = true;
+            break;
+          }
+          case 'turn.failed': failure = ev.error?.message || 'Codex reported a failed turn.'; break;
+          case 'error': failure = ev.message || failure; break;
+        }
+      });
+      proc.on('exit', (code) => {
+        this.proc = null;
+        if (this.cancelled) { this.cancelled = false; resolve({ stop_reason: 'cancelled' }); return; }
+        if (finished && !failure) { resolve({ stop_reason: 'end_turn' }); return; }
+        const err = new Error(failure || `Codex exited (code ${code}). ${proc.stderrTail.trim().split('\n').slice(-3).join(' ')}`.trim());
+        err.code = 'agent_error'; err.fix = 'Run `codex` in a terminal on this machine to check that it starts and is signed in, then send the message again.';
+        reject(err);
+      });
+    });
+  }
+  interrupt() { if (this.proc) { this.cancelled = true; this.proc.kill('SIGINT'); } }
+  close() { if (this.proc) { this.cancelled = true; this.proc.kill(); } }
+}
+
+const approvals = 'Codex runs in its own sandbox: ask is read-only, edits may write inside the folder, full is unrestricted.';
+export const codex = {
+  id: 'codex', label: 'Codex', vendor: 'OpenAI', runs: 'frontier', transport: 'codex exec --json', approvals,
+  async detect(cfg = {}) { return cliVersion(cfg.command || 'codex'); },
+  create: (session, io, cfg) => new CodexRun(session, io, cfg, []),
+};
+/** The same Codex harness on a local open-weight model served by Ollama. No account is used. */
+export const codexLocal = {
+  id: 'codex-local', label: 'Codex on a local model', vendor: 'OpenAI harness, your model', runs: 'local', transport: 'codex exec --json --oss', approvals,
+  needs_model: true,
+  async detect(cfg = {}) { return cliVersion(cfg.command || 'codex'); },
+  create: (session, io, cfg) => new CodexRun(session, io, cfg, ['--oss', '--local-provider', 'ollama']),
+};

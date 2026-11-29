@@ -1,0 +1,196 @@
+// A complete agent that needs no account: a tool loop against any OpenAI-compatible server
+// (Ollama, LM Studio, llama.cpp, MLX, or a hosted endpoint named in the config). Because the
+// loop is ours, every edit and every command passes through the host's approval rules.
+import { readFileSync, writeFileSync, readdirSync, statSync, realpathSync, mkdirSync, existsSync } from 'node:fs';
+import { resolve, relative, isAbsolute, dirname, join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { clip } from '../util.js';
+
+export const LOCAL_PROVIDERS = [
+  { id: 'ollama', label: 'Ollama (local model)', base_url: 'http://127.0.0.1:11434/v1', list: 'http://127.0.0.1:11434/api/tags', hint: 'Start Ollama and pull a model, for example `ollama pull qwen3-coder`.' },
+  { id: 'lmstudio', label: 'LM Studio (local model)', base_url: 'http://127.0.0.1:1234/v1', list: 'http://127.0.0.1:1234/v1/models', hint: 'Open LM Studio, load a model, and start its local server.' },
+];
+
+const fn = (name, description, properties, required) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });
+const TOOLS = [
+  fn('read_file', 'Read a text file in the project folder. Returns numbered lines.', { path: { type: 'string' }, offset: { type: 'integer', description: 'First line, starting at 1' }, limit: { type: 'integer', description: 'How many lines (default 400)' } }, ['path']),
+  fn('list_dir', 'List the files and folders in a project folder.', { path: { type: 'string', description: 'Folder path; "." for the project root' } }, ['path']),
+  fn('search', 'Search file contents in the project for a regular expression. Returns file:line:text.', { pattern: { type: 'string' }, path: { type: 'string', description: 'Folder to search; default "."' } }, ['pattern']),
+  fn('write_file', 'Create or replace a whole file in the project folder. The person may be asked to approve.', { path: { type: 'string' }, content: { type: 'string' } }, ['path', 'content']),
+  fn('run_command', 'Run a shell command in the project folder and return its output. The person may be asked to approve.', { command: { type: 'string' } }, ['command']),
+];
+const KIND = { read_file: 'read', list_dir: 'read', search: 'read', write_file: 'edit', run_command: 'execute' };
+
+class LocalRun {
+  constructor(def, session, io, cfg) {
+    this.def = def; this.session = session; this.io = io; this.cfg = cfg;
+    this.messages = io.store.readJson(session.id, 'local-history.json', null) || [{
+      role: 'system',
+      content: `You are a coding agent working in the folder ${session.cwd} on the user's own machine. Use the tools to read files, change files and run commands. Paths are relative to that folder. Read before you edit. Keep answers short. When the task is done, say what you did and what you verified.`,
+    }];
+  }
+
+  inside(p) {
+    const root = this.session.cwd;
+    const abs = resolve(root, String(p || '.'));
+    let probe = abs;
+    while (!existsSync(probe)) probe = dirname(probe);
+    const rel = relative(root, realpathSync(probe));
+    if (rel.startsWith('..') || isAbsolute(rel)) throw new Error('That path is outside the project folder.');
+    return abs;
+  }
+
+  async prompt(text) {
+    this.messages.push({ role: 'user', content: text });
+    this.abort = new AbortController();
+    try {
+      for (let step = 0; step < 40; step++) {
+        const { content, calls, usage } = await this.complete();
+        if (usage) this.io.emit('usage', { input_tokens: usage.prompt_tokens || 0, output_tokens: usage.completion_tokens || 0, cost_usd: 0 });
+        const msg = { role: 'assistant', content: content || '' };
+        if (calls.length) msg.tool_calls = calls;
+        this.messages.push(msg);
+        if (content.trim()) this.io.emit('message.completed', { text: content });
+        if (!calls.length) return { stop_reason: 'end_turn' };
+        for (const call of calls) this.messages.push({ role: 'tool', tool_call_id: call.id, content: await this.tool(call) });
+      }
+      return { stop_reason: 'max_steps' };
+    } catch (err) {
+      if (this.abort.signal.aborted) return { stop_reason: 'cancelled' };
+      throw err;
+    } finally {
+      this.io.store.writeJson(this.session.id, 'local-history.json', this.messages);
+    }
+  }
+
+  async complete() {
+    const model = this.session.model || this.cfg.model;
+    const headers = { 'content-type': 'application/json' };
+    const key = this.def.api_key_env && process.env[this.def.api_key_env];
+    if (key) headers.authorization = `Bearer ${key}`;
+    let res;
+    try {
+      res = await fetch(`${this.def.base_url}/chat/completions`, {
+        method: 'POST', headers, signal: this.abort.signal,
+        body: JSON.stringify({ model, messages: this.messages, tools: TOOLS, stream: true, stream_options: { include_usage: true } }),
+      });
+    } catch (err) {
+      if (this.abort.signal.aborted) throw err;
+      const e = new Error(`Could not reach ${this.def.label} at ${this.def.base_url}.`);
+      e.code = 'model_server_unreachable'; e.fix = this.def.hint || 'Start the model server, then send the message again.';
+      throw e;
+    }
+    if (!res.ok) {
+      const body = (await res.text()).slice(0, 400);
+      const e = new Error(`${this.def.label} answered ${res.status}: ${body}`);
+      e.code = 'model_error';
+      e.fix = /not found|no such model/i.test(body) ? `Pull the model first (for Ollama: \`ollama pull ${model}\`), or pick a model from agents.list.` : 'Check the model name against agents.list, then send the message again.';
+      throw e;
+    }
+    let content = '', usage = null, buf = '';
+    const calls = [];
+    const decoder = new TextDecoder();
+    for await (const chunk of res.body) {
+      buf += decoder.decode(chunk, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (!line.startsWith('data:')) continue;
+        const data = line.slice(5).trim();
+        if (data === '[DONE]') continue;
+        let part; try { part = JSON.parse(data); } catch { continue; }
+        if (part.usage) usage = part.usage;
+        const delta = part.choices?.[0]?.delta;
+        if (!delta) continue;
+        const thought = delta.reasoning || delta.reasoning_content;
+        if (thought) this.io.emit('thought.delta', { text: thought });
+        if (delta.content) { content += delta.content; this.io.emit('message.delta', { text: delta.content }); }
+        for (const tc of delta.tool_calls || []) {
+          const slot = calls[tc.index ?? calls.length] ||= { id: tc.id || `call_${calls.length}_${Date.now()}`, type: 'function', function: { name: '', arguments: '' } };
+          if (tc.id) slot.id = tc.id;
+          if (tc.function?.name) slot.function.name = tc.function.name;
+          if (tc.function?.arguments) slot.function.arguments += tc.function.arguments;
+        }
+      }
+    }
+    return { content, calls: calls.filter(Boolean), usage };
+  }
+
+  async tool(call) {
+    const name = call.function.name;
+    let args;
+    try { args = JSON.parse(call.function.arguments || '{}'); } catch { return 'Error: the tool arguments were not valid JSON. Send them again as one JSON object.'; }
+    const kind = KIND[name];
+    if (!kind) return `Error: there is no tool named ${name}. Use one of: ${Object.keys(KIND).join(', ')}.`;
+    const title = `${name}: ${String(args.command || args.path || args.pattern || '').split('\n')[0].slice(0, 160)}`;
+    this.io.emit('tool.started', { id: call.id, name, kind, title, input: clip(args, 16000) });
+    let output, status = 'completed';
+    try {
+      if (kind !== 'read') {
+        const answer = await this.io.permission({ tool: name, title, kind, input: args });
+        if (answer.decision === 'deny') throw new Error(`The person declined this action${answer.note ? `: ${answer.note}` : '.'}`);
+      }
+      output = await this[name](args);
+    } catch (err) { status = 'failed'; output = `Error: ${err.message}`; }
+    this.io.emit('tool.completed', { id: call.id, status, output: clip(output) });
+    return clip(output, 24000);
+  }
+
+  read_file({ path, offset = 1, limit = 400 }) {
+    const all = readFileSync(this.inside(path), 'utf8').split('\n');
+    const start = Math.max(1, offset);
+    return all.slice(start - 1, start - 1 + limit).map((l, i) => `${start + i}\t${l}`).join('\n') + (all.length > start - 1 + limit ? `\n[${all.length} lines in total]` : '');
+  }
+  list_dir({ path = '.' }) {
+    const dir = this.inside(path);
+    return readdirSync(dir).filter((n) => n !== '.git' && n !== 'node_modules').slice(0, 300)
+      .map((n) => (statSync(join(dir, n)).isDirectory() ? `${n}/` : n)).join('\n') || '(empty folder)';
+  }
+  search({ pattern, path = '.' }) {
+    return this.exec('grep', ['-rnIE', '--exclude-dir=.git', '--exclude-dir=node_modules', '-e', pattern, relative(this.session.cwd, this.inside(path)) || '.'], 20000)
+      .then((out) => out.split('\n').slice(0, 200).join('\n') || 'No matches.');
+  }
+  write_file({ path, content }) {
+    const abs = this.inside(path);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, content);
+    return `Wrote ${relative(this.session.cwd, abs)} (${content.split('\n').length} lines).`;
+  }
+  run_command({ command }) { return this.exec('/bin/sh', ['-c', command], 120000); }
+
+  exec(bin, args, timeout) {
+    return new Promise((done) => {
+      const child = this.child = spawn(bin, args, { cwd: this.session.cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '';
+      const add = (c) => { if (out.length < 64000) out += c; };
+      child.stdout.on('data', add); child.stderr.on('data', add);
+      const timer = setTimeout(() => { out += `\n[stopped after ${timeout / 1000} seconds]`; child.kill(); }, timeout);
+      child.on('error', (err) => { clearTimeout(timer); done(`Error: ${err.message}`); });
+      child.on('exit', (code) => { clearTimeout(timer); this.child = null; done(`${out}${code ? `\n[exit code ${code}]` : ''}`.trim() || '(no output)'); });
+    });
+  }
+
+  interrupt() { this.abort?.abort(); this.child?.kill(); }
+  close() { this.interrupt(); }
+}
+
+export function localAdapter(def) {
+  return {
+    id: def.id, label: def.label, vendor: 'your machine', runs: def.runs || 'local', transport: 'OpenAI-compatible chat completions', needs_model: true,
+    approvals: 'Reads are allowed inside the folder. Every edit and every command is sent to you.',
+    async detect() {
+      try {
+        const headers = {};
+        const key = def.api_key_env && process.env[def.api_key_env];
+        if (key) headers.authorization = `Bearer ${key}`;
+        const res = await fetch(def.list || `${def.base_url}/models`, { headers, signal: AbortSignal.timeout(1500) });
+        if (!res.ok) return null;
+        const body = await res.json();
+        const rows = body.models || body.data || [];
+        const models = rows.sort((a, b) => (b.size || 0) - (a.size || 0)).map((m) => m.name || m.id).filter(Boolean);
+        return models.length ? { path: def.base_url, version: `${models.length} model${models.length === 1 ? '' : 's'}`, models } : null;
+      } catch { return null; }
+    },
+    create: (session, io, cfg) => new LocalRun(def, session, io, cfg),
+  };
+}

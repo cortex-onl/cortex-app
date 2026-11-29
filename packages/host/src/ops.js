@@ -1,0 +1,92 @@
+// The one list of operations. HTTP routes, the OpenAPI document, llms.txt, the MCP tools and the
+// CLI are all generated from this list, so a person and an agent always have the same abilities
+// and the documents cannot drift from the code.
+import { hostname } from 'node:os';
+import { MODES } from './hub.js';
+import { detectAgents } from './agents/index.js';
+import { ApiError, VERSION } from './util.js';
+
+const ID = (what) => ({ type: 'string', required: true, in: 'path', description: `The ${what} id.` });
+
+export const OPS = [
+  { name: 'host.info', method: 'GET', path: '/v1', summary: 'What this host is, which agents are ready, and what needs attention right now.', input: {} },
+  { name: 'agents.list', method: 'GET', path: '/v1/agents', summary: 'Every agent this host knows, whether it is installed, and the local models it found.',
+    input: { fresh: { type: 'boolean', description: 'Detect again instead of using the result from the last 30 seconds.' } } },
+  { name: 'sessions.create', method: 'POST', path: '/v1/sessions', summary: 'Start a session with one agent in one folder. With "prompt" the first turn starts at once.',
+    input: {
+      agent: { type: 'string', required: true, description: 'An agent id from agents.list, for example claude, codex, grok, cursor, gemini, opencode, ollama.' },
+      cwd: { type: 'string', required: true, description: 'Absolute path of the folder the agent works in.' },
+      prompt: { type: 'string', description: 'The first message. Leave out to create an idle session.' },
+      model: { type: 'string', description: 'Model name. Needed for local agents when more than one model is installed; otherwise the agent default.' },
+      mode: { type: 'string', enum: MODES, default: 'ask', description: 'ask: every edit and command needs approval. edits: file edits are allowed, commands need approval. full: nothing needs approval.' },
+      title: { type: 'string', description: 'A short name for the session.' },
+    } },
+  { name: 'sessions.list', method: 'GET', path: '/v1/sessions', summary: 'Sessions on this host, most recently active first.',
+    input: { state: { type: 'string', enum: ['idle', 'running', 'waiting', 'closed'], description: 'Only sessions in this state. waiting means an approval is pending.' }, limit: { type: 'integer', default: 200, description: 'How many to return.' } } },
+  { name: 'sessions.get', method: 'GET', path: '/v1/sessions/{id}', summary: 'One session with its state, usage and last message.', input: { id: ID('session') } },
+  { name: 'sessions.prompt', method: 'POST', path: '/v1/sessions/{id}/turns', summary: 'Send a message to an idle session. Returns at once; follow with sessions.wait.',
+    input: { id: ID('session'), text: { type: 'string', required: true, description: 'The message for the agent.' } } },
+  { name: 'sessions.wait', method: 'GET', path: '/v1/sessions/{id}/wait', summary: 'Block until the session needs attention: the turn finished or failed, or an approval is pending. The call for agents and scripts.',
+    input: { id: ID('session'), after: { type: 'integer', default: 0, description: 'Only consider events after this sequence number. Use next_after from the previous answer.' }, timeout_s: { type: 'integer', default: 60, description: 'Give up after this many seconds (1 to 600) and return reason "timeout".' } } },
+  { name: 'sessions.events', method: 'GET', path: '/v1/sessions/{id}/events', stream: true, summary: 'The session log. JSON by default; with "Accept: text/event-stream" it replays from "after" and then stays open with live events.',
+    input: { id: ID('session'), after: { type: 'integer', default: 0, description: 'Return events after this sequence number.' }, limit: { type: 'integer', default: 1000, description: 'How many to return (JSON only).' } } },
+  { name: 'sessions.interrupt', method: 'POST', path: '/v1/sessions/{id}/interrupt', summary: 'Stop the turn in progress. Pending approvals for it are cancelled.', input: { id: ID('session') } },
+  { name: 'sessions.close', method: 'DELETE', path: '/v1/sessions/{id}', summary: 'Stop the agent process and close the session. The log stays on disk.', input: { id: ID('session') } },
+  { name: 'permissions.list', method: 'GET', path: '/v1/permissions', summary: 'Approval requests waiting for an answer, across all sessions.', input: {} },
+  { name: 'permissions.decide', method: 'POST', path: '/v1/permissions/{id}', summary: 'Answer an approval request.',
+    input: { id: ID('approval request'), decision: { type: 'string', required: true, enum: ['allow', 'allow_session', 'deny'], description: 'allow: this once. allow_session: this tool for the rest of the session. deny: refuse; the agent is told.' }, note: { type: 'string', description: 'Shown to the agent when you deny, so it can change course.' } } },
+  { name: 'races.create', method: 'POST', path: '/v1/races', summary: 'Give the same prompt to two or more agents at once and compare. When agents may edit, each gets its own git worktree.',
+    input: {
+      prompt: { type: 'string', required: true, description: 'The task every agent receives.' },
+      cwd: { type: 'string', required: true, description: 'Absolute path of the project folder.' },
+      agents: { type: 'array', required: true, description: 'Agent ids, optionally with a model after a colon: ["claude", "codex", "ollama:qwen3.8:27b"].' },
+      mode: { type: 'string', enum: MODES, default: 'ask', description: 'The approval mode for every racer.' },
+    } },
+  { name: 'races.list', method: 'GET', path: '/v1/races', summary: 'Races on this host, newest first.', input: {} },
+  { name: 'races.get', method: 'GET', path: '/v1/races/{id}', summary: 'One race with the state and last message of each racer.', input: { id: ID('race') } },
+  { name: 'events.feed', method: 'GET', path: '/v1/events', stream: true, streamOnly: true, summary: 'A live stream (text/event-stream) of stored events from every session. For clients that show the whole host.', input: {} },
+];
+
+/** Bind each operation name to the function that performs it. */
+export function bindOps({ hub, adapters, config }) {
+  return {
+    'host.info': async () => {
+      const agents = await detectAgents(adapters, config);
+      const sessions = hub.list({ limit: 100000 });
+      return {
+        name: 'cortex-host', version: VERSION, machine: hostname(),
+        docs: { for_agents: '/llms.txt', openapi: '/openapi.json' },
+        modes: MODES, agents_ready: agents.filter((a) => a.available).map((a) => a.id),
+        counts: {
+          sessions: sessions.length, running: sessions.filter((s) => s.state === 'running').length,
+          waiting: sessions.filter((s) => s.state === 'waiting').length, pending_permissions: hub.pending().length,
+        },
+      };
+    },
+    'agents.list': async ({ fresh }) => ({ agents: await detectAgents(adapters, config, { fresh }) }),
+    'sessions.create': async (input) => {
+      const adapter = adapters.get(input.agent);
+      if (adapter?.needs_model && !input.model) {
+        const found = (await detectAgents(adapters, config)).find((a) => a.id === input.agent);
+        input.model = config.agents?.[input.agent]?.model || found?.models?.[0];
+        if (!input.model) {
+          throw new ApiError(400, 'missing_field', `${adapter.label} needs a model and none was found on this machine.`,
+            'Send "model", or install one first (for Ollama: `ollama pull <model>`), then call agents.list with fresh=true.', 'model');
+        }
+      }
+      return hub.createSession(input);
+    },
+    'sessions.list': async (input) => ({ sessions: hub.list(input) }),
+    'sessions.get': async ({ id }) => hub.view(hub.must(id)),
+    'sessions.prompt': async ({ id, text }) => hub.prompt(id, text),
+    'sessions.wait': async ({ id, after, timeout_s }) => hub.wait(id, { after, timeout_s }),
+    'sessions.events': async ({ id, after, limit }) => { hub.must(id); const events = hub.store.readEvents(id, after, limit); return { events, next_after: events.length ? events[events.length - 1].seq : after }; },
+    'sessions.interrupt': async ({ id }) => hub.interrupt(id),
+    'sessions.close': async ({ id }) => hub.close(id),
+    'permissions.list': async () => ({ permissions: hub.pending() }),
+    'permissions.decide': async ({ id, decision, note }) => hub.decide(id, decision, note),
+    'races.create': async (input) => hub.createRace(input),
+    'races.list': async () => ({ races: hub.listRaces() }),
+    'races.get': async ({ id }) => hub.getRace(id),
+  };
+}

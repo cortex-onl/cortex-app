@@ -1,0 +1,47 @@
+// Shared process plumbing for adapters that drive a vendor's own CLI.
+import { spawn, execFile } from 'node:child_process';
+import { which } from '../util.js';
+
+/** Version string of an installed CLI, or null when it is not installed. */
+export function cliVersion(bin, args = ['--version']) {
+  const path = which(bin);
+  if (!path) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    execFile(path, args, { timeout: 8000 }, (err, stdout, stderr) => {
+      const line = String(stdout || stderr || '').trim().split('\n')[0] || '';
+      resolve({ path, version: line.slice(0, 80) || 'installed' });
+    });
+  });
+}
+
+/** Spawn a CLI in a folder and keep the last lines of stderr for error messages. */
+export function start(bin, args, { cwd, env } = {}) {
+  const path = which(bin);
+  if (!path) {
+    const err = new Error(`"${bin}" is not installed on this machine.`);
+    err.code = 'agent_not_installed'; err.fix = `Install ${bin} and make sure it runs from a terminal, then try again.`;
+    throw err;
+  }
+  const child = spawn(path, args, { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+  child.stderrTail = '';
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', (chunk) => { child.stderrTail = (child.stderrTail + chunk).slice(-1500); });
+  child.stdin.on('error', () => { /* the agent exited; the exit handler reports it */ });
+  return child;
+}
+
+/** Classify a tool name into the kinds the approval rules understand. */
+export function kindOf(name = '') {
+  const n = name.toLowerCase();
+  if (/(write|edit|patch|create|delete|move|rename|notebook)/.test(n)) return 'edit';
+  if (/(bash|shell|exec|command|terminal|run)/.test(n)) return 'execute';
+  if (/(fetch|web|http|browser|search_web)/.test(n)) return 'fetch';
+  if (/(read|glob|grep|list|search|ls|find|think)/.test(n)) return 'read';
+  return 'other';
+}
+
+/** A one-line human title for a tool call. */
+export function titleOf(name, input = {}) {
+  const v = input.command || input.file_path || input.path || input.pattern || input.url || input.query || input.description;
+  return v ? `${name}: ${String(v).split('\n')[0].slice(0, 160)}` : name;
+}
