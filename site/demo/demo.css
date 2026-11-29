@@ -1,0 +1,8 @@
+/* The recording note above the client, and the room it takes from the client's full-height layout. */
+body { display: flex; flex-direction: column; height: 100dvh; }
+.app { flex: 1 1 auto; min-height: 0; height: auto; }
+.recording { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-md); padding: var(--space-xs) var(--space-md); background: var(--surface); border-bottom: 1px solid var(--border); font-size: var(--text-footnote); color: var(--ink-muted); }
+.recording b { color: var(--ink); font-weight: 600; }
+.recording span { flex: 1 1 12ch; min-width: 0; }
+.recording a, .recording button { min-height: var(--hit-touch); display: inline-flex; align-items: center; color: var(--accent); background: none; border: 0; padding: 0 var(--space-xs); font: inherit; cursor: pointer; text-decoration: underline; }
+.framed .recording a { display: none; }

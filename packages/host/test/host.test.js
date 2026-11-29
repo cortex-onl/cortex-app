@@ -316,6 +316,14 @@ test('a registry agent is listed only when its command is installed and answers 
   assert.ok(json.agents.every((a) => a.available || a.support !== 'registry'));
 });
 
+test('a long prompt becomes a title cut at a word and marked as cut', async () => {
+  const { brief } = await import('../src/hub.js');
+  assert.equal(brief('Fix the bug', 64), 'Fix the bug');
+  assert.equal(brief('In greet.js, make greet() fall back to "world" when no name is given. Keep the change small.', 64), 'In greet.js, make greet() fall back to "world" when no name is…');
+  assert.equal(brief('first line\nsecond line', 64), 'first line');
+  assert.ok(brief('x'.repeat(200), 64).length <= 64);
+});
+
 test('the MCP server lists one tool per operation and can call the host', async () => {
   const child = spawn(process.execPath, [CLI, 'mcp'], { env: { ...process.env, CORTEX_HOST_HOME: home, CORTEX_HOST_URL: base }, stdio: ['pipe', 'pipe', 'inherit'] });
   const replies = new Map(); let buf = '';

@@ -100,7 +100,7 @@ pre.diff .more { color: var(--ink-muted); }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 .review { display: grid; gap: var(--space-sm); max-width: 78ch; margin: 0 auto; padding: var(--space-md); }
-.review .files { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-xxs); }
+.review .files { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2xs); }
 .review .files li { display: flex; gap: var(--space-sm); justify-content: space-between; align-items: baseline; min-width: 0; }
 .review .files code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .review .files span { color: var(--ink-muted); font-size: var(--text-footnote); white-space: nowrap; font-variant-numeric: tabular-nums; }

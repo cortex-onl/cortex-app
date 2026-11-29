@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Cortex: run any coding agent on your own machine</title>
+<meta name="description" content="Cortex is an open-source host for the coding agents you already use and for local models that need no account. Approve each edit as a diff from an iPhone or a browser tab. Agents can drive it too.">
+<link rel="canonical" href="https://www.cortex.onl/">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="alternate" type="text/markdown" href="/index.md" title="This page as Markdown">
+<link rel="alternate" type="text/plain" href="/llms.txt" title="Guide for agents">
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/site.css">
+<script src="/site.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+<header class="top">
+  <a class="brand" href="/" aria-label="Cortex, home"><img src="/icon.svg" alt="" width="28" height="28"><span>Cortex</span></a>
+  <nav aria-label="Page">
+    <a href="#today">What works</a>
+    <a href="#agents">For agents</a>
+    <a href="#data">Your data</a>
+    <button type="button" id="theme" aria-label="Switch between light and dark">Dark</button>
+  </nav>
+</header>
+
+<main id="main">
+<section class="hero">
+  <div class="pitch">
+    <p class="status"><span class="dot" aria-hidden="true"></span>Built and tested. Not released yet.</p>
+    <h1>Run any coding agent on your own machine. Answer it from your phone.</h1>
+    <p class="lede">Cortex is an open-source host for the coding agents you already use, and for local models that need no account. It shows you each edit as a diff before it happens, on an iPhone or in a browser tab. Another agent can drive it through the same door you use.</p>
+    <p class="acts">
+      <a class="btn primary" href="/demo/">Step through a real session</a>
+      <a class="btn" href="/llms.txt">Guide for agents</a>
+    </p>
+    <p class="fine">The replay is a recording of Claude Code changing one file. You press Allow. Nothing runs and nothing is sent.</p>
+  </div>
+  <div class="stage">
+    <div class="phone live" aria-label="A recorded session you can step through">
+      <iframe src="/demo/" title="A recorded Cortex session. Press Allow to step through it." loading="lazy"></iframe>
+    </div>
+    <a class="phone still" href="/demo/"><img src="/shots/web-phone-approval.png" width="390" height="844" alt="A phone showing an agent asking to edit greet.js, with the change as a red and green diff and the buttons Allow, Deny and Allow for this session"></a>
+  </div>
+</section>
+
+<section class="three" aria-label="What you do with it">
+  <article>
+    <img src="/shots/ios-approval.png" width="402" height="874" loading="lazy" alt="The iPhone app showing an approval request as a diff">
+    <h2>Approve</h2>
+    <p>An edit arrives as a diff. A command arrives as the command. Allow it once, allow that tool for the session, or deny it with a note the agent reads.</p>
+  </article>
+  <article>
+    <img src="/shots/ios-changes.png" width="402" height="874" loading="lazy" alt="The iPhone app showing one changed file and its patch">
+    <h2>Review</h2>
+    <p>One tap shows every file that differs from the last commit, and the patch. An agent can ask for the same patch before it tells you the work is done.</p>
+  </article>
+  <article>
+    <img src="/shots/ios-race.png" width="402" height="874" loading="lazy" alt="The iPhone app showing three agents answering the same question, one of them a local model that got it wrong">
+    <h2>Race</h2>
+    <p>Give one task to several agents at once and compare. In this run Claude Code and Codex were right and the local model was wrong. That is the point of looking.</p>
+  </article>
+</section>
+
+<section id="today">
+  <h2>What works today</h2>
+  <p class="intro">Each row marked Works is covered by the test suite or was run for real on our machine. The screenshots on this page are those runs.</p>
+  <div class="table">
+  <table>
+    <thead><tr><th scope="col">Thing</th><th scope="col">State</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Start, follow, stop and continue a session</th><td><b class="yes">Works</b></td></tr>
+      <tr><th scope="row">Approvals as a diff or a command, in a browser and on iPhone</th><td><b class="yes">Works</b></td></tr>
+      <tr><th scope="row">Review what changed since the last commit</th><td><b class="yes">Works</b></td></tr>
+      <tr><th scope="row">Race several agents on one task, each in its own git worktree when they may edit</th><td><b class="yes">Works</b></td></tr>
+      <tr><th scope="row">Local models with no account: Ollama, LM Studio, any OpenAI-compatible server</th><td><b class="yes">Works</b> Run for real on Ollama</td></tr>
+      <tr><th scope="row">Claude Code, Codex, OpenCode</th><td><b class="yes">Works</b> Real turns completed</td></tr>
+      <tr><th scope="row">Grok Build, Cursor Agent, Gemini CLI</th><td><b class="part">Starts</b> No completed turn on our machine yet</td></tr>
+      <tr><th scope="row">Thirteen more agents from the public Agent Client Protocol registry</th><td><b class="part">Untested</b> Listed only when installed</td></tr>
+      <tr><th scope="row">An agent driving the host: HTTP, OpenAPI, MCP, command line</th><td><b class="yes">Works</b></td></tr>
+      <tr><th scope="row">iPhone app</th><td><b class="part">Builds</b> Passes its tests and runs in the simulator. Not in the App Store</td></tr>
+      <tr><th scope="row">Notifications while the phone sleeps</th><td><b class="no">Not yet</b></td></tr>
+      <tr><th scope="row">Install with one command</th><td><b class="no">Not yet</b> The source is not public yet</td></tr>
+      <tr><th scope="row">Android app, desktop app</th><td><b class="no">Not yet</b></td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section class="wide">
+  <h2>The same thing on a desk</h2>
+  <p class="intro">The browser app is served by the host itself. There is no build step and nothing to install in the browser.</p>
+  <img class="shot" src="/shots/web-desktop-approval.png" width="1280" height="800" loading="lazy" alt="The browser app on a desktop: sessions listed on the left, and on the right Claude Code asking to edit greet.js with the change shown as a diff">
+</section>
+
+<section id="agents">
+  <h2>Built for agents as much as for people</h2>
+  <p class="intro">An agent gets exactly the abilities a person has, from one list of operations. The guide, the OpenAPI document, the MCP tools and the command line are all generated from that list, so they cannot drift apart.</p>
+  <ol class="loop">
+    <li><code>agents.list</code> says which agents and local models are ready.</li>
+    <li><code>sessions.create</code> starts one in a folder.</li>
+    <li><code>sessions.wait</code> blocks until the turn ends or an approval is pending. No polling.</li>
+    <li><code>permissions.decide</code> sends the person's answer. The guide tells agents the person decides.</li>
+    <li><code>sessions.changes</code> returns the patch, so the agent can check the work before it reports.</li>
+  </ol>
+  <pre tabindex="0"><code>curl -s http://127.0.0.1:7717/v1/sessions \
+  -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
+  -d '{"agent":"ollama","cwd":"/path/to/project","prompt":"What does this project do?"}'
+
+curl -s "http://127.0.0.1:7717/v1/sessions/$ID/wait?timeout_s=120" \
+  -H "Authorization: Bearer $TOKEN"</code></pre>
+  <p>Every refusal is JSON with <code>code</code>, <code>message</code> and <code>fix</code>. The fix says what to change.</p>
+  <p class="acts">
+    <a class="btn" href="/llms.txt">/llms.txt</a>
+    <a class="btn" href="/cortex-host.llms.txt">The host's own guide</a>
+    <a class="btn" href="/openapi.json">/openapi.json</a>
+    <a class="btn" href="/index.md">This page as Markdown</a>
+  </p>
+</section>
+
+<section id="data">
+  <h2>What it does with your data</h2>
+  <ul class="facts">
+    <li>The host listens on 127.0.0.1 unless you start it on another address.</li>
+    <li>Every call needs a token kept in a file that your user account alone can read.</li>
+    <li>The host has no telemetry, no analytics and no update check. Its outgoing requests go to the model servers you configured, such as Ollama on your own machine.</li>
+    <li>Cortex never reads, stores or forwards a vendor credential, and it never starts a sign-in flow. It starts the vendor's own program, which uses the login it already has.</li>
+    <li>An agent you start sends your work to its vendor under your own account. A local model talks to nobody.</li>
+    <li>Sessions are plain text files in a folder in your home directory.</li>
+    <li>A command run by the built-in local agent is not sandboxed. That is why commands wait for you unless you choose the mode that asks nothing.</li>
+  </ul>
+  <p class="fine">This site has no analytics script, no form and no requests to other sites. It keeps your light or dark choice in your browser.</p>
+</section>
+
+<section class="close">
+  <h2>Where it stands</h2>
+  <p>Cortex is built and tested. The source is not public yet, so there is nothing to install today. The code carries the MIT license and needs no account.</p>
+  <p class="acts"><a class="btn primary" href="/demo/">Step through a real session</a></p>
+</section>
+</main>
+
+<footer class="bottom">
+  <p>Cortex. Open-source tools for people who work with agents.</p>
+  <p><a href="/llms.txt">llms.txt</a> <a href="/openapi.json">openapi.json</a> <a href="/index.md">index.md</a> <a href="/demo/">Replay</a></p>
+  <p>Looking for a managed Cortex deployment? <a href="https://frontiercortex.com" rel="noopener">frontiercortex.com</a></p>
+</footer>
+</body>
+</html>

@@ -10,7 +10,7 @@ Cortex is one small program, `cortex-host`, that you start on the machine where 
 
 ![The browser app on a desktop, showing an approval as a diff](docs/shots/web-desktop-approval.png)
 
-Every screenshot in `docs/shots/` is a real session: Claude Code, Codex and a local Ollama model working in a small demo repository. Nothing in them is staged.
+Every screenshot in `docs/shots/` is a real session: Claude Code, Codex and a local Ollama model working in a small demo repository. Nothing in them is staged. The two desktop screenshots show those sessions replayed from their logs by the same browser app, with the machine's name replaced.
 
 ## Paste this to your agent
 
@@ -132,6 +132,8 @@ packages/host/web     the browser app (no build step)
 packages/host/test    the test suite (node --test)
 apps/ios              the iPhone app and its tests
 scripts/shots.mjs     screenshots through headless Chrome
+scripts/build-site.mjs  the site's generated parts, and the guard on what it publishes
+site/                 the public site, with a replay of a recorded session
 docs/                 scorecard, claims, screenshots
 ```
 

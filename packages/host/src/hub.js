@@ -8,6 +8,14 @@ import { ApiError, newId, now, clip } from './util.js';
 
 export const MODES = ['ask', 'edits', 'full'];
 const short = (session, title) => String(title ?? '').replaceAll(`${session.cwd}/`, '');
+// A prompt as a title: its first line, cut at a word, marked when it was cut.
+export const brief = (text, max) => {
+  const line = String(text ?? '').trim().split('\n')[0].trim();
+  if (line.length <= max) return line;
+  const cut = line.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:.]+$/, '')}…`;
+};
 export const ATTENTION = new Set(['turn.completed', 'turn.failed', 'permission.requested', 'session.closed']);
 const EPHEMERAL = new Set(['message.delta', 'thought.delta']);
 
@@ -111,7 +119,7 @@ export class Hub extends EventEmitter {
     const session = {
       id: newId('ses'), agent: adapter.id, agent_label: adapter.label, cwd,
       model: input.model || null, mode: input.mode || 'ask',
-      title: input.title || (input.prompt ? input.prompt.trim().slice(0, 64) : `${adapter.label} in ${basename(cwd)}`),
+      title: input.title || (input.prompt ? brief(input.prompt, 64) : `${adapter.label} in ${basename(cwd)}`),
       state: 'idle', seq: 0, turns: 0, created_at: now(), updated_at: now(),
       usage: { input_tokens: 0, output_tokens: 0, cost_usd: 0 },
       last_prompt: null, last_message: null, last_turn: null, last_error: null,
@@ -284,7 +292,7 @@ export class Hub extends EventEmitter {
         execFileSync('git', ['-C', root, 'worktree', 'add', '-q', '-b', `cortex/${race.id}-${i + 1}-${spec.agent}`, dir], { stdio: 'pipe' });
         race.worktrees.push(dir);
       }
-      const s = this.createSession({ ...spec, cwd: dir, mode, prompt, race_id: race.id, title: `${spec.agent}${spec.model ? ` (${spec.model})` : ''}: ${prompt.trim().slice(0, 48)}` });
+      const s = this.createSession({ ...spec, cwd: dir, mode, prompt, race_id: race.id, title: `${spec.agent}${spec.model ? ` (${spec.model})` : ''}: ${brief(prompt, 48)}` });
       race.session_ids.push(s.id);
     });
     this.races.set(race.id, race);

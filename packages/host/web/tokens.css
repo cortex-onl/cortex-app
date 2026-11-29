@@ -1,22 +1,6 @@
-/*!
- * house-theme.css — the house design tokens, light-default with a first-class dark theme.
- *
- * STANDARD:  canon/house-theme-light-default-standard.md   (decision D5, Matthew 2026-08-01)
- * TOKENS:    canon/house-theme-tokens.json                 (the one source; colors, scales, motion)
- * GATE:      scripts/core/theme-contrast-check.py --file canon/house-theme-tokens.json
- * GENERATE:  scripts/core/theme-contrast-check.py --file canon/house-theme-tokens.json --sync <this file>
- *
- * The block between the GENERATED markers is written by that script, which refuses to emit a theme
- * that fails contrast. Never edit it by hand; --check-sync goes red on drift. Everything outside the
- * markers is hand-written. SwiftUI apps use the sibling HouseTheme.swift, generated from the same JSON.
- *
- * Pair with house-theme.js (or the inline no-FOUC snippet in the standard) so `data-theme`
- * is set on <html> BEFORE first paint.
- */
+/* Design tokens: light by default, with a first-class dark theme. The generated block is not edited by hand. */
 
-/* BEGIN GENERATED house-theme tokens — edit canon/house-theme-tokens.json, then run
-   scripts/core/theme-contrast-check.py --file canon/house-theme-tokens.json --sync <this file>.
-   Ratios are computed by that script, never estimated. */
+/* BEGIN GENERATED house-theme tokens */
 :root,
 [data-theme="light"] {
   --bg:             #fafafa;
@@ -111,7 +95,7 @@
   --press-scale: 0.96;
 }
 /* END GENERATED house-theme tokens */
-/* Base surface. Deliberately NOT #000-on-#fff: see the standard's readability section. */
+/* Base surface. Deliberately not pure black on pure white. */
 body {
   background: var(--bg);
   color: var(--ink);
@@ -121,7 +105,7 @@ body {
 
 a { color: var(--accent); }
 
-/* Focus must be visible in BOTH themes — never `outline: none` without a replacement. */
+/* Focus must be visible in both themes. */
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;

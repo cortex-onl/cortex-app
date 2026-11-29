@@ -195,7 +195,7 @@ function renderSide() {
     h('header', { class: 'bar' },
       h('h1', null, 'Cortex', h('span', { class: 'sub' }, state.online ? `${state.info?.machine || 'this host'} · ${state.info?.agents_ready?.length || 0} agents ready` : 'Reconnecting to the host…')),
       h('button', { class: 'btn quiet', 'aria-label': 'Switch between light and dark', onclick: () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; store.set('cortex.theme', t); } }, 'Theme'),
-      'Notification' in window && Notification.permission === 'default' ? h('button', { class: 'btn quiet', title: 'Tell me when an agent needs an answer and this tab is hidden', onclick: () => Notification.requestPermission().then(renderSide) }, 'Alerts') : null,
+      'Notification' in window && Notification.permission === 'default' && !window.CORTEX_DEMO ? h('button', { class: 'btn quiet', title: 'Tell me when an agent needs an answer and this tab is hidden', onclick: () => Notification.requestPermission().then(renderSide) }, 'Alerts') : null,
       h('button', { class: 'btn primary', title: 'New session (n)', onclick: () => { location.hash = '#/new'; } }, 'New')),
     h('div', { class: 'scroll' },
       state.permissions.length ? [h('div', { class: 'label' }, 'Needs you'), state.permissions.map((p) => permCard(p, true))] : null,
@@ -379,6 +379,6 @@ async function boot() {
     else if (e.key === '/') { e.preventDefault(); document.querySelector('.composer textarea, .form textarea')?.focus(); }
     else if (e.key === 'Escape') location.hash = '#/';
   });
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && !window.CORTEX_DEMO) navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 boot();

@@ -1,0 +1,932 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "cortex-host",
+  "version": "0.0.1",
+  "license": {
+   "name": "MIT"
+  },
+  "description": "Run coding agents on your own machine and drive them from anywhere. See /llms.txt for the agent guide."
+ },
+ "paths": {
+  "/v1": {
+   "get": {
+    "operationId": "host.info",
+    "summary": "What this host is, which agents are ready, and what needs attention right now.",
+    "parameters": [],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/agents": {
+   "get": {
+    "operationId": "agents.list",
+    "summary": "Every agent this host knows, whether it is installed, and the local models it found.",
+    "parameters": [
+     {
+      "name": "fresh",
+      "in": "query",
+      "required": false,
+      "description": "Detect again instead of using the result from the last 30 seconds.",
+      "schema": {
+       "type": "boolean"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/sessions": {
+   "post": {
+    "operationId": "sessions.create",
+    "summary": "Start a session with one agent in one folder. With \"prompt\" the first turn starts at once.",
+    "parameters": [],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "agent": {
+          "type": "string",
+          "description": "An agent id from agents.list, for example claude, codex, grok, cursor, gemini, opencode, ollama."
+         },
+         "cwd": {
+          "type": "string",
+          "description": "Absolute path of the folder the agent works in."
+         },
+         "prompt": {
+          "type": "string",
+          "description": "The first message. Leave out to create an idle session."
+         },
+         "model": {
+          "type": "string",
+          "description": "Model name. Needed for local agents when more than one model is installed; otherwise the agent default."
+         },
+         "mode": {
+          "type": "string",
+          "enum": [
+           "ask",
+           "edits",
+           "full"
+          ],
+          "default": "ask",
+          "description": "ask: every edit and command needs approval. edits: file edits are allowed, commands need approval. full: nothing needs approval."
+         },
+         "title": {
+          "type": "string",
+          "description": "A short name for the session."
+         }
+        },
+        "required": [
+         "agent",
+         "cwd"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "operationId": "sessions.list",
+    "summary": "Sessions on this host, most recently active first.",
+    "parameters": [
+     {
+      "name": "state",
+      "in": "query",
+      "required": false,
+      "description": "Only sessions in this state. waiting means an approval is pending.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "idle",
+        "running",
+        "waiting",
+        "closed"
+       ]
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "How many to return.",
+      "schema": {
+       "type": "integer",
+       "default": 200
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/sessions/{id}": {
+   "get": {
+    "operationId": "sessions.get",
+    "summary": "One session with its state, usage and last message.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The session id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "operationId": "sessions.close",
+    "summary": "Stop the agent process and close the session. The log stays on disk.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The session id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/sessions/{id}/turns": {
+   "post": {
+    "operationId": "sessions.prompt",
+    "summary": "Send a message to an idle session. Returns at once; follow with sessions.wait.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The session id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string",
+          "description": "The message for the agent."
+         }
+        },
+        "required": [
+         "text"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/sessions/{id}/wait": {
+   "get": {
+    "operationId": "sessions.wait",
+    "summary": "Block until the session needs attention: the turn finished or failed, or an approval is pending. The call for agents and scripts.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The session id.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "after",
+      "in": "query",
+      "required": false,
+      "description": "Only consider events after this sequence number. Use next_after from the previous answer.",
+      "schema": {
+       "type": "integer",
+       "default": 0
+      }
+     },
+     {
+      "name": "timeout_s",
+      "in": "query",
+      "required": false,
+      "description": "Give up after this many seconds (1 to 600) and return reason \"timeout\".",
+      "schema": {
+       "type": "integer",
+       "default": 60
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/sessions/{id}/events": {
+   "get": {
+    "operationId": "sessions.events",
+    "summary": "The session log. JSON by default; with \"Accept: text/event-stream\" it replays from \"after\" and then stays open with live events.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The session id.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "after",
+      "in": "query",
+      "required": false,
+      "description": "Return events after this sequence number.",
+      "schema": {
+       "type": "integer",
+       "default": 0
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "How many to return (JSON only).",
+      "schema": {
+       "type": "integer",
+       "default": 1000
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/sessions/{id}/changes": {
+   "get": {
+    "operationId": "sessions.changes",
+    "summary": "What is different in the session folder since its last commit: each file, the lines added and removed, and the patch. Read it before you tell a person the work is done.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The session id.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "max_bytes",
+      "in": "query",
+      "required": false,
+      "description": "Cut the patch at about this many characters and set \"truncated\".",
+      "schema": {
+       "type": "integer",
+       "default": 200000
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/sessions/{id}/interrupt": {
+   "post": {
+    "operationId": "sessions.interrupt",
+    "summary": "Stop the turn in progress. Pending approvals for it are cancelled.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The session id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/permissions": {
+   "get": {
+    "operationId": "permissions.list",
+    "summary": "Approval requests waiting for an answer, across all sessions.",
+    "parameters": [],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/permissions/{id}": {
+   "post": {
+    "operationId": "permissions.decide",
+    "summary": "Answer an approval request.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The approval request id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "decision": {
+          "type": "string",
+          "enum": [
+           "allow",
+           "allow_session",
+           "deny"
+          ],
+          "description": "allow: this once. allow_session: this tool for the rest of the session. deny: refuse; the agent is told."
+         },
+         "note": {
+          "type": "string",
+          "description": "Shown to the agent when you deny, so it can change course."
+         }
+        },
+        "required": [
+         "decision"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/races": {
+   "post": {
+    "operationId": "races.create",
+    "summary": "Give the same prompt to two or more agents at once and compare. When agents may edit, each gets its own git worktree.",
+    "parameters": [],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "prompt": {
+          "type": "string",
+          "description": "The task every agent receives."
+         },
+         "cwd": {
+          "type": "string",
+          "description": "Absolute path of the project folder."
+         },
+         "agents": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "description": "Agent ids, optionally with a model after a colon: [\"claude\", \"codex\", \"ollama:qwen3.8:27b\"]."
+         },
+         "mode": {
+          "type": "string",
+          "enum": [
+           "ask",
+           "edits",
+           "full"
+          ],
+          "default": "ask",
+          "description": "The approval mode for every racer."
+         }
+        },
+        "required": [
+         "prompt",
+         "cwd",
+         "agents"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "operationId": "races.list",
+    "summary": "Races on this host, newest first.",
+    "parameters": [],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/races/{id}": {
+   "get": {
+    "operationId": "races.get",
+    "summary": "One race with the state and last message of each racer.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The race id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/events": {
+   "get": {
+    "operationId": "events.feed",
+    "summary": "A live stream (text/event-stream) of stored events from every session. For clients that show the whole host.",
+    "parameters": [],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "text/event-stream": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "bearer": {
+    "type": "http",
+    "scheme": "bearer"
+   }
+  },
+  "schemas": {
+   "Error": {
+    "type": "object",
+    "properties": {
+     "error": {
+      "type": "object",
+      "properties": {
+       "code": {
+        "type": "string"
+       },
+       "message": {
+        "type": "string"
+       },
+       "fix": {
+        "type": "string"
+       },
+       "field": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "code",
+       "message"
+      ]
+     }
+    }
+   }
+  }
+ }
+}
