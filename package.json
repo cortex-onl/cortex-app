@@ -4,7 +4,8 @@
   "license": "MIT",
   "workspaces": ["packages/*"],
   "scripts": {
-    "test": "node --test packages/host/test/",
+    "test": "node --test 'packages/host/test/*.test.js'",
+    "shots": "node scripts/shots.mjs",
     "serve": "node packages/host/src/cli.js serve"
   }
 }

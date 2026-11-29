@@ -242,7 +242,10 @@ export class Hub extends EventEmitter {
     };
     const reasonOf = (ev) => ev.type.replace('.', '_');
     const seen = this.store.readEvents(id, after, 2000).filter((ev) => ATTENTION.has(ev.type));
-    if (seen.length) return Promise.resolve(answer(reasonOf(seen[seen.length - 1])));
+    const last = seen[seen.length - 1];
+    // An approval that was already answered is not news: the turn went on, so keep waiting for its end.
+    const answered = last?.type === 'permission.requested' && session.state === 'running' && !this.pending(id).length;
+    if (last && !answered) return Promise.resolve(answer(reasonOf(last)));
     if (session.state === 'idle' || session.state === 'closed') return Promise.resolve(answer(session.state));
     if (session.state === 'waiting') return Promise.resolve(answer('permission_requested'));
     return new Promise((resolve) => {

@@ -38,7 +38,11 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
   const hub = new Hub({ store, adapters, config });
   const run = bindOps({ hub, adapters, config });
   const routes = OPS.map((op) => ({ op, re: new RegExp(`^${op.path.replace(/\{(\w+)\}/g, '(?<$1>[^/]+)')}$`) }));
-  const allowed = () => new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`, `${listen}:${port}`, ...(config.allow_hosts || []), ...allowHosts].flatMap((h) => (h.includes(':') ? [h] : [h, `${h}:${port}`])));
+  // The names this host answers to. Anything else is refused, which stops DNS rebinding from a web page.
+  const allowed = () => {
+    const p = server.address()?.port || port;
+    return new Set([`127.0.0.1:${p}`, `localhost:${p}`, `[::1]:${p}`, `${listen}:${p}`, ...(config.allow_hosts || []), ...allowHosts].flatMap((h) => (/:\d+$/.test(h) ? [h] : [h, `${h}:${p}`])));
+  };
 
   const json = (res, status, body) => { const text = JSON.stringify(body); res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...SECURITY }); res.end(text); };
   const fail = (res, err) => {
