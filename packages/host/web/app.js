@@ -221,12 +221,40 @@ function renderSession(id) {
   send.addEventListener('click', submit);
   text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(min-width: 900px)').matches) { e.preventDefault(); submit(); } });
   stopBtn.addEventListener('click', () => api('POST', `/v1/sessions/${id}/interrupt`).catch(toast));
+  // What the folder looks like next to its last commit: the review step after the agent worked.
+  const review = h('div', { class: 'review hide' });
+  const reviewBtn = h('button', { class: 'btn quiet', 'aria-pressed': 'false' }, 'Changes');
+  reviewBtn.addEventListener('click', async () => {
+    const opening = review.classList.contains('hide');
+    review.classList.toggle('hide', !opening); timeline.classList.toggle('hide', opening);
+    reviewBtn.setAttribute('aria-pressed', String(opening)); reviewBtn.textContent = opening ? 'Timeline' : 'Changes';
+    if (!opening) return;
+    review.replaceChildren(h('p', { class: 'note' }, 'Reading the folder…'));
+    try {
+      const c = await api('GET', `/v1/sessions/${id}/changes`);
+      // A patch read by a person: the file name once, the hunks, and none of git's bookkeeping lines.
+      const lines = [];
+      for (const l of c.patch.replace(/\n$/, '').split('\n')) {
+        const file = /^diff --git a\/(.*) b\/\1$/.exec(l);
+        if (file) lines.push(h('span', { class: 'file' }, file[1]));
+        else if (/^(diff |index |--- |\+\+\+ |new file|deleted file|old mode|new mode|similarity|\\ No newline)/.test(l)) continue;
+        else lines.push(h('span', { class: l.startsWith('@@') ? 'more' : l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : null }, l || ' '));
+      }
+      review.replaceChildren(...[
+        h('p', { class: 'asked' }, c.summary),
+        c.files.length && h('ul', { class: 'files' }, c.files.map((f) => h('li', null, h('code', null, f.path), h('span', null, f.added == null ? f.change : `${f.change} · +${f.added} −${f.removed}`)))),
+        c.patch && h('pre', { class: 'diff' }, lines),
+        c.truncated && h('p', { class: 'note' }, 'The patch is longer than this. Run `git diff` in the folder for the rest.'),
+      ].filter(Boolean));
+    } catch (e) { review.replaceChildren(); toast(e); }
+  });
   main.replaceChildren(
     h('header', { class: 'bar' },
       h('button', { class: 'btn quiet only-phone', 'aria-label': 'Back to sessions', onclick: () => { location.hash = '#/'; } }, '‹ Back'),
       h('h1', null, h('span', { class: 't' }, s?.title || 'Session'), h('span', { class: 'sub' }, s ? `${s.agent_label}${s.model ? ` · ${s.model}` : ''} · ${modeWord(s.mode)} · ${s.cwd}${usageWord(s.usage)}` : id)),
+      reviewBtn,
       h('button', { class: 'btn quiet', onclick: async () => { if (confirm('Close this session? The agent process stops. The log stays on the host.')) { await api('DELETE', `/v1/sessions/${id}`).catch(toast); location.hash = '#/'; refresh(); } } }, 'Close')),
-    h('div', { class: 'scroll' }, timeline),
+    h('div', { class: 'scroll' }, timeline, review),
     h('div', { class: 'composer' }, text, send, stopBtn));
   state.timeline?.stop();
   state.timeline = new Timeline(id, timeline, busy);

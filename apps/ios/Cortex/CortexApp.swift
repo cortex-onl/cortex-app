@@ -12,11 +12,11 @@ struct CortexApp: App {
                 .tint(HouseTheme.Palette.accent)
                 .onAppear { model.start() }
                 .onOpenURL { url in
-                    // cortex://pair?url=...&token=...   cortex://session/<id>   cortex://race/<id>   cortex://new
+                    // cortex://pair?url=...&token=...   cortex://session/<id>[/changes]   cortex://race/<id>   cortex://new
                     if let pairing = Pairing.parse(url.absoluteString) {
                         Task { try? await model.pair(pairing) }
                     } else if let route = Route(link: url) {
-                        model.path = [route]
+                        model.path = route.stack
                     }
                 }
                 .onChange(of: scenePhase) { _, phase in
@@ -43,6 +43,7 @@ struct RootView: View {
                             case .session(let id): SessionView(id: id)
                             case .newSession: NewSessionView()
                             case .race(let id): RaceView(id: id)
+                            case .changes(let id): ChangesView(id: id)
                             }
                         }
                 }

@@ -200,6 +200,54 @@ struct Race: Codable, Identifiable {
     let done: Bool
 }
 
+/// What is different in a session's folder since its last commit.
+struct Changes: Codable {
+    struct File: Codable, Identifiable {
+        let path: String
+        let change: String
+        let added: Int?
+        let removed: Int?
+        var id: String { path }
+        var countWord: String { added.map { "\(change) · +\($0) −\(removed ?? 0)" } ?? change }
+    }
+    let git: Bool
+    let summary: String
+    let files: [File]
+    let patch: String
+    let truncated: Bool
+}
+
+/// One line of a patch as a person reads it: the file name once, the hunks, none of git's bookkeeping.
+struct PatchLine: Identifiable, Equatable {
+    enum Kind { case file, hunk, added, removed, context }
+    let id: Int
+    let kind: Kind
+    let text: String
+
+    static func parse(_ patch: String) -> [PatchLine] {
+        let skipped = ["diff ", "index ", "--- ", "+++ ", "new file", "deleted file", "old mode", "new mode", "similarity", "\\ No newline"]
+        var out: [PatchLine] = []
+        guard !patch.isEmpty else { return out }
+        var body = patch
+        if body.hasSuffix("\n") { body.removeLast() }
+        for line in body.components(separatedBy: "\n") {
+            let kind: Kind
+            var text = line
+            if line.hasPrefix("diff --git a/"), let split = line.range(of: " b/", options: .backwards) {
+                kind = .file
+                text = String(line[split.upperBound...])
+            } else if skipped.contains(where: line.hasPrefix) {
+                continue
+            } else if line.hasPrefix("@@") { kind = .hunk }
+            else if line.hasPrefix("+") { kind = .added }
+            else if line.hasPrefix("-") { kind = .removed }
+            else { kind = .context }
+            out.append(PatchLine(id: out.count, kind: kind, text: text.isEmpty ? " " : text))
+        }
+        return out
+    }
+}
+
 struct SessionList: Codable { let sessions: [Session] }
 struct PermissionList: Codable { let permissions: [Permission] }
 struct AgentList: Codable { let agents: [Agent] }

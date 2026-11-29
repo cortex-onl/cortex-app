@@ -9,7 +9,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   const p = (s = '') => lines.push(s);
   p('# cortex-host');
   p();
-  p('> cortex-host runs coding agents on the machine it is installed on and lets a person, or another agent, drive them over plain HTTP and JSON. It drives Claude Code, Codex, Grok Build, Cursor Agent, Gemini CLI and OpenCode through each vendor\'s own CLI under the login already on the machine, and runs local models (Ollama, LM Studio, any OpenAI-compatible server) with no account. MIT license. No telemetry. It listens on 127.0.0.1 unless the person starts it otherwise.');
+  p('> cortex-host runs coding agents on the machine it is installed on and lets a person, or another agent, drive them over plain HTTP and JSON. It drives Claude Code, Codex, Grok Build, Cursor Agent, Gemini CLI and OpenCode through each vendor\'s own CLI under the login already on the machine, and runs local models (Ollama, LM Studio, any OpenAI-compatible server) with no account. Any other agent that speaks the Agent Client Protocol can be added with one block in the config file. MIT license. No telemetry. It listens on 127.0.0.1 unless the person starts it otherwise.');
   p();
   p('This file is for an agent that was asked to use a cortex-host. Every operation below is real in this version, and the browser app, the iPhone app, the CLI and the MCP tools use exactly these operations.');
   p();
@@ -26,7 +26,8 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p('2. `sessions.create` with `agent`, `cwd` and `prompt`. Keep the returned `id`.');
   p('3. `sessions.wait` with that id. It returns when the turn finished (`turn_completed`), failed (`turn_failed`), or an approval is pending (`permission_requested`). Pass `next_after` from each answer as `after` in the next call.');
   p('4. If an approval is pending, tell the person what the agent wants to do (`pending_permissions[].title`) and send their answer with `permissions.decide`. Then wait again.');
-  p('5. Read `last_message` for the agent\'s answer. Send a follow-up with `sessions.prompt`, or finish with `sessions.close`.');
+  p('5. Read `last_message` for the agent\'s answer. If the agent may have edited files, call `sessions.changes` and check the patch yourself before you tell the person the work is done.');
+  p('6. Send a follow-up with `sessions.prompt`, or finish with `sessions.close`.');
   p();
   p('## Rules for agents');
   p();

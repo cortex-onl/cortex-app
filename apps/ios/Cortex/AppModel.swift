@@ -5,17 +5,26 @@ enum Route: Hashable {
     case session(String)
     case newSession
     case race(String)
+    case changes(String)
 
-    /// Links another app, a notification or an agent can hand to a person: cortex://session/<id>
+    /// Links another app, a notification or an agent can hand to a person:
+    /// cortex://session/<id>   cortex://session/<id>/changes   cortex://race/<id>   cortex://new
     init?(link: URL) {
         guard link.scheme?.lowercased() == "cortex", let host = link.host else { return nil }
-        let id = link.pathComponents.dropFirst().first
+        let parts = link.pathComponents.dropFirst()
+        let id = parts.first
         switch host {
-        case "session": guard let id else { return nil }; self = .session(id)
+        case "session": guard let id else { return nil }; self = parts.dropFirst().first == "changes" ? .changes(id) : .session(id)
         case "race": guard let id else { return nil }; self = .race(id)
         case "new": self = .newSession
         default: return nil
         }
+    }
+
+    /// The screens to show for this destination, so Back from a review lands on its session.
+    var stack: [Route] {
+        if case .changes(let id) = self { return [.session(id), self] }
+        return [self]
     }
 }
 
@@ -50,7 +59,7 @@ final class AppModel {
         // For screenshots and UI checks in the simulator, where a link shows a confirm sheet:
         //   simctl launch <device> onl.cortex.app -cortexPair "<host link>" -cortexOpen "cortex://session/<id>"
         if let link = UserDefaults.standard.string(forKey: "cortexPair"), let debugPairing = Pairing.parse(link) { pairing = debugPairing }
-        if let open = UserDefaults.standard.string(forKey: "cortexOpen"), let url = URL(string: open), let route = Route(link: url) { path = [route] }
+        if let open = UserDefaults.standard.string(forKey: "cortexOpen"), let url = URL(string: open), let route = Route(link: url) { path = route.stack }
         #endif
         connect()
     }

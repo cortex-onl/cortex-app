@@ -10,6 +10,25 @@ export const ACP_AGENTS = [
   { id: 'opencode', label: 'OpenCode', vendor: 'Anomaly', command: 'opencode', args: ['acp'], login: 'opencode auth login' },
 ];
 
+// Start commands taken from the public Agent Client Protocol registry. This project has not run
+// these yet, so each is listed only when its command is on this machine and answers --version.
+const fromRegistry = (id, label, vendor, command, ...args) => ({ id, label, vendor, command, args, support: 'registry' });
+export const ACP_REGISTRY_AGENTS = [
+  fromRegistry('goose', 'goose', 'goose', 'goose', 'acp'),
+  fromRegistry('copilot', 'GitHub Copilot CLI', 'GitHub', 'copilot', '--acp'),
+  fromRegistry('qwen', 'Qwen Code', 'Qwen', 'qwen', '--acp'),
+  fromRegistry('kiro', 'Kiro CLI', 'Kiro', 'kiro-cli', 'acp'),
+  fromRegistry('cline', 'Cline', 'Cline', 'cline', '--acp'),
+  fromRegistry('auggie', 'Auggie CLI', 'Augment', 'auggie', '--acp'),
+  fromRegistry('kilo', 'Kilo', 'Kilo', 'kilo', 'acp'),
+  fromRegistry('droid', 'Factory Droid', 'Factory', 'droid', 'exec', '--output-format', 'acp-daemon'),
+  fromRegistry('kimi', 'Kimi Code', 'Kimi', 'kimi', 'acp'),
+  fromRegistry('vibe', 'Mistral Vibe', 'Mistral', 'vibe-acp'),
+  fromRegistry('amp', 'Amp', 'Amp', 'amp-acp'),
+  fromRegistry('junie', 'Junie', 'JetBrains', 'junie', '--acp=true'),
+  fromRegistry('devin', 'Devin', 'Devin', 'devin', 'acp'),
+];
+
 const KIND = { read: 'read', search: 'read', think: 'read', edit: 'edit', delete: 'edit', move: 'edit', execute: 'execute', fetch: 'fetch' };
 const detail = (err) => err?.rpc?.data?.message || err?.rpc?.data?.details || err?.message || 'no detail given';
 const textOf = (content) => (content?.type === 'text' ? content.text : '') || '';
@@ -172,8 +191,14 @@ class AcpRun {
 export function acpAdapter(def) {
   return {
     id: def.id, label: def.label, vendor: def.vendor || null, runs: def.runs || 'frontier', transport: 'Agent Client Protocol',
+    support: def.support || 'run',
     approvals: 'Every action the agent asks permission for is sent to you.',
-    async detect(cfg = {}) { return cliVersion(cfg.command || def.command); },
+    async detect(cfg = {}) {
+      const found = await cliVersion(cfg.command || def.command);
+      // A registry entry is matched by command name alone, so another tool with that name must not pass for it.
+      if (found && def.support === 'registry' && !cfg.command && !(found.ok && /\d+\.\d+/.test(found.version))) return null;
+      return found;
+    },
     create: (session, io, cfg) => new AcpRun(def, session, io, cfg),
   };
 }

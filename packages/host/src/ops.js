@@ -4,6 +4,7 @@
 import { hostname } from 'node:os';
 import { MODES } from './hub.js';
 import { detectAgents } from './agents/index.js';
+import { changes } from './changes.js';
 import { ApiError, VERSION } from './util.js';
 
 const ID = (what) => ({ type: 'string', required: true, in: 'path', description: `The ${what} id.` });
@@ -30,6 +31,8 @@ export const OPS = [
     input: { id: ID('session'), after: { type: 'integer', default: 0, description: 'Only consider events after this sequence number. Use next_after from the previous answer.' }, timeout_s: { type: 'integer', default: 60, description: 'Give up after this many seconds (1 to 600) and return reason "timeout".' } } },
   { name: 'sessions.events', method: 'GET', path: '/v1/sessions/{id}/events', stream: true, summary: 'The session log. JSON by default; with "Accept: text/event-stream" it replays from "after" and then stays open with live events.',
     input: { id: ID('session'), after: { type: 'integer', default: 0, description: 'Return events after this sequence number.' }, limit: { type: 'integer', default: 1000, description: 'How many to return (JSON only).' } } },
+  { name: 'sessions.changes', method: 'GET', path: '/v1/sessions/{id}/changes', summary: 'What is different in the session folder since its last commit: each file, the lines added and removed, and the patch. Read it before you tell a person the work is done.',
+    input: { id: ID('session'), max_bytes: { type: 'integer', default: 200000, description: 'Cut the patch at about this many characters and set "truncated".' } } },
   { name: 'sessions.interrupt', method: 'POST', path: '/v1/sessions/{id}/interrupt', summary: 'Stop the turn in progress. Pending approvals for it are cancelled.', input: { id: ID('session') } },
   { name: 'sessions.close', method: 'DELETE', path: '/v1/sessions/{id}', summary: 'Stop the agent process and close the session. The log stays on disk.', input: { id: ID('session') } },
   { name: 'permissions.list', method: 'GET', path: '/v1/permissions', summary: 'Approval requests waiting for an answer, across all sessions.', input: {} },
@@ -83,6 +86,7 @@ export function bindOps({ hub, adapters, config }) {
     'sessions.prompt': async ({ id, text }) => hub.prompt(id, text),
     'sessions.wait': async ({ id, after, timeout_s }) => hub.wait(id, { after, timeout_s }),
     'sessions.events': async ({ id, after, limit }) => { hub.must(id); const events = hub.store.readEvents(id, after, limit); return { events, next_after: events.length ? events[events.length - 1].seq : after }; },
+    'sessions.changes': async ({ id, max_bytes }) => changes(hub.must(id).cwd, max_bytes),
     'sessions.interrupt': async ({ id }) => hub.interrupt(id),
     'sessions.close': async ({ id }) => hub.close(id),
     'permissions.list': async () => ({ permissions: hub.pending() }),

@@ -9,7 +9,7 @@ export function cliVersion(bin, args = ['--version']) {
   return new Promise((resolve) => {
     execFile(path, args, { timeout: 8000 }, (err, stdout, stderr) => {
       const line = String(stdout || stderr || '').trim().split('\n')[0] || '';
-      resolve({ path, version: line.slice(0, 80) || 'installed' });
+      resolve({ path, version: line.slice(0, 80) || 'installed', ok: !err });
     });
   });
 }

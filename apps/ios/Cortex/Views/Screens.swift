@@ -216,6 +216,10 @@ struct SessionView: View {
                 .accessibilityElement(children: .combine)
             }
             ToolbarItem(placement: .topBarTrailing) {
+                Button("Changes") { model.path.append(.changes(id)) }.frame(minHeight: Theme.HitTarget.touch)
+                    .accessibilityHint("Shows what is different in the folder since its last commit")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button("Close") { confirmClose = true }.frame(minHeight: Theme.HitTarget.touch)
             }
         }
@@ -501,6 +505,91 @@ struct RaceView: View {
                 if race?.done == true { return }
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
             }
+        }
+    }
+}
+
+/// The review step after an agent worked: each changed file, then the patch.
+struct ChangesView: View {
+    @Environment(AppModel.self) private var model
+    let id: String
+    @State private var changes: Changes?
+    @State private var loading = true
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                if let changes {
+                    Text(changes.summary).font(.callout).foregroundStyle(Theme.Palette.inkMuted)
+                    ForEach(changes.files) { file in
+                        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
+                            Text(file.path).font(.footnote.monospaced()).foregroundStyle(Theme.Palette.ink).lineLimit(1).truncationMode(.middle)
+                            Spacer(minLength: 0)
+                            Text(file.countWord).font(.footnote).monospacedDigit().foregroundStyle(Theme.Palette.inkMuted).fixedSize()
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                    if !changes.patch.isEmpty { PatchView(lines: PatchLine.parse(changes.patch)) }
+                    if changes.truncated {
+                        Text("The patch is longer than this. Run git diff in the folder for the rest.").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+                    }
+                } else if loading {
+                    Text("Reading the folder…").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+                } else {
+                    Text("The host did not answer. Pull down to try again.").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+                }
+            }
+            .padding(Theme.Space.md)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Theme.Palette.bg)
+        .refreshable { await load() }
+        .navigationTitle("Changes")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+    }
+
+    private func load() async {
+        loading = true
+        let answer: Changes? = await model.attempt { try await $0.send("GET", "/v1/sessions/\(id)/changes") }
+        if let answer { changes = answer }
+        loading = false
+    }
+}
+
+struct PatchView: View {
+    let lines: [PatchLine]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(lines) { line in
+                Text(line.text)
+                    .font(.footnote.monospaced().weight(line.kind == .file ? .semibold : .regular))
+                    .foregroundStyle(ink(line.kind))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, line.kind == .file && line.id > 0 ? Theme.Space.xs : 0)
+                    .background(wash(line.kind))
+            }
+        }
+        .textSelection(.enabled)
+        .padding(Theme.Space.sm)
+        .background(Theme.Palette.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).stroke(Theme.Palette.border, lineWidth: 1))
+    }
+
+    private func ink(_ kind: PatchLine.Kind) -> Color {
+        switch kind {
+        case .added: return Theme.Palette.success
+        case .removed: return Theme.Palette.danger
+        case .hunk: return Theme.Palette.inkMuted
+        case .file, .context: return Theme.Palette.ink
+        }
+    }
+    private func wash(_ kind: PatchLine.Kind) -> Color {
+        switch kind {
+        case .added: return Theme.Palette.success.opacity(0.1)
+        case .removed: return Theme.Palette.danger.opacity(0.1)
+        default: return .clear
         }
     }
 }

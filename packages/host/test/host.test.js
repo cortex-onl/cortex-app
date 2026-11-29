@@ -2,11 +2,11 @@
 //   node --test packages/host/test
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, statSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, statSync, readFileSync, existsSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 process.env.CORTEX_HOST_MOCK = '1';
@@ -20,6 +20,14 @@ const project = join(root, 'project');
 mkdirSync(home); mkdirSync(project);
 writeFileSync(join(project, 'notes.txt'), 'The word is PERSIMMON.\n');
 writeFileSync(join(root, 'outside.txt'), 'SECRET-OUTSIDE\n');
+// Two stand-in commands with registry names: one answers --version like a real CLI, one is some other tool.
+const bin = join(root, 'bin');
+mkdirSync(bin);
+for (const [name, body] of [['devin', 'echo "devin 9.9.9"'], ['goose', 'echo "honk"']]) {
+  writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+  chmodSync(join(bin, name), 0o755);
+}
+process.env.PATH = `${bin}:${process.env.PATH}`;
 
 // ---- a fake OpenAI-compatible model server: scripted answers, records what it was sent ---------
 const modelCalls = [];
@@ -270,6 +278,42 @@ test('a race picks the installed model for a local agent named without one', asy
   const local = done.sessions.find((s) => s.agent === 'fake');
   assert.equal(local.model, 'fake-1');
   assert.equal(local.last_message, 'It returns a greeting.');
+});
+
+test('changes shows what is different in the folder since its last commit, new files included', async () => {
+  const repo = join(root, 'repo');
+  mkdirSync(repo);
+  const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { stdio: 'pipe' });
+  git('init', '-q');
+  writeFileSync(join(repo, 'a.txt'), 'one\ntwo\n');
+  git('add', '.'); git('commit', '-q', '-m', 'first');
+  const s = await ok('POST', '/v1/sessions', { agent: 'mock', cwd: repo });
+  const clean = await ok('GET', `/v1/sessions/${s.id}/changes`);
+  assert.equal(clean.git, true);
+  assert.deepEqual(clean.files, []);
+  writeFileSync(join(repo, 'a.txt'), 'one\nTWO\nthree\n');
+  writeFileSync(join(repo, 'b.txt'), 'brand new\n');
+  const c = await ok('GET', `/v1/sessions/${s.id}/changes`);
+  assert.deepEqual(c.files.map((f) => [f.path, f.change, f.added, f.removed]), [['a.txt', 'modified', 2, 1], ['b.txt', 'new', 1, 0]]);
+  assert.match(c.patch, /-two\n\+TWO\n\+three/);
+  assert.match(c.patch, /\+brand new/);
+  assert.equal(c.truncated, false);
+  const cut = await ok('GET', `/v1/sessions/${s.id}/changes?max_bytes=1000`);
+  assert.equal(cut.truncated, false, 'a small patch fits');
+  const plain = await ok('POST', '/v1/sessions', { agent: 'mock', cwd: project });
+  const none = await ok('GET', `/v1/sessions/${plain.id}/changes`);
+  assert.equal(none.git, false);
+  assert.match(none.summary, /not a git repository/);
+});
+
+test('a registry agent is listed only when its command is installed and answers like a CLI', async () => {
+  const { json } = await call('GET', '/v1/agents?fresh=true');
+  const byId = Object.fromEntries(json.agents.map((a) => [a.id, a]));
+  assert.equal(byId.devin?.available, true);
+  assert.equal(byId.devin.support, 'registry');
+  assert.equal(byId.goose, undefined, 'a same-named tool that prints no version is not taken for the agent');
+  assert.equal(byId.claude.support, 'run');
+  assert.ok(json.agents.every((a) => a.available || a.support !== 'registry'));
 });
 
 test('the MCP server lists one tool per operation and can call the host', async () => {

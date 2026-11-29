@@ -81,4 +81,24 @@ final class CortexTests: XCTestCase {
         XCTAssertEqual(failure.code, "missing_field")
         XCTAssertEqual(failure.field, "agent")
     }
+
+    func testPatchReadsAsFileNameThenHunks() throws {
+        let patch = "diff --git a/src/greet.js b/src/greet.js\nindex b756c16..9465286 100644\n--- a/src/greet.js\n+++ b/src/greet.js\n@@ -1,3 +1,3 @@\n-export function greet(name) {\n+export function greet(name = \"world\") {\n   return name;\n"
+        let lines = PatchLine.parse(patch)
+        XCTAssertEqual(lines.map(\.kind), [.file, .hunk, .removed, .added, .context])
+        XCTAssertEqual(lines.first?.text, "src/greet.js")
+        XCTAssertEqual(PatchLine.parse(""), [])
+    }
+
+    func testChangesDecodeWithMissingCounts() throws {
+        let json = #"{"git":true,"branch":"main","summary":"2 files changed","files":[{"path":"a.txt","change":"modified","added":2,"removed":1},{"path":"logo.png","change":"new","added":null,"removed":null}],"patch":"","truncated":false}"#
+        let changes = try JSONDecoder().decode(Changes.self, from: Data(json.utf8))
+        XCTAssertEqual(changes.files.map(\.countWord), ["modified · +2 −1", "new"])
+    }
+
+    func testAReviewLinkOpensOnTopOfItsSession() throws {
+        let route = try XCTUnwrap(Route(link: URL(string: "cortex://session/ses_1/changes")!))
+        XCTAssertEqual(route.stack, [.session("ses_1"), .changes("ses_1")])
+        XCTAssertEqual(Route(link: URL(string: "cortex://session/ses_1")!)?.stack, [.session("ses_1")])
+    }
 }

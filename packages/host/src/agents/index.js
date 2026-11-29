@@ -1,7 +1,7 @@
 // The agent registry. Adding an agent is one entry here or one block in the config file.
 import { claude } from './claude.js';
 import { codex, codexLocal } from './codex.js';
-import { ACP_AGENTS, acpAdapter } from './acp.js';
+import { ACP_AGENTS, ACP_REGISTRY_AGENTS, acpAdapter } from './acp.js';
 import { LOCAL_PROVIDERS, localAdapter } from './local.js';
 import { mock } from './mock.js';
 
@@ -12,6 +12,7 @@ export function buildAdapters(config = {}) {
   for (const def of ACP_AGENTS) add(acpAdapter(def));
   for (const def of LOCAL_PROVIDERS) add(localAdapter(def));
   add(codexLocal);
+  for (const def of ACP_REGISTRY_AGENTS) add(acpAdapter(def));
   // Config: { "agents": { "<id>": { "type": "acp", "command": "...", "args": [...], "label": "..." } },
   //           "providers": [{ "id": "...", "label": "...", "base_url": "...", "api_key_env": "..." }] }
   for (const [id, def] of Object.entries(config.agents || {})) {
@@ -43,12 +44,16 @@ export function detectAgents(adapters, config = {}, { fresh = false } = {}) {
 }
 
 async function scan(adapters, config) {
-  return Promise.all([...adapters.values()].map(async (a) => {
+  const all = await Promise.all([...adapters.values()].map(async (a) => {
     let found = null;
     try { found = await a.detect(config.agents?.[a.id] || {}); } catch { /* treated as not available */ }
     return {
       id: a.id, label: a.label, vendor: a.vendor, runs: a.runs, transport: a.transport, approvals: a.approvals,
+      // run: this project has started it and spoken its protocol on a real machine.
+      // registry: the start command comes from the public ACP registry and has not been run here yet.
+      support: a.support || 'run',
       available: Boolean(found), version: found?.version || null, models: found?.models || [], needs_model: Boolean(a.needs_model),
     };
   }));
+  return all.filter((a) => a.available || a.support !== 'registry');
 }
