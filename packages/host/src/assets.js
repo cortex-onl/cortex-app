@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import * as sea from 'node:sea';
 import { fileURLToPath } from 'node:url';
@@ -10,13 +10,27 @@ const SEA = sea.isSea();
 const assets = SEA ? new Set(sea.getAssetKeys()) : null;
 const web = SEA ? null : fileURLToPath(new URL('../web', import.meta.url));
 
+export function readContainedAsset(root, relativePath) {
+  try {
+    const base = realpathSync(root);
+    const file = realpathSync(join(base, relativePath));
+    if (!file.startsWith(base + sep)) return null;
+    const descriptor = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
+    try {
+      if (!fstatSync(descriptor).isFile()) return null;
+      return readFileSync(descriptor);
+    } finally { closeSync(descriptor); }
+  } catch {
+    return null;
+  }
+}
+
 export function readWebAsset(relativePath) {
   if (SEA) {
     const key = `web/${relativePath.split(sep).join('/')}`;
     return assets.has(key) ? Buffer.from(sea.getAsset(key)) : null;
   }
-  const file = join(web, relativePath);
-  return file.startsWith(web) && existsSync(file) ? readFileSync(file) : null;
+  return readContainedAsset(web, relativePath);
 }
 
 export function hostGuide(base) {

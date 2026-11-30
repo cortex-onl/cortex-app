@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, posix, relative, sep } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
 import { llmsTxt, openapi } from '../src/docs.js';
@@ -18,12 +19,24 @@ const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const host = at('../');
 const installer = at('../../../scripts/install.sh');
 const packager = at('../../../scripts/package.mjs');
+const seaMain = at('../../../scripts/sea-main.cjs');
+const readme = at('../../../README.md');
 const manifest = JSON.parse(readFileSync(join(host, 'package.json'), 'utf8'));
 const tarball = 'cortex-onl-host-' + manifest.version + '.tgz';
 const seaSupported = process.config.variables.single_executable_application !== false && /^\s*--build-sea(?:[=\s]|$)/m.test(execFileSync(process.execPath, ['--help'], { encoding: 'utf8' }));
 const seaSkip = seaSupported ? false : process.version + ' does not support node --build-sea';
 const standIn = '#!/bin/sh\nprintf "stand-in\\n"\n';
 const digest = createHash('sha256').update(standIn).digest('hex');
+let packagerModule;
+
+async function packaging() {
+  if (!packagerModule) {
+    const exitCode = process.exitCode;
+    packagerModule = await import(pathToFileURL(packager).href + '?install-test');
+    process.exitCode = exitCode;
+  }
+  return packagerModule;
+}
 
 function temporary(t) {
   const root = mkdtempSync(join(tmpdir(), 'cortex-install-'));
@@ -83,13 +96,174 @@ test('the installer fetches a URL and uses the default bin directory', async (t)
   });
   const port = await listen(server);
   t.after(() => new Promise((resolve) => server.close(resolve)));
-  const env = { ...process.env, HOME: root, no_proxy: '127.0.0.1', NO_PROXY: '127.0.0.1' };
+  const env = { ...process.env, HOME: root, CORTEX_SHA256: digest, no_proxy: '127.0.0.1', NO_PROXY: '127.0.0.1' };
   delete env.CORTEX_PREFIX;
-  delete env.CORTEX_SHA256;
   const { stdout } = await exec('sh', [installer, 'http://127.0.0.1:' + port + '/download'], { env, cwd: root, timeout: 10000 });
   const installed = join(root, '.local', 'bin', 'cortex-host');
   assert.ok(stdout.includes(installed));
   assert.equal(execFileSync(installed, { encoding: 'utf8' }), 'stand-in\n');
+});
+
+test('the installer refuses plaintext HTTP without an independent SHA-256', async (t) => {
+  const root = temporary(t);
+  let requests = 0;
+  const server = createServer((_req, res) => { requests++; res.end(standIn); });
+  const port = await listen(server);
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const env = { ...process.env, HOME: root, no_proxy: '127.0.0.1', NO_PROXY: '127.0.0.1' };
+  delete env.CORTEX_PREFIX;
+  delete env.CORTEX_SHA256;
+  const error = await exec('sh', [installer, 'http://127.0.0.1:' + port + '/binary'], {
+    env, cwd: root, encoding: 'utf8', timeout: 10000,
+  }).then(() => null, (failure) => failure);
+  assert.ok(error);
+  assert.match(error.stderr, /Plain HTTP requires CORTEX_SHA256/);
+  assert.equal(requests, 0);
+  assert.equal(existsSync(join(root, '.local', 'bin', 'cortex-host')), false);
+});
+
+test('the installer refuses shared or linked install directories', (t) => {
+  const root = temporary(t);
+  const source = join(root, 'stand-in');
+  writeFileSync(source, standIn);
+  for (const kind of ['shared', 'linked']) {
+    const prefix = join(root, kind);
+    if (kind === 'shared') {
+      mkdirSync(join(prefix, 'bin'), { recursive: true });
+      chmodSync(prefix, 0o777);
+    } else {
+      const elsewhere = join(root, 'elsewhere');
+      mkdirSync(elsewhere);
+      symlinkSync(elsewhere, prefix);
+    }
+    const result = spawnSync('sh', [installer, source], {
+      env: { ...process.env, CORTEX_PREFIX: prefix, CORTEX_SHA256: digest }, encoding: 'utf8',
+    });
+    assert.equal(result.status, 1, kind);
+    assert.match(result.stderr, /private directory|symbolic link/, kind);
+    assert.equal(existsSync(join(prefix, 'bin', 'cortex-host')), false, kind);
+  }
+});
+
+test('the installer refuses when the destination becomes a directory during download', async (t) => {
+  const root = temporary(t);
+  const prefix = join(root, 'prefix');
+  const destination = join(prefix, 'bin', 'cortex-host');
+  let release;
+  const changed = new Promise((resolve) => { release = resolve; });
+  const server = createServer(async (_req, res) => {
+    mkdirSync(destination);
+    release();
+    res.end(standIn);
+  });
+  const port = await listen(server);
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const pending = exec('sh', [installer, 'http://127.0.0.1:' + port + '/binary'], {
+    env: { ...process.env, HOME: root, CORTEX_PREFIX: prefix, CORTEX_SHA256: digest,
+      no_proxy: '127.0.0.1', NO_PROXY: '127.0.0.1' },
+    cwd: root, timeout: 10000,
+  }).then(() => null, (error) => error);
+  await changed;
+  const error = await pending;
+  assert.ok(error);
+  assert.match(error.stderr, /destination is a directory/);
+  assert.deepEqual(readdirSync(destination), []);
+});
+
+test('the install example adds the default bin directory to PATH before starting', () => {
+  const text = readFileSync(readme, 'utf8');
+  assert.match(text, /sh scripts\/install\.sh \.\/dist\/cortex-host-linux-x64\nexport PATH="\$HOME\/\.local\/bin:\$PATH"\ncortex-host serve/);
+});
+
+test('the SEA checkpoint module loads and selects the embedded restore entry', async () => {
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier.startsWith('cortex-sea:')) return { url: specifier, shortCircuit: true };
+      if (context.parentURL?.startsWith('cortex-sea:') && /^\.\.?\//.test(specifier)) {
+        return { url: new URL(specifier, context.parentURL).href, shortCircuit: true };
+      }
+      return nextResolve(specifier, context);
+    },
+    load(url, context, nextLoad) {
+      if (!url.startsWith('cortex-sea:')) return nextLoad(url, context);
+      const key = new URL(url).pathname.slice(1);
+      return { format: 'module', source: readFileSync(join(host, key), 'utf8'), shortCircuit: true };
+    },
+  });
+  const checkpoints = await import('cortex-sea:/src/checkpoints.js?install-test');
+  assert.deepEqual(checkpoints.restoreWorkerArgs('/work', 'workspace-key', '/stage'),
+    ['--cortex-checkpoint-restore', '/work', 'workspace-key', '/stage']);
+  assert.match(readFileSync(seaMain, 'utf8'), /--cortex-checkpoint-restore/);
+});
+
+test('static source assets stay inside the web root and hide filesystem errors', (t) => {
+  const root = temporary(t);
+  const web = join(root, 'web');
+  const secret = join(root, 'secret.txt');
+  mkdirSync(web);
+  writeFileSync(join(web, 'ok.txt'), 'public');
+  writeFileSync(secret, 'private');
+  symlinkSync(secret, join(web, 'leak.txt'));
+  return import('../src/assets.js').then(({ readContainedAsset }) => {
+    assert.equal(readContainedAsset(web, 'ok.txt').toString(), 'public');
+    assert.equal(readContainedAsset(web, 'leak.txt'), null);
+    assert.equal(readContainedAsset(web, '.'), null);
+    assert.equal(readContainedAsset(web, 'missing.txt'), null);
+  });
+});
+
+test('packaging uses only tracked release files', async (t) => {
+  const root = temporary(t);
+  const fixture = join(root, 'fixture');
+  for (const dir of ['scripts', 'packages/host/src', 'packages/host/web']) mkdirSync(join(fixture, dir), { recursive: true });
+  for (const [file, content] of [
+    ['scripts/sea-main.cjs', 'tracked entry'],
+    ['packages/host/src/cli.js', 'tracked source'],
+    ['packages/host/web/index.html', 'tracked web'],
+    ['packages/host/LICENSE', 'license'],
+    ['packages/host/README.md', 'readme'],
+    ['packages/host/package.json', '{"name":"fixture","version":"1.0.0"}'],
+  ]) writeFileSync(join(fixture, file), content);
+  execFileSync('git', ['init', '-q'], { cwd: fixture });
+  execFileSync('git', ['add', '.'], { cwd: fixture });
+  writeFileSync(join(fixture, 'packages/host/web/private.txt'), 'must not ship');
+  const { releaseFiles, stageRelease } = await packaging();
+  const files = releaseFiles(fixture);
+  assert.equal(files.includes('packages/host/web/private.txt'), false);
+  const staged = join(root, 'staged');
+  stageRelease(fixture, staged, files);
+  assert.equal(readFileSync(join(staged, 'packages/host/web/index.html'), 'utf8'), 'tracked web');
+  assert.equal(existsSync(join(staged, 'packages/host/web/private.txt')), false);
+});
+
+test('packaging names each platform binary and signs macOS output', async () => {
+  const { binaryName, signBinary } = await packaging();
+  assert.equal(binaryName('linux', 'x64'), 'cortex-host-linux-x64');
+  assert.equal(binaryName('win32', 'arm64'), 'cortex-host-win32-arm64.exe');
+  const calls = [];
+  signBinary('/build/cortex-host-darwin-arm64', 'darwin', (...args) => calls.push(args));
+  signBinary('/build/cortex-host-linux-x64', 'linux', (...args) => calls.push(args));
+  assert.deepEqual(calls, [['codesign', ['--sign', '-', '/build/cortex-host-darwin-arm64'], { stdio: 'inherit' }]]);
+});
+
+test('packaging publishes a completed output directory in one switch', async (t) => {
+  const root = temporary(t);
+  const output = join(root, 'dist');
+  const first = join(root, '.first');
+  mkdirSync(first);
+  writeFileSync(join(first, 'binary'), 'first binary');
+  writeFileSync(join(first, 'package.tgz'), 'first package');
+  const { publishOutput } = await packaging();
+  publishOutput(first, output);
+  assert.deepEqual(readdirSync(output).sort(), ['binary', 'package.tgz']);
+
+  const second = join(root, '.second');
+  mkdirSync(second);
+  writeFileSync(join(second, 'binary'), 'second binary');
+  writeFileSync(join(second, 'package.tgz'), 'second package');
+  assert.throws(() => publishOutput(second, output));
+  assert.equal(readFileSync(join(output, 'binary'), 'utf8'), 'first binary');
+  assert.equal(readFileSync(join(output, 'package.tgz'), 'utf8'), 'first package');
 });
 
 test('the packager explains when Node lacks the built-in SEA builder', { skip: seaSupported }, (t) => {
@@ -118,7 +292,7 @@ test('the single executable serves the host and its embedded client and docs', {
   const root = temporary(t);
   const output = join(root, 'dist');
   const home = join(root, 'host-home');
-  const binaryName = 'cortex-host-' + process.platform + '-' + process.arch;
+  const binaryName = 'cortex-host-' + process.platform + '-' + process.arch + (process.platform === 'win32' ? '.exe' : '');
   const binary = join(output, binaryName);
   await exec(process.execPath, [packager, '--out-dir', output], { cwd: root, timeout: 90000 });
   assert.deepEqual(readdirSync(output).sort(), [binaryName, tarball].sort());

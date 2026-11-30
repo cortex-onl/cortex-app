@@ -13,7 +13,6 @@ import { ApiError } from './util.js';
 const DEFAULT_MAX_FILES = 10_000;
 const DEFAULT_MAX_BYTES = 100_000_000;
 const DEFAULT_MAX_HISTORY_BYTES = 500_000_000;
-const RESTORE_WORKER = fileURLToPath(new URL('./checkpoint-restore.js', import.meta.url));
 const limit = (value, fallback) => Number.isSafeInteger(value) && value >= 0 ? value : fallback;
 const ref = (turn, at) => `refs/checkpoints/${turn}-${at}`;
 const paths = (output) => output.split('\0').filter(Boolean);
@@ -166,11 +165,18 @@ function treeEntries(rows, modes) {
   return entries;
 }
 
+export function restoreWorkerArgs(cwd, workspace, stage, moduleUrl = import.meta.url) {
+  const input = [cwd, workspace, stage];
+  return moduleUrl.startsWith('cortex-sea:')
+    ? ['--cortex-checkpoint-restore', ...input]
+    : [fileURLToPath(new URL('./checkpoint-restore.js', moduleUrl)), ...input];
+}
+
 async function runRestoreWorker(session, stage, plan, ready) {
   let child;
   // Keep launch/exit errors handled while the parent fsyncs the journal.
   const finished = new Promise((done) => {
-    child = execFile(process.execPath, [RESTORE_WORKER, session.cwd, session.checkpoint_workspace, stage],
+    child = execFile(process.execPath, restoreWorkerArgs(session.cwd, session.checkpoint_workspace, stage),
       { cwd: session.cwd, env: minimalEnv(), timeout: 60_000 }, (error) => done(error));
   });
   child.stdin.on('error', () => {});
