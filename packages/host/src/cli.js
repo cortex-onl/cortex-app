@@ -102,10 +102,11 @@ try {
       const op = OPS.find(({ name }) => name === words[0]);
       for (const [field, rule] of Object.entries(op?.input || {})) {
         if (typeof flags[field] !== 'string') continue;
-        const jsonArray = rule.type === 'array' && flags[field].trimStart().startsWith('[');
-        if (rule.type !== 'object' && !jsonArray) continue;
+        const kind = rule.type === 'object' ? 'object'
+          : rule.type === 'array' && (rule.items?.type === 'object' || flags[field].trimStart().startsWith('[')) ? 'array' : null;
+        if (!kind) continue;
         try { flags[field] = JSON.parse(flags[field]); }
-        catch { throw new ApiError(400, 'bad_field', '"' + field + '" must be a JSON ' + rule.type + '.', 'Pass --' + field + ' quoted as JSON.', field); }
+        catch { throw new ApiError(400, 'bad_field', `"${field}" must be a JSON ${kind}.`, `Pass --${field} quoted as JSON.`, field); }
       }
       print(await callOp(words[0], flags));
       break;

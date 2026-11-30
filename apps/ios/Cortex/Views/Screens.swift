@@ -117,6 +117,7 @@ struct HomeView: View {
             }
             ToolbarItem(placement: .topBarLeading) {
                 Menu {
+                    Button("Plans") { model.path.append(.plans) }
                     Button("Disconnect from this host", role: .destructive) { model.unpair() }
                 } label: {
                     Image(systemName: "ellipsis.circle").frame(minWidth: Theme.HitTarget.touch, minHeight: Theme.HitTarget.touch)
@@ -633,6 +634,76 @@ struct RaceView: View {
                 if race?.done == true { return }
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
             }
+        }
+    }
+}
+
+struct PlansView: View {
+    @Environment(AppModel.self) private var model
+    @State private var plans: [SavedPlan]?
+
+    var body: some View {
+        List {
+            if let plans {
+                if plans.isEmpty {
+                    Text("No plans yet").foregroundStyle(Theme.Palette.inkMuted)
+                }
+                ForEach(plans) { plan in
+                    NavigationLink(plan.title, value: Route.plan(plan.id))
+                }
+            } else if model.failure == nil {
+                ProgressView()
+            }
+        }
+        .navigationTitle("Plans")
+        .task { await load() }
+        .refreshable { await load() }
+    }
+
+    @MainActor private func load() async {
+        if let latest: PlanList = await model.attempt({ try await $0.send("GET", "/v1/plans") }) {
+            plans = latest.plans
+        }
+    }
+}
+
+struct PlanView: View {
+    @Environment(AppModel.self) private var model
+    let id: String
+    @State private var plan: SavedPlan?
+
+    var body: some View {
+        List {
+            if let plan {
+                ForEach(plan.steps) { step in
+                    if let session = step.sessionId {
+                        NavigationLink(value: Route.session(session)) { row(step) }
+                    } else {
+                        row(step)
+                    }
+                }
+            } else if model.failure == nil {
+                ProgressView()
+            }
+        }
+        .navigationTitle(plan?.title ?? "Plan")
+        .task(id: id) {
+            while !Task.isCancelled {
+                if let latest: SavedPlan = await model.attempt({ try await $0.send("GET", "/v1/plans/\(id)") }) {
+                    plan = latest
+                    if latest.status == "done" || latest.status == "cancelled" { return }
+                } else if let code = model.failure?.code, ["unknown_plan", "scope_missing", "unauthorized"].contains(code) {
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+            }
+        }
+    }
+
+    private func row(_ step: SavedPlan.Step) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+            Text(step.title)
+            Text(step.state.label).font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
         }
     }
 }

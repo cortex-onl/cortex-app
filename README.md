@@ -75,6 +75,16 @@ The host needs Node 22 or newer and uses the Node standard library. <!-- claim:C
 - **Race agents.** Give the same task to several agents and compare the answers side by side. <!-- claim:C8 --> In `edits` and `full`, each racer gets its own git worktree in a repository with a commit. <!-- claim:C8 --> In `ask`, racers share the folder and use their usual approval rules. <!-- claim:C8 -->
 - **Stop, continue, close.** You can interrupt a turn, send a follow-up to an idle session or close it and keep the log. <!-- claim:C35 -->
 
+## Plans
+
+In the browser, open **Plans**, choose **New plan**, and add steps with a prompt, an agent and an approval mode for each. <!-- claim:C230 --> Use **Run after** to select prerequisites, then save the plan and press **Run**. <!-- claim:C230 -->
+
+Each step starts a session after all its prerequisites finish their first turns successfully. <!-- claim:C231 --> A failed step or a session closed before its turn finishes blocks dependent steps. <!-- claim:C231 --> Steps in other branches can still run. <!-- claim:C231 --> With no folder set, a step uses the host process's working directory. <!-- claim:C231 --> **Cancel** interrupts active steps and keeps completed ones. <!-- claim:C231 -->
+
+The browser graph connects started sessions and shows their state, while the step list also shows steps that are waiting or blocked. <!-- claim:C230 --> On iPhone, open **Plans** from the host menu to see step states and open their sessions. <!-- claim:C232 -->
+
+Use `sessions.spawn` over HTTP, MCP or `cortex-host call` to start a child with the same approval mode or a stricter one, up to three spawn links from its root. <!-- claim:C233 --> Plans and session parent links are stored in the host folder and survive restarts. <!-- claim:C234 -->
+
 ## Checkpoints and restore
 
 The host attempts a Git checkpoint before each turn and after it completes or fails, including for folders without a Git repository. <!-- claim:C200 --> Checkpoints live in a separate bare repository at `<host home>/checkpoints/<session-id>.git`, and leave the project repository’s refs, index, stash and config alone. <!-- claim:C201 -->

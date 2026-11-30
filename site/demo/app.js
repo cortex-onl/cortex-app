@@ -259,7 +259,7 @@ function renderSide() {
       working.length ? [h('div', { class: 'label' }, 'Working'), working.map(row)] : null,
       rest.length ? [h('div', { class: 'label' }, 'Sessions'), rest.map(row)] : null,
       !open.length ? h('div', { class: 'empty' }, h('h2', null, 'No sessions yet'), h('p', null, 'Start an agent in a folder on this machine. It keeps working when you close this tab.'), h('button', { class: 'btn primary', onclick: () => { location.hash = '#/new'; } }, 'Start a session')) : null),
-    h('footer', { class: 'foot' }, !window.CORTEX_DEMO && h('a', { href: '#/devices' }, 'Devices'), !window.CORTEX_DEMO && h('a', { href: '#/profiles' }, 'Profiles'), h('span', null, 'Agents can drive this host too:'), h('a', { href: '/llms.txt', target: '_blank', rel: 'noopener' }, 'llms.txt'), h('a', { href: '/openapi.json', target: '_blank', rel: 'noopener' }, 'openapi.json')));
+    h('footer', { class: 'foot' }, !window.CORTEX_DEMO && h('a', { href: '#/plans' }, 'Plans'), !window.CORTEX_DEMO && h('a', { href: '#/devices' }, 'Devices'), !window.CORTEX_DEMO && h('a', { href: '#/profiles' }, 'Profiles'), h('span', null, 'Agents can drive this host too:'), h('a', { href: '/llms.txt', target: '_blank', rel: 'noopener' }, 'llms.txt'), h('a', { href: '/openapi.json', target: '_blank', rel: 'noopener' }, 'openapi.json')));
 }
 
 function renderApproval(session, id) {
@@ -509,6 +509,221 @@ function addProfileForm(keys, reload) {
   fields.map(([key, input]) => h('label', null, key, input)), save);
 }
 
+const planState = {
+  ready: 'Ready to run', running: 'Running', cancelled: 'Cancelled', done: 'Done',
+  waiting: 'Waiting', needs_attention: 'Needs approval', failed: 'Failed', blocked: 'Blocked',
+  idle: 'Ready', closed: 'Closed',
+};
+const planPath = (id) => `/v1/plans/${encodeURIComponent(id)}`;
+const sessionLink = (id) => `#/s/${encodeURIComponent(id)}`;
+let stopPlanView;
+
+function planHeader(title, back, action) {
+  return h('header', { class: 'bar' },
+    h('a', { class: 'plan-back', href: back }, back === '#/' ? '‹ Sessions' : '‹ Plans'),
+    h('h1', null, title), action);
+}
+
+async function renderPlans() {
+  const list = h('div', { class: 'scroll plan-body' }, h('p', { class: 'note' }, 'Loading plans…'));
+  main.replaceChildren(planHeader('Plans', '#/', h('a', { href: '#/plans/new' }, 'New plan')), list);
+  try {
+    const { plans } = await api('GET', '/v1/plans');
+    list.replaceChildren(plans.length ? h('ul', { class: 'plan-steps' }, plans.map((plan) => h('li', { class: 'card' },
+      h('h3', null, h('a', { href: `#/plan/${encodeURIComponent(plan.id)}` }, plan.title)),
+      h('p', null, planState[plan.status])))) : h('p', { class: 'note' }, 'No plans yet.'));
+  } catch (err) { list.replaceChildren(h('p', { class: 'note', role: 'alert' }, err.message)); }
+}
+
+function svgElement(name, attrs = {}, ...children) {
+  const element = document.createElementNS('http://www.w3.org/2000/svg', name);
+  for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
+  element.append(...children);
+  return element;
+}
+
+function drawPlanGraph({ nodes, edges }, steps) {
+  if (!nodes.length) return h('p', { class: 'note' }, 'Sessions appear here as they start.');
+  const depths = new Map();
+  const rows = new Map();
+  const position = new Map();
+  const stepStates = new Map(steps.map((step) => [step.session_id, step.state]));
+  for (const { from, to } of edges) {
+    depths.set(to, Math.max(depths.get(to) || 0, (depths.get(from) || 0) + 1));
+  }
+  let width = 0, height = 0;
+  for (const { id } of nodes) {
+    const column = depths.get(id) || 0;
+    const row = rows.get(column) || 0;
+    const x = 10 + 206 * column, y = 10 + 72 * row;
+    rows.set(column, row + 1);
+    position.set(id, { x, y });
+    width = Math.max(width, x + 180);
+    height = Math.max(height, y + 64);
+  }
+
+  const svg = svgElement('svg', { class: 'plan-graph', width, height, 'aria-label': 'Plan session graph', role: 'group' },
+    svgElement('defs', {}, svgElement('marker', { id: 'plan-arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto' },
+      svgElement('path', { class: 'plan-arrow', d: 'M0 0 L10 5 L0 10 Z' }))));
+  for (const { from, to } of edges) {
+    const a = position.get(from), b = position.get(to);
+    const x = a.x + 170, y = a.y + 26;
+    const endX = b.x, endY = b.y + 26;
+    const middle = (x + endX) / 2;
+    svg.append(svgElement('path', { class: 'plan-edge', d: `M${x} ${y} C${middle} ${y} ${middle} ${endY} ${endX} ${endY}`,
+      'marker-end': 'url(#plan-arrow)', 'aria-hidden': 'true' }));
+  }
+  for (const node of nodes) {
+    const { x, y } = position.get(node.id);
+    let state = node.state === 'waiting' ? 'needs_attention' : node.state;
+    if (state === 'idle') state = stepStates.get(node.id) || ({ completed: 'done', failed: 'failed' })[node.last_turn] || 'idle';
+    const title = Array.from(node.title);
+    const titleText = title.length > 19 ? title.slice(0, 18).join('') + '…' : node.title;
+    const text = (line, top, value) => svgElement('text', { x: x + 10, y: y + top, class: line }, value);
+    svg.append(svgElement('a', { class: `plan-node ${state}`, href: sessionLink(node.id), 'aria-label': `${node.title}, ${planState[state]}` },
+      svgElement('title', {}, node.title),
+      svgElement('rect', { x, y, width: 170, height: 52, rx: 8 }),
+      text('plan-node-title', 21, titleText), text('plan-node-state', 40, planState[state])));
+  }
+  return h('div', { class: 'plan-graph-scroll' }, svg);
+}
+
+function renderPlan(id) {
+  const title = h('span', null, 'Plan');
+  const status = h('p', { class: 'note', role: 'status' }, 'Loading plan…');
+  const content = h('div');
+  const action = h('button', { class: 'btn hide' });
+  const error = h('p', { class: 'note', role: 'status' });
+  main.replaceChildren(planHeader(title, '#/plans', action), h('div', { class: 'scroll plan-body' }, status, error, content));
+
+  let timer, stopped = false, snapshot = '', currentStatus;
+  stopPlanView = () => { stopped = true; clearTimeout(timer); };
+  action.addEventListener('click', async () => {
+    action.disabled = true;
+    try {
+      await api('POST', `${planPath(id)}/${currentStatus === 'ready' ? 'run' : 'cancel'}`);
+      clearTimeout(timer);
+      await refreshPlan();
+    } catch (err) { toast(err); }
+    finally { action.disabled = false; }
+  });
+
+  let refreshingPlan;
+  function refreshPlan() {
+    refreshingPlan ||= (async () => {
+      try {
+        const [plan, graph] = await Promise.all([api('GET', planPath(id)), api('GET', `/v1/graph?plan=${encodeURIComponent(id)}`)]);
+        if (stopped) return;
+        error.textContent = '';
+        const next = JSON.stringify([plan, graph]);
+        if (next === snapshot) return;
+        snapshot = next;
+        title.textContent = plan.title;
+        status.textContent = planState[plan.status];
+        currentStatus = plan.status;
+        action.classList.toggle('hide', currentStatus !== 'ready' && currentStatus !== 'running');
+        action.textContent = currentStatus === 'ready' ? 'Run' : 'Cancel';
+        content.replaceChildren(drawPlanGraph(graph, plan.steps),
+          h('h2', { class: 'label' }, 'Steps'), h('ol', { class: 'plan-steps' }, plan.steps.map((step) =>
+            h('li', { class: 'card' }, h('h3', null, step.session_id ? h('a', { href: sessionLink(step.session_id) }, step.title) : step.title),
+              h('p', null, planState[step.state]), step.error ? h('p', null, step.error.message) : null))));
+      } catch (err) {
+        if (stopped) return;
+        error.textContent = err.message;
+        if (err.status === 404 || err.status === 403 || err.status === 401) stopPlanView();
+      } finally {
+        refreshingPlan = null;
+        if (!stopped) timer = setTimeout(refreshPlan, 1000);
+      }
+    })();
+    return refreshingPlan;
+  }
+  refreshPlan();
+}
+
+function renderPlanEditor() {
+  const steps = [];
+  let nextId = 0;
+  let agents = state.agents.filter((agent) => agent.available);
+  const items = h('ol', { class: 'plan-steps plan-editor-steps' });
+  const title = h('input', { type: 'text', required: true, autofocus: true });
+  const save = h('button', { class: 'btn primary', type: 'submit' }, 'Save plan');
+
+  function refreshPickers() {
+    for (const step of steps) {
+      step.remove.disabled = steps.length === 1;
+      const others = steps.filter((other) => other !== step);
+      step.pickers.replaceChildren(...(others.length ? others.map((other) => {
+        const box = h('input', { type: 'checkbox', checked: step.after.has(other.id), onchange: (event) => {
+          if (event.target.checked) step.after.add(other.id);
+          else step.after.delete(other.id);
+        } });
+        return h('label', { class: 'check' }, box, other.title.value.trim() || other.id);
+      }) : [h('p', { class: 'note' }, 'Add another step to set a dependency.')]));
+    }
+  }
+
+  function fillAgents(select) {
+    const selected = select.value;
+    select.replaceChildren(...(agents.length ? agents.map((agent) => h('option', { value: agent.id }, agent.label)) : [h('option', { value: '' }, 'No agents detected')]));
+    if (agents.some((agent) => agent.id === selected)) select.value = selected;
+  }
+
+  function addStep(focus = false) {
+    const id = `step-${++nextId}`;
+    const after = new Set();
+    const title = h('input', { type: 'text', required: true, oninput: refreshPickers });
+    const prompt = h('textarea', { required: true });
+    const agent = h('select', { required: true });
+    fillAgents(agent);
+    const mode = h('select', null, ['ask', 'edits', 'full'].map((value) => h('option', { value }, value)));
+    const cwd = h('input', { type: 'text', placeholder: 'Host working directory', list: 'plan-folders', autocapitalize: 'off', spellcheck: 'false' });
+    const worktree = h('input', { type: 'checkbox' });
+    const pickers = h('div');
+    const remove = h('button', { class: 'btn quiet', type: 'button', onclick: () => {
+      steps.splice(steps.findIndex((step) => step.id === id), 1);
+      for (const step of steps) step.after.delete(id);
+      row.remove();
+      refreshPickers();
+    } }, 'Remove step');
+    const row = h('li', { class: 'card plan-editor-step' },
+      h('label', null, 'Step title', title),
+      h('div', { class: 'pair' }, h('label', null, 'Agent', agent), h('label', null, 'Approval mode', mode)),
+      h('label', null, 'Prompt', prompt), h('label', null, 'Folder (optional)', cwd),
+      h('label', { class: 'check' }, worktree, 'Own worktree'),
+      h('fieldset', null, h('legend', null, 'Run after'), pickers), remove);
+    steps.push({ id, after, title, prompt, agent, mode, cwd, worktree, pickers, remove });
+    items.append(row);
+    refreshPickers();
+    if (focus) title.focus();
+  }
+  addStep();
+  if (!agents.length) api('GET', '/v1/agents').then(({ agents: found }) => {
+    agents = found.filter((agent) => agent.available);
+    for (const step of steps) fillAgents(step.agent);
+  }).catch(toast);
+
+  const recent = [...new Set(state.sessions.map((session) => session.cwd))].slice(0, 12);
+  const form = h('form', { class: 'form', onsubmit: async (event) => {
+    event.preventDefault();
+    save.disabled = true;
+    try {
+      const plan = await api('POST', '/v1/plans', {
+        title: title.value.trim(),
+        steps: steps.map((step) => ({
+          id: step.id, title: step.title.value.trim(), agent: step.agent.value, mode: step.mode.value,
+          prompt: step.prompt.value, cwd: step.cwd.value.trim() || undefined, worktree: step.worktree.checked, after: [...step.after],
+        })),
+      });
+      if (route().name === 'plans' && route().id === 'new') location.hash = `#/plan/${encodeURIComponent(plan.id)}`;
+    } catch (err) { toast(err); }
+    finally { save.disabled = false; }
+  } },
+  h('label', null, 'Plan title', title), h('datalist', { id: 'plan-folders' }, recent.map((value) => h('option', { value }))), items,
+  h('button', { class: 'btn', type: 'button', onclick: () => addStep(true) }, 'Add step'), h('div', { class: 'submit' }, save));
+  main.replaceChildren(planHeader('New plan', '#/plans'), h('div', { class: 'scroll' }, form));
+}
+
 function renderDevices(adminOnly = false) {
   const items = h('div', { class: 'form' }, h('p', { class: 'note', role: 'status' }, 'Loading devices…'));
   const result = h('div', { class: 'form', 'aria-live': 'polite' });
@@ -564,6 +779,8 @@ function renderDevices(adminOnly = false) {
 }
 
 function renderMain() {
+  stopPlanView?.();
+  stopPlanView = null;
   const r = route();
   $app.classList.toggle('detail', r.name !== 'home');
   if (r.name !== 's') { state.timeline?.stop(); state.timeline = null; }
@@ -574,6 +791,8 @@ function renderMain() {
   else if (r.name === 'race') renderRace(r.id);
   else if (r.name === 'profiles' && !window.CORTEX_DEMO) renderProfiles();
   else if (r.name === 'devices' && !window.CORTEX_DEMO) renderDevices();
+  else if (r.name === 'plans' && !window.CORTEX_DEMO) r.id === 'new' ? renderPlanEditor() : renderPlans();
+  else if (r.name === 'plan' && r.id && !window.CORTEX_DEMO) renderPlan(r.id);
   else main.replaceChildren(h('div', { class: 'empty' }, h('h2', null, 'Pick a session, or start one'), h('p', null, 'Agents run on this machine under your own logins. Local models stay on it.')));
   renderSide();
 }

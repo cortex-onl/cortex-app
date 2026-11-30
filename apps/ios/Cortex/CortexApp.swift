@@ -46,6 +46,8 @@ struct RootView: View {
                             case .session(let id): SessionView(id: id)
                             case .newSession: NewSessionView()
                             case .race(let id): RaceView(id: id)
+                            case .plans: PlansView()
+                            case .plan(let id): PlanView(id: id)
                             case .changes(let id): ChangesView(id: id)
                             case .turnChanges(let id, let turn): ChangesView(id: id, turn: turn)
                             }

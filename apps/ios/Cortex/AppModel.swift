@@ -5,6 +5,8 @@ enum Route: Hashable {
     case session(String)
     case newSession
     case race(String)
+    case plans
+    case plan(String)
     case changes(String)
     case turnChanges(String, Int)
 

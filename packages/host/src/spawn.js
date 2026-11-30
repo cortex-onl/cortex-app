@@ -1,0 +1,21 @@
+import { MODES } from './hub.js';
+import { ApiError } from './util.js';
+
+export function spawnSession(hub, createSession, { id, ...input }) {
+  const parent = hub.must(id);
+  const mode = input.mode ?? parent.mode;
+  if (MODES.indexOf(mode) > MODES.indexOf(parent.mode)) {
+    throw new ApiError(403, 'mode_wider_than_parent', `A child of a session in "${parent.mode}" cannot use "${mode}".`,
+      'Omit mode to inherit it, or choose a stricter one.', 'mode');
+  }
+  let depth = 1;
+  for (let ancestor = parent; ancestor.parent?.session; ancestor = hub.must(ancestor.parent.session)) {
+    if (++depth > 3) throw new ApiError(422, 'spawn_too_deep', 'A child session can be at most three spawn links from its root.',
+      'Use an ancestor fewer than three links from the root as the parent.', 'id');
+  }
+  const agent = input.agent ?? parent.agent;
+  return createSession({
+    ...input, agent, mode, cwd: input.cwd ?? parent.cwd,
+    model: input.model ?? (agent === parent.agent ? parent.model : undefined),
+  }, { session: id });
+}

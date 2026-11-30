@@ -158,6 +158,55 @@ Required scope: `control`.
 - `worktree` (string, optional, one of keep | remove, default keep): Keep or remove the session worktree; the branch is kept.
 - `force` (boolean, optional, default false): Remove a dirty worktree.
 
+### sessions.spawn
+
+`POST /v1/sessions/{id}/children` Create a child session up to three spawn links from its root. The child inherits the parent mode or uses a stricter one.
+Required scope: `control`.
+- `id` (string, required, in the path): The parent session id.
+- `agent` (string, optional): An agent id from agents.list. Defaults to the parent agent.
+- `cwd` (string, optional): Folder for the child. Defaults to the parent folder.
+- `mode` (string, optional, one of ask | edits | full): The child approval mode. Omit to inherit the parent mode.
+- `prompt` (string, optional): First message. Omit to create an idle child.
+- `title` (string, optional): A short name for the child.
+- `model` (string, optional): Model name. Defaults to the parent model when using the same agent.
+- `worktree` (boolean, optional, default false): Create a separate git worktree for the child.
+
+### sessions.graph
+
+`GET /v1/graph` Get sessions with their current state and links between recorded plan sessions and spawned children.
+Required scope: `read`.
+- `plan` (string, optional): Limit the graph to this plan and descendants of its sessions. Omit for the whole host.
+
+### plans.create
+
+`POST /v1/plans` Save a plan with steps and an acyclic list of prerequisites for each step.
+Required scope: `control`.
+- `title` (string, required): A short name for the plan.
+- `steps` (array, required): Steps with id, title, agent, mode, prompt and an after list of prerequisite step ids.
+
+### plans.run
+
+`POST /v1/plans/{id}/run` Start a saved plan once. Each step starts after its prerequisites finish successfully.
+Required scope: `control`.
+- `id` (string, required, in the path): The plan id.
+
+### plans.get
+
+`GET /v1/plans/{id}` Get a plan with step states, session ids and any step errors.
+Required scope: `read`.
+- `id` (string, required, in the path): The plan id.
+
+### plans.list
+
+`GET /v1/plans` List saved plans and their step states, newest first.
+Required scope: `read`.
+
+### plans.cancel
+
+`POST /v1/plans/{id}/cancel` Cancel a plan, interrupt its active steps and keep completed steps.
+Required scope: `control`.
+- `id` (string, required, in the path): The plan id.
+
 ### permissions.list
 
 `GET /v1/permissions` Approval requests waiting for an answer, across all sessions.

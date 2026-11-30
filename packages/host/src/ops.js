@@ -5,6 +5,8 @@ import { MODES, racerSpec } from './hub.js';
 import { PROFILE_KEYS } from './profiles.js';
 import { detectAgents } from './agents/index.js';
 import { DEVICE_SCOPES } from './devices.js';
+import { Plans } from './plans.js';
+import { spawnSession } from './spawn.js';
 import { changes } from './changes.js';
 import { memoryStatus, proposeMemory } from './memory.js';
 import { inspect } from './worktrees.js';
@@ -14,6 +16,20 @@ const ID = (what) => ({ type: 'string', required: true, in: 'path', description:
 
 const profileName = { type: 'string', required: true, in: 'path', description: 'The profile name, using letters, digits, underscores or hyphens.' };
 const profileChoice = { type: 'string', description: 'A profile name from profiles.list for this agent.' };
+const PLAN_STEP = {
+  type: 'object',
+  required: ['id', 'title', 'agent', 'mode', 'prompt', 'after'],
+  properties: {
+    id: { type: 'string', description: 'An id unique within the plan.' },
+    title: { type: 'string' },
+    agent: { type: 'string', description: 'An agent id from agents.list.' },
+    mode: { type: 'string', enum: MODES },
+    prompt: { type: 'string' },
+    cwd: { type: 'string', description: 'Folder for the step. Defaults to the working directory of the host process.' },
+    worktree: { type: 'boolean', description: 'Create a separate git worktree for this step.' },
+    after: { type: 'array', items: { type: 'string' }, description: 'Step ids that must finish successfully first.' },
+  },
+};
 
 export const OPS = [
   { name: 'host.info', method: 'GET', scope: 'read', path: '/v1', summary: 'What this host is, which agents passed detection, and what needs attention right now.', input: {} },
@@ -59,6 +75,31 @@ export const OPS = [
       at: { type: 'string', enum: ['start', 'end'], default: 'start', description: 'The checkpoint at the start or end of the specified turn. Use start for saved_as.' } } },
   { name: 'sessions.interrupt', method: 'POST', scope: 'control', path: '/v1/sessions/{id}/interrupt', summary: 'Stop the turn in progress. Pending approvals for it are cancelled.', input: { id: ID('session') } },
   { name: 'sessions.close', method: 'DELETE', scope: 'control', path: '/v1/sessions/{id}', summary: 'Stop the agent process and close the session. The log stays on disk.', input: { id: ID('session'), worktree: { type: 'string', enum: ['keep', 'remove'], default: 'keep', description: 'Keep or remove the session worktree; the branch is kept.' }, force: { type: 'boolean', default: false, description: 'Remove a dirty worktree.' } } },
+  { name: 'sessions.spawn', method: 'POST', scope: 'control', path: '/v1/sessions/{id}/children', summary: 'Create a child session up to three spawn links from its root. The child inherits the parent mode or uses a stricter one.',
+    input: {
+      id: ID('parent session'),
+      agent: { type: 'string', description: 'An agent id from agents.list. Defaults to the parent agent.' },
+      cwd: { type: 'string', description: 'Folder for the child. Defaults to the parent folder.' },
+      mode: { type: 'string', enum: MODES, description: 'The child approval mode. Omit to inherit the parent mode.' },
+      prompt: { type: 'string', description: 'First message. Omit to create an idle child.' },
+      title: { type: 'string', description: 'A short name for the child.' },
+      model: { type: 'string', description: 'Model name. Defaults to the parent model when using the same agent.' },
+      worktree: { type: 'boolean', default: false, description: 'Create a separate git worktree for the child.' },
+    } },
+  { name: 'sessions.graph', method: 'GET', scope: 'read', path: '/v1/graph', summary: 'Get sessions with their current state and links between recorded plan sessions and spawned children.',
+    input: { plan: { type: 'string', description: 'Limit the graph to this plan and descendants of its sessions. Omit for the whole host.' } } },
+  { name: 'plans.create', method: 'POST', scope: 'control', path: '/v1/plans', summary: 'Save a plan with steps and an acyclic list of prerequisites for each step.',
+    input: {
+      title: { type: 'string', required: true, description: 'A short name for the plan.' },
+      steps: { type: 'array', required: true, items: PLAN_STEP, description: 'Steps with id, title, agent, mode, prompt and an after list of prerequisite step ids.' },
+    } },
+  { name: 'plans.run', method: 'POST', scope: 'control', path: '/v1/plans/{id}/run', summary: 'Start a saved plan once. Each step starts after its prerequisites finish successfully.',
+    input: { id: ID('plan') } },
+  { name: 'plans.get', method: 'GET', scope: 'read', path: '/v1/plans/{id}', summary: 'Get a plan with step states, session ids and any step errors.',
+    input: { id: ID('plan') } },
+  { name: 'plans.list', method: 'GET', scope: 'read', path: '/v1/plans', summary: 'List saved plans and their step states, newest first.', input: {} },
+  { name: 'plans.cancel', method: 'POST', scope: 'control', path: '/v1/plans/{id}/cancel', summary: 'Cancel a plan, interrupt its active steps and keep completed steps.',
+    input: { id: ID('plan') } },
   { name: 'permissions.list', method: 'GET', scope: 'read', path: '/v1/permissions', summary: 'Approval requests waiting for an answer, across all sessions.', input: {} },
   { name: 'permissions.decide', method: 'POST', scope: 'approve', path: '/v1/permissions/{id}', summary: 'Answer an approval request.',
     input: { id: ID('approval request'), decision: { type: 'string', required: true, enum: ['allow', 'allow_session', 'deny'], description: 'Use a choice from the pending request’s decisions when present. For Codex, allow_session sends Codex a session decision when offered. For other agents, allow_session allows the tool for the rest of the session. Allow approves this once. Deny refuses.' }, note: { type: 'string', description: 'A denial note sent to Claude Code or the built-in model loop.' } } },
@@ -118,6 +159,12 @@ export function bindOps({ hub, adapters, config, push, devices }) {
     return model;
   }
 
+  const createSession = async (input, parent) => {
+    hub.profiles.envFor(input.profile, input.agent);
+    return hub.createSession({ ...input, model: input.model || await defaultModel(input.agent) }, parent);
+  };
+  const plans = new Plans(hub, defaultModel);
+
   return {
     'host.info': async () => {
       const agents = await detectAgents(adapters, config);
@@ -136,10 +183,7 @@ export function bindOps({ hub, adapters, config, push, devices }) {
     'profiles.list': (_input, { identity }) => ({ ...hub.profiles.list(), can_manage: identity.scopes.includes('admin') }),
     'profiles.set': (input) => hub.profiles.set(input),
     'profiles.delete': ({ name }) => hub.profiles.delete(name),
-    'sessions.create': async (input) => {
-      hub.profiles.envFor(input.profile, input.agent);
-      return hub.createSession({ ...input, model: input.model || await defaultModel(input.agent) });
-    },
+    'sessions.create': (input) => createSession(input),
     'folders.inspect': async ({ cwd }) => inspect(cwd),
     'sessions.list': async (input) => ({ sessions: hub.list(input) }),
     'sessions.get': async ({ id }) => hub.view(hub.must(id)),
@@ -153,6 +197,13 @@ export function bindOps({ hub, adapters, config, push, devices }) {
     'sessions.restore': async ({ id, turn, at }) => hub.checkpoints.restore(hub.must(id), turn, at),
     'sessions.interrupt': async ({ id }) => hub.interrupt(id),
     'sessions.close': async ({ id, worktree, force }) => hub.close(id, { worktree, force }),
+    'sessions.spawn': (input) => spawnSession(hub, createSession, input),
+    'sessions.graph': ({ plan }) => plans.graph(plan),
+    'plans.create': (input) => plans.create(input),
+    'plans.run': ({ id }) => plans.run(id),
+    'plans.get': ({ id }) => plans.get(id),
+    'plans.list': () => plans.list(),
+    'plans.cancel': ({ id }) => plans.cancel(id),
     'permissions.list': async () => ({ permissions: hub.pending() }),
     'permissions.decide': async ({ id, decision, note }) => hub.decide(id, decision, note),
     'races.create': async (input) => {

@@ -209,6 +209,42 @@ struct Race: Codable, Identifiable {
     let done: Bool
 }
 
+struct SavedPlan: Decodable, Identifiable {
+    struct Step: Decodable, Identifiable {
+        enum State: String, Decodable {
+            case waiting, running, needsAttention = "needs_attention", done, failed, blocked
+
+            var label: String {
+                switch self {
+                case .waiting: "Waiting"
+                case .running: "Running"
+                case .needsAttention: "Needs approval"
+                case .done: "Done"
+                case .failed: "Failed"
+                case .blocked: "Blocked"
+                }
+            }
+        }
+
+        let id: String
+        let title: String
+        let state: State
+        let sessionId: String?
+
+        enum CodingKeys: String, CodingKey {
+            case id, title, state
+            case sessionId = "session_id"
+        }
+    }
+
+    let id: String
+    let title: String
+    let status: String
+    let steps: [Step]
+}
+
+struct PlanList: Decodable { let plans: [SavedPlan] }
+
 /// What is different in a session's folder since its last commit.
 struct Changes: Codable {
     struct File: Codable, Identifiable {

@@ -117,3 +117,25 @@ pre.diff .more { color: var(--ink-muted); }
 .review.hide { display: none; }
 pre.diff .file { font-weight: 600; margin-top: var(--space-xs); }
 pre.diff .file:first-child { margin-top: 0; }
+
+.plan-back { min-height: var(--hit-touch); display: inline-flex; align-items: center; }
+.plan-body { width: 100%; max-width: 850px; margin: 0 auto; }
+.plan-steps { list-style: none; margin: 0; padding: 0; }
+.plan-graph-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.plan-graph { display: block; }
+.plan-node { --plan-state: var(--border-strong); }
+.plan-node.running { --plan-state: var(--accent); }
+.plan-node.needs_attention { --plan-state: var(--warning); }
+.plan-node.done { --plan-state: var(--success); }
+.plan-node.failed { --plan-state: var(--danger); }
+.plan-node rect { fill: var(--surface); stroke: var(--plan-state); stroke-width: 2px; }
+.plan-node:hover rect, .plan-node:focus-visible rect { stroke-width: 4px; }
+.plan-node-title { fill: var(--ink); font-size: var(--text-footnote); font-weight: 600; }
+.plan-node-state { fill: var(--ink-muted); font-size: var(--text-caption1); }
+.plan-edge { stroke: var(--border-strong); fill: none; }
+.plan-arrow { fill: var(--border-strong); }
+.plan-editor-step { display: grid; gap: var(--space-xs); }
+.plan-editor-step fieldset { min-width: 0; margin: 0; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.plan-editor-step textarea { min-height: 85px; }
+.plan-editor-step .pair > * { min-width: 0; }
+.plan-editor-step .btn { justify-self: end; }

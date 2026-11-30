@@ -1029,6 +1029,420 @@
     }
    }
   },
+  "/v1/sessions/{id}/children": {
+   "post": {
+    "operationId": "sessions.spawn",
+    "summary": "Create a child session up to three spawn links from its root. The child inherits the parent mode or uses a stricter one.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The parent session id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "control",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "agent": {
+          "type": "string",
+          "description": "An agent id from agents.list. Defaults to the parent agent."
+         },
+         "cwd": {
+          "type": "string",
+          "description": "Folder for the child. Defaults to the parent folder."
+         },
+         "mode": {
+          "type": "string",
+          "enum": [
+           "ask",
+           "edits",
+           "full"
+          ],
+          "description": "The child approval mode. Omit to inherit the parent mode."
+         },
+         "prompt": {
+          "type": "string",
+          "description": "First message. Omit to create an idle child."
+         },
+         "title": {
+          "type": "string",
+          "description": "A short name for the child."
+         },
+         "model": {
+          "type": "string",
+          "description": "Model name. Defaults to the parent model when using the same agent."
+         },
+         "worktree": {
+          "type": "boolean",
+          "default": false,
+          "description": "Create a separate git worktree for the child."
+         }
+        },
+        "required": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/graph": {
+   "get": {
+    "operationId": "sessions.graph",
+    "summary": "Get sessions with their current state and links between recorded plan sessions and spawned children.",
+    "parameters": [
+     {
+      "name": "plan",
+      "in": "query",
+      "required": false,
+      "description": "Limit the graph to this plan and descendants of its sessions. Omit for the whole host.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "read",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/plans": {
+   "post": {
+    "operationId": "plans.create",
+    "summary": "Save a plan with steps and an acyclic list of prerequisites for each step.",
+    "parameters": [],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "control",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "title": {
+          "type": "string",
+          "description": "A short name for the plan."
+         },
+         "steps": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "required": [
+            "id",
+            "title",
+            "agent",
+            "mode",
+            "prompt",
+            "after"
+           ],
+           "properties": {
+            "id": {
+             "type": "string",
+             "description": "An id unique within the plan."
+            },
+            "title": {
+             "type": "string"
+            },
+            "agent": {
+             "type": "string",
+             "description": "An agent id from agents.list."
+            },
+            "mode": {
+             "type": "string",
+             "enum": [
+              "ask",
+              "edits",
+              "full"
+             ]
+            },
+            "prompt": {
+             "type": "string"
+            },
+            "cwd": {
+             "type": "string",
+             "description": "Folder for the step. Defaults to the working directory of the host process."
+            },
+            "worktree": {
+             "type": "boolean",
+             "description": "Create a separate git worktree for this step."
+            },
+            "after": {
+             "type": "array",
+             "items": {
+              "type": "string"
+             },
+             "description": "Step ids that must finish successfully first."
+            }
+           }
+          },
+          "description": "Steps with id, title, agent, mode, prompt and an after list of prerequisite step ids."
+         }
+        },
+        "required": [
+         "title",
+         "steps"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "operationId": "plans.list",
+    "summary": "List saved plans and their step states, newest first.",
+    "parameters": [],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "read",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/plans/{id}/run": {
+   "post": {
+    "operationId": "plans.run",
+    "summary": "Start a saved plan once. Each step starts after its prerequisites finish successfully.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The plan id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "control",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/plans/{id}": {
+   "get": {
+    "operationId": "plans.get",
+    "summary": "Get a plan with step states, session ids and any step errors.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The plan id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "read",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/plans/{id}/cancel": {
+   "post": {
+    "operationId": "plans.cancel",
+    "summary": "Cancel a plan, interrupt its active steps and keep completed steps.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The plan id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "control",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/v1/permissions": {
    "get": {
     "operationId": "permissions.list",

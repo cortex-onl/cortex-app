@@ -134,7 +134,7 @@ export class Hub extends EventEmitter {
   }
 
   // ---- sessions and turns --------------------------------------------------------------------
-  async createSession(input) {
+  async createSession(input, parent) {
     const adapter = this.adapters.get(input.agent);
     if (!adapter) {
       throw new ApiError(404, 'unknown_agent', `No agent named "${input.agent}".`,
@@ -152,6 +152,7 @@ export class Hub extends EventEmitter {
       last_prompt: null, last_message: null, last_turn: null, last_error: null,
       race_id: input.race_id || null, allow_tools: [], native: {},
       ...(input.profile === undefined ? {} : { profile: input.profile }),
+      ...(parent && { parent }),
     };
     return this.profiles.duringCreate([session], async () => {
       if (input.worktree) {
@@ -237,6 +238,7 @@ export class Hub extends EventEmitter {
     this.#cancelPermissions(session, 'Interrupted.');
     if (session._progress?.started) run.interrupt();
     else if (session._progress) session._progress.interrupted = true;
+    this.emit('turn.interrupted', id);
     return { session_id: id, interrupted: true };
   }
 
@@ -261,6 +263,7 @@ export class Hub extends EventEmitter {
   }
 
   shutdown() {
+    this.emit('shutdown');
     for (const run of this.runs.values()) { try { run.close(); } catch { /* already gone */ } }
     this.runs.clear();
   }
