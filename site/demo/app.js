@@ -164,7 +164,8 @@ function permBody(p) {
       p.decisions ? h('pre', null, JSON.stringify(context, null, 2)) : i.description ? h('p', null, i.description) : null,
     ];
   }
-  const path = i && (i.file_path || i.path || i.notebook_path);
+  const path = i && [typeof i.diff === 'string' ? i.path : null, i.file_path, i.path, i.notebook_path]
+    .find((value) => typeof value === 'string' && value);
   if (i && p.kind === 'edit' && path) {
     const body = [];
     if (typeof i.diff === 'string') {
@@ -178,7 +179,12 @@ function permBody(p) {
       if (Array.isArray(i.edits)) i.edits.forEach((e) => { body.push(...lines(e.old_string ?? '', '-', 'del', 6), ...lines(e.new_string ?? '', '+', 'add', 6)); });
     }
     const rel = p.cwd && path.startsWith(`${p.cwd}/`) ? path.slice(p.cwd.length + 1) : path;
-    return [rel === p.title.replace(/^[^:]+: /, '') ? null : h('p', { class: 'path' }, rel), body.length ? h('pre', { class: 'diff' }, body) : null];
+    const reported = Array.isArray(i.reported_paths) && i.reported_paths.filter((target) => typeof target === 'string').join(', ');
+    return [
+      !reported && rel === p.title.replace(/^[^:]+: /, '') ? null : h('p', { class: 'path' }, rel),
+      reported ? h('p', { class: 'path' }, `Agent-reported targets: ${reported}`) : null,
+      body.length ? h('pre', { class: 'diff' }, body) : null,
+    ];
   }
   const raw = p.input == null ? '' : typeof p.input === 'string' ? p.input : JSON.stringify(p.input, null, 2);
   return raw && raw !== '{}' ? h('pre', null, raw) : null;
@@ -262,7 +268,7 @@ class Timeline {
         break;
       }
       case 'permission.auto': this.add(h('div', { class: 'note' }, `Allowed without asking: ${d.title} (${d.rule}).`)); break;
-      case 'permission.skipped': this.add(h('div', { class: 'note warn' }, `Not asked: ${d.title}. ${d.note}`)); break;
+      case 'permission.skipped': this.add(h('div', { class: 'note warn', role: 'status' }, `Not asked: ${d.title}. ${d.note}`)); break;
       case 'plan.updated': this.add(h('div', { class: 'card' }, h('h3', null, 'Plan'), d.entries.map((e) => h('p', null, `${e.status === 'completed' ? '✓' : e.status === 'in_progress' ? '→' : '·'} ${e.content}`)))); break;
       case 'checkpoint.created': {
         if (d.turn > 0) {

@@ -317,6 +317,7 @@ enum TimelineEntry: Equatable {
     case plan([PlanStep])
     case failure(message: String, fix: String)
     case note(String)
+    case warning(String)
     case turnActions(Int, canReview: Bool)
 }
 
@@ -382,7 +383,7 @@ final class TimelineModel {
         case "permission.auto":
             items.append(.init(id: key, entry: .note("Allowed without asking: \(data["title"]?.string ?? "") (\(data["rule"]?.string ?? "rule")).")))
         case "permission.skipped":
-            items.append(.init(id: key, entry: .note("Not asked: \(data["title"]?.string ?? ""). \(data["note"]?.string ?? "")")))
+            items.append(.init(id: key, entry: .warning("Not asked: \(data["title"]?.string ?? ""). \(data["note"]?.string ?? "")")))
         case "plan.updated":
             let steps = (data["entries"]?.array ?? []).map { PlanStep(content: $0["content"]?.string ?? "", status: $0["status"]?.string ?? "pending") }
             items.append(.init(id: key, entry: .plan(steps)))

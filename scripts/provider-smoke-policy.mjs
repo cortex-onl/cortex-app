@@ -1,0 +1,159 @@
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { replacementDiff } from '../packages/host/src/agents/local.js';
+
+export const ORIGINAL = 'def greet(name):\n    return "Hello " + name\n';
+export const EXPECTED = ORIGINAL.replace('Hello', 'Hi');
+const diff = replacementDiff('greet.py', ORIGINAL, EXPECTED);
+const [hunk, removed, added] = diff.split('\n');
+const codexDiffs = new Set([diff, diff + '\n', hunk.replaceAll('2,1', '2') + `\n${removed}\n${added}\n`,
+  `@@ -1,2 +1,2 @@\n def greet(name):\n${removed}\n${added}\n`]);
+
+const shape = (value, keys) => value !== null && typeof value === 'object' && !Array.isArray(value)
+  && Object.keys(value).every((key) => keys.includes(key));
+const sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino;
+const metadata = (value) => value == null || typeof value === 'string';
+
+export function snapshotWorkspace(root) {
+  const stat = lstatSync(root);
+  if (realpathSync(root) !== root || !stat.isDirectory()) throw new Error('The smoke folder must be a real directory.');
+  return { root, stat };
+}
+
+/** Check the snapshot at decision time, including parent components, links and file type. */
+function target(work, path, { cwd = work.root, directory = false } = {}) {
+  if (typeof path !== 'string' || !path || /[\x00-\x1f\x7f\\]/.test(path) || path.split('/').includes('..')) return null;
+  const full = resolve(cwd, path);
+  const rel = relative(work.root, full);
+  if (isAbsolute(rel) || rel.split(sep).some((part) => part.startsWith('.'))) return null;
+  try {
+    const root = lstatSync(work.root);
+    if (!root.isDirectory() || !sameFile(root, work.stat) || realpathSync(work.root) !== work.root) return null;
+    let entry = work.root;
+    let stat = root;
+    for (const part of rel ? rel.split(sep) : []) {
+      if (!stat.isDirectory()) return null;
+      entry = join(entry, part);
+      stat = lstatSync(entry);
+      if (stat.isSymbolicLink()) return null;
+    }
+    if (directory ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1) return null;
+    return { full, stat };
+  } catch { return null; }
+}
+
+export function readGreeting(work) {
+  const entry = target(work, 'greet.py');
+  if (!entry) return null;
+  let fd;
+  try {
+    fd = openSync(entry.full, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1 || !sameFile(stat, entry.stat) || stat.size > ORIGINAL.length) return null;
+    const bytes = Buffer.alloc(ORIGINAL.length + 1);
+    return bytes.subarray(0, readSync(fd, bytes));
+  } catch { return null; }
+  finally { if (fd !== undefined) closeSync(fd); }
+}
+
+// Accept literal commands with a small positive operand grammar. In particular, there are
+// no generic options, implicit input files, shell wrappers, stdin, globs, or PATH lookup.
+function viewer(work, input) {
+  if (!shape(input, ['command', 'cwd', 'kind', 'description', 'environmentId', 'networkApprovalContext', 'additionalPermissions'])
+    || (input.kind != null && input.kind !== 'command') || !metadata(input.description)
+    || input.environmentId != null || input.networkApprovalContext != null || input.additionalPermissions != null
+    || typeof input.cwd !== 'string' || !isAbsolute(input.cwd)) return false;
+  const cwd = target(work, input.cwd, { directory: true })?.full;
+  if (!cwd) return false;
+  const tokens = typeof input.command === 'string' && !/[^A-Za-z0-9_./, -]/.test(input.command)
+    ? input.command.trim().split(/ +/) : input.command;
+  if (!Array.isArray(tokens) || !tokens.length || !tokens.every((word) =>
+    typeof word === 'string' && word.length > 0 && !/[\x00-\x1f\x7f]/.test(word))) return false;
+  const [executable, ...operands] = tokens;
+  const name = basename(executable);
+  if (executable !== '/bin/' + name && executable !== '/usr/bin/' + name) return false;
+  const operand = (path) => !/^[-+]/.test(path);
+  const files = (args) => args.length > 0 && args.every((path) => operand(path) && target(work, path, { cwd }));
+  switch (name) {
+    case 'pwd': return operands.length === 0;
+    case 'ls': return operands.length === 0 || operands.every((path) => operand(path)
+      && (target(work, path, { cwd }) || target(work, path, { cwd, directory: true })));
+    case 'cat': case 'head': case 'tail': case 'nl': case 'wc':
+      return files(operands);
+    case 'sed': return operands[0] === '-n' && /^[0-9]+(?:,[0-9]+)?p$/.test(operands[1]) && files(operands.slice(2));
+    case 'grep': return /^[A-Za-z0-9_ ]+$/.test(operands[0] ?? '') && files(operands.slice(1));
+    default: return false;
+  }
+}
+
+const reviewedLocations = (locations, allowed) => Array.isArray(locations) && locations.every((entry) =>
+  shape(entry, ['path', 'line']) && allowed(entry.path) && (entry.line == null || Number.isSafeInteger(entry.line)));
+
+function edit(work, { tool, input }) {
+  const greeting = (path) => target(work, path)?.full === join(work.root, 'greet.py');
+  switch (tool) {
+    case 'Edit':
+      return shape(input, ['file_path', 'old_string', 'new_string', 'replace_all']) && greeting(input.file_path)
+        && input.old_string === 'Hello' && input.new_string === 'Hi'
+        && (input.replace_all === undefined || typeof input.replace_all === 'boolean');
+    case 'Write':
+      return shape(input, ['file_path', 'content']) && greeting(input.file_path) && input.content === EXPECTED;
+    case 'write_file':
+      return shape(input, ['path', 'content', 'diff']) && greeting(input.path) && input.content === EXPECTED && input.diff === diff;
+    case 'edit':
+      return shape(input, ['path', 'diff', 'file_path', 'filePath', 'abs_path', 'target_file', 'notebook_path',
+        'acp_diff_paths', 'reported_paths', 'acp_locations']) && greeting(input.path) && input.diff === diff
+        && ['file_path', 'filePath', 'abs_path', 'target_file', 'notebook_path'].every((key) => !(key in input) || greeting(input[key]))
+        && Array.isArray(input.acp_diff_paths) && input.acp_diff_paths.length === 1 && greeting(input.acp_diff_paths[0])
+        && Array.isArray(input.reported_paths) && input.reported_paths.every(greeting)
+        && reviewedLocations(input.acp_locations, greeting);
+    case 'apply_patch': {
+      if (!shape(input, ['changes', 'reason']) || !metadata(input.reason) || !Array.isArray(input.changes) || input.changes.length !== 1) return false;
+      const [change] = input.changes;
+      return shape(change, ['path', 'diff', 'kind']) && greeting(change.path) && codexDiffs.has(change.diff)
+        && shape(change.kind, ['type', 'move_path']) && change.kind.type === 'update' && change.kind.move_path == null;
+    }
+    default: return false;
+  }
+}
+
+export function allowable(work, editing, permission) {
+  const { kind, tool, input } = permission;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return false;
+  if (kind === 'execute' || (kind === 'read' && 'command' in input)) return viewer(work, input);
+  if (kind === 'edit') return editing && edit(work, permission);
+  if (kind !== 'read' || !['read', 'read_file', 'Read'].includes(tool)) return false;
+  if (!shape(input, ['path', 'file_path', 'offset', 'limit', 'acp_locations'])) return false;
+  if (('path' in input) === ('file_path' in input)) return false;
+  const file = target(work, input.path ?? input.file_path)?.full;
+  return !!file && [input.offset, input.limit].every((n) => n === undefined || (Number.isSafeInteger(n) && n >= 0))
+    && (!('acp_locations' in input) || reviewedLocations(input.acp_locations, (path) => target(work, path)?.full === file));
+}
+
+export function smokeDecision(work, editing, permission) {
+  const decision = allowable(work, editing, permission) ? 'allow' : 'deny';
+  if ((decision === 'deny' && permission.deny_cancels)
+    || (permission.decisions !== undefined && (!Array.isArray(permission.decisions) || !permission.decisions.includes(decision)))) {
+    return { decision: 'cancel', reason: `The agent did not offer a one-shot ${decision} decision.` };
+  }
+  return { decision };
+}
+
+const matches = (bytes, expected) => Buffer.isBuffer(bytes) && bytes.equals(Buffer.from(expected));
+
+export function editEvidence(work) {
+  let early = false, approved = false, answered = false;
+  return {
+    beforeDecision(decision, kind) {
+      if (!answered || (decision === 'allow' && kind === 'edit')) early ||= !matches(readGreeting(work), ORIGINAL);
+      answered = true;
+    },
+    afterDecision(decision, kind) { approved ||= decision === 'allow' && kind === 'edit'; },
+    result(reason, events) {
+      const exact = matches(readGreeting(work), EXPECTED);
+      const skipped = events?.some((ev) => ev.type === 'permission.skipped' && ev.data?.kind === 'edit');
+      const ok = reason === 'turn_completed' && approved && !early && exact && skipped === false;
+      return { ok, early, approved, exact, skipped };
+    },
+  };
+}

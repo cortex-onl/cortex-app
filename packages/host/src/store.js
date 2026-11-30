@@ -50,7 +50,7 @@ export class Store {
     for (const line of readFileSync(file, 'utf8').split('\n')) {
       if (!line) continue;
       let ev; try { ev = JSON.parse(line); } catch { continue; }
-      if (ev.seq > after) { out.push(ev); if (out.length >= limit) break; }
+      if (Number.isSafeInteger(ev?.seq) && ev.seq > after) { out.push(ev); if (out.length >= limit) break; }
     }
     return out;
   }

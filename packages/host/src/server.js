@@ -148,7 +148,7 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
       if (!res.writableEnded) res.write(`${ev.ephemeral ? '' : `id: ${ev.seq}\n`}event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`);
     };
     if (sessionId) {
-      for (const ev of store.readEvents(sessionId, after, 1e9)) send(ev);
+      for (const ev of hub.replay(sessionId, after, 1e9)) send(ev);
       const partial = hub.partial(sessionId);
       if (partial) send({ session_id: sessionId, seq: hub.must(sessionId).seq, type: 'message.delta', ephemeral: true, data: { text: partial, snapshot: true } });
     }

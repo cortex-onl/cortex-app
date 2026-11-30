@@ -26,7 +26,7 @@ const KIND = { read_file: 'read', list_dir: 'read', search: 'read', write_file: 
 export { APPROVAL_INPUT_LIMIT } from '../util.js';
 const PREVIEW_BYTES = 6000;
 const PREVIEW_LINES = 120;
-const TOO_LARGE = 'This change is too large to preview.';
+export const TOO_LARGE = 'This change is too large to preview.';
 const NON_TEXT = 'A text diff is unavailable for this file.';
 
 function fileBefore(path) {

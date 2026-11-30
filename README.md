@@ -70,7 +70,7 @@ The host needs Node 22 or newer and uses the Node standard library. <!-- claim:C
 ## What you can do with it
 
 - **Start a session** with one agent in one folder and follow it live. <!-- claim:C20 -->
-- **Answer approvals.** The browser and iPhone can show commands and text diff previews in approval requests. <!-- claim:C6 --> The built-in model loop includes removed and added lines for text replacements that fit in the preview. <!-- claim:C6 --> Choose an available answer. <!-- claim:C22 --> Cortex relays supported Codex app-server approvals with complete previews. <!-- claim:C4 -->
+- **Answer approvals.** The browser and iPhone can show commands and available text diff previews in approval requests. <!-- claim:C6 --> The built-in model loop includes removed and added lines for text replacements that fit in the preview. <!-- claim:C6 --> Choose an available answer. <!-- claim:C22 --> Cortex relays supported Codex app-server approvals with complete previews. <!-- claim:C4 -->
 - **Review the changes.** See files changed since the last git commit, including new files, and a patch marked when incomplete. <!-- claim:C7 -->
 - **Race agents.** Give the same task to several agents and compare the answers side by side. <!-- claim:C8 --> In `edits` and `full`, each racer gets its own worktree when the git repository has a commit and the host worktree directory is outside its checkouts and Git metadata. <!-- claim:C8 --> In `ask`, racers share the folder and use their usual approval rules. <!-- claim:C8 -->
 - **Race, then merge.** In the browser, compare worktree racers against their common base and select changes file by file. <!-- claim:C240 --> On iPhone, pick one racer’s changes. <!-- claim:C240 --> Review the resulting patch on a separate branch, then request approval to merge it into the checkout. <!-- claim:C241 --> Applying always needs approval, including in `full`, and requires a clean checkout. <!-- claim:C242 -->
@@ -114,7 +114,7 @@ The host exposes `sessions.checkpoints`, `sessions.restore`, `sessions.purge_che
 | `edits` | Edits go ahead. <!-- claim:C3 --> Commands ask unless allowed for the session. <!-- claim:C3 --> |
 | `full` | The host skips approval prompts and records each action it auto-allows. <!-- claim:C3 --> |
 
-Claude Code and ACP agents send the host the actions they would ask about. <!-- claim:C3 --> The host applies the mode and any tool allowed for that session. <!-- claim:C3 -->
+Cortex relays Claude Code requests and ACP requests with supported approval choices. <!-- claim:C3 --> ACP one-time approval requires the agent to offer a one-time choice. <!-- claim:C3 -->
 
 With the Codex app server, `ask` starts read-only and offers one-time approval for eligible in-folder patches with complete previews. <!-- claim:C4 --> In `edits`, Codex can write within its workspace sandbox and Cortex declines explicit patch approval requests. <!-- claim:C4 --> Trusted Codex commands can run without asking in either mode. <!-- claim:C4 --> Supported command requests with complete previews can wait for your answer. <!-- claim:C4 --> Where Codex offers session approval for a plain command, Codex handles that decision. <!-- claim:C4 --> `full` runs unrestricted without Cortex approval prompts. <!-- claim:C4 -->
 

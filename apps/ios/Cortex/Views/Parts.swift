@@ -102,7 +102,8 @@ struct ApprovalBody: View {
     }
     private var path: String? {
         guard permission.kind == "edit", let input = permission.input else { return nil }
-        guard let full = (input["file_path"] ?? input["path"] ?? input["notebook_path"])?.string else { return nil }
+        let previewPath = input["diff"]?.string == nil ? nil : input["path"]?.string
+        guard let full = previewPath ?? input["file_path"]?.string ?? input["path"]?.string ?? input["notebook_path"]?.string else { return nil }
         // Shown the way a person in that folder would name it.
         if let cwd = permission.cwd, full.hasPrefix(cwd + "/") { return String(full.dropFirst(cwd.count + 1)) }
         return full
@@ -141,7 +142,14 @@ struct ApprovalBody: View {
                 CodeBlock(text: JSONValue.object(context).pretty)
             }
         } else if let path {
-            if !titleNamesPath { Text(path).font(.footnote.monospaced()).foregroundStyle(Theme.Palette.ink) }
+            let reported = permission.input?["reported_paths"]?.array?.compactMap(\.string) ?? []
+            if !titleNamesPath || !reported.isEmpty {
+                Text(path).font(.footnote.monospaced()).foregroundStyle(Theme.Palette.ink)
+            }
+            if !reported.isEmpty {
+                Text("Agent-reported targets: " + reported.joined(separator: ", "))
+                    .font(.footnote.monospaced()).foregroundStyle(Theme.Palette.ink)
+            }
             if !diff.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(diff) { line in

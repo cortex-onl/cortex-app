@@ -53,6 +53,12 @@ export class Hub extends EventEmitter {
     for (const s of store.loadSessions()) {
       this.sessions.set(s.id, s);
       if (s._peer_id) continue;
+      const saved = s.seq;
+      for (const ev of this.replay(s.id, saved, Infinity)) {
+        if (!Number.isSafeInteger(ev.seq) || ev.seq <= s.seq || ev.session_id !== s.id || !ev.data) continue;
+        s.seq = ev.seq;
+        this.#apply(s, ev);
+      }
       this.checkpoints.register(s);
       const interruptedRace = s.race_id && !this.races.has(s.race_id);
       if (interruptedRace) {
@@ -70,7 +76,7 @@ export class Hub extends EventEmitter {
           turn: s.turns, code: 'host_restarted',
           message: 'The host restarted while this turn was running.', fix: 'Send the message again.',
         });
-      }
+      } else if (s.seq !== saved) this.#saveSummary(s);
     }
     this.worktreesReady = Promise.all(recovery);
   }
@@ -111,21 +117,39 @@ export class Hub extends EventEmitter {
       // Deltas are fanned out live and never stored: the finished message is what the log keeps.
       if (type === 'message.delta') session._partial = (session._partial || '') + (data.text || '');
       const ev = { session_id: session.id, seq: session.seq, ts: now(), type, ephemeral: true, data };
-      this.emit('event', ev);
+      this.#publish(ev);
       return ev;
     }
     const ev = { session_id: session.id, seq: ++session.seq, ts: now(), type, data };
     this.#apply(session, ev);
-    // A log that cannot be written (a full disk, a removed folder) is reported, not thrown: events
-    // arrive from agent callbacks and finished turns, where a throw would stop the whole host.
-    try {
-      this.store.append(session.id, ev);
-      this.#save(session);
-    } catch (err) {
+    // Log and summary can fail independently. Live listeners still receive the event.
+    try { this.store.append(session.id, ev); }
+    catch (err) {
       process.stderr.write(`cortex-host: could not write the log of session ${session.id} (event ${ev.seq}, ${type}): ${err.message}\n`);
     }
-    this.emit('event', ev);
+    this.#saveSummary(session);
+    this.#publish(ev);
     return ev;
+  }
+  #saveSummary(session) {
+    try { this.#save(session); }
+    catch (err) {
+      process.stderr.write(`cortex-host: could not write the summary of session ${session.id} (event ${session.seq}): ${err.message}\n`);
+    }
+  }
+  #publish(ev) {
+    // Use the raw listeners so one-shot subscriptions retain their EventEmitter behavior.
+    for (const listener of this.rawListeners('event')) {
+      try { listener.call(this, ev); }
+      catch (err) { process.stderr.write(`cortex-host: session event listener failed: ${err.message}\n`); }
+    }
+  }
+  replay(id, after, limit) {
+    try { return this.store.readEvents(id, after, limit); }
+    catch (err) {
+      process.stderr.write(`cortex-host: could not read the log of session ${id}: ${err.message}\n`);
+      return [];
+    }
   }
   #save(session) {
     const copy = {};
@@ -135,6 +159,7 @@ export class Hub extends EventEmitter {
   #apply(s, ev) {
     const d = ev.data;
     s.updated_at = ev.ts;
+    if (ATTENTION.has(ev.type)) s._attention = ev;
     switch (ev.type) {
       case 'turn.started': s.state = 'running'; s.turns = d.turn; s.last_prompt = clip(d.text, 400); s._partial = ''; break;
       case 'message.completed': s.last_message = clip(d.text, 600); s._partial = ''; break;
@@ -463,15 +488,20 @@ export class Hub extends EventEmitter {
     const { decisions, signal } = req;
     if (signal?.aborted) return Promise.resolve({ decision: 'deny', cancelled: true });
     // Request-specific decisions belong to the adapter, including any session grant.
-    if (!decisions) {
-      if (session.mode === 'full') return auto('mode full allows every action');
-      if (session.mode === 'edits' && base.kind === 'edit') return auto('mode edits allows file edits');
-      if (session.allow_tools.includes(req.tool)) return auto(`"${req.tool}" was allowed for this session`);
+    if (!decisions || req.autoOnce) {
+      const rule = session.mode === 'full' ? 'mode full allows every action'
+        : session.mode === 'edits' && base.kind === 'edit' ? 'mode edits allows file edits'
+          : session.allow_tools.includes(req.tool) ? `"${req.tool}" was allowed for this session` : null;
+      if (rule) {
+        if (decisions && !decisions.includes('allow')) return Promise.resolve({ decision: 'deny', cancelled: true });
+        return auto(rule);
+      }
     }
     const perm = {
       id: newId('perm'), session_id: session.id, agent: session.agent, cwd: req.cwd ?? session.cwd,
       ...base, input: clip(req.input, APPROVAL_INPUT_LIMIT), state: 'pending', created_at: now(),
       ...(decisions && { decisions }),
+      ...(req.denyCancels && { deny_cancels: true }),
     };
     return new Promise((resolve) => {
       const cancel = () => this.#cancelPermission(session, perm, signal.reason);
@@ -554,24 +584,31 @@ export class Hub extends EventEmitter {
   // ---- waiting: the call an agent uses instead of holding a stream open ------------------------
   wait(id, { after = 0, timeout_s = 60 } = {}) {
     const session = this.must(id);
-    const answer = (reason) => {
-      const events = this.store.readEvents(id, after, 2000);
+    const replays = () => this.replay(id, after, 2000);
+    const answer = (reason, events, live) => {
+      const tail = events.slice(-200);
+      if (live?.seq > after && !tail.some((ev) => ev.seq === live.seq)) {
+        tail.push(live);
+        tail.sort((a, b) => a.seq - b.seq);
+      }
       return {
-        reason, session: this.view(session), events: events.slice(-200),
+        reason, session: this.view(session), events: tail.slice(-200),
         next_after: session.seq, pending_permissions: this.pending(id), last_message: session.last_message,
       };
     };
     const reasonOf = (ev) => ev.type.replace('.', '_');
-    const seen = this.store.readEvents(id, after, 2000).filter((ev) => ATTENTION.has(ev.type));
-    const last = seen[seen.length - 1];
+    const events = replays();
+    const latest = events.findLast((ev) => ATTENTION.has(ev.type));
+    const live = session._attention;
+    const last = live?.seq > after && live.seq > (latest?.seq ?? 0) ? live : latest;
     // An approval that was already answered is not news: the turn went on, so keep waiting for its end.
-    const answered = last?.type === 'permission.requested' && session.state === 'running' && !this.pending(id).length;
-    if (last && !answered) return Promise.resolve(answer(reasonOf(last)));
-    if (session.state === 'idle' || session.state === 'closed') return Promise.resolve(answer(session.state));
-    if (session.state === 'waiting') return Promise.resolve(answer('permission_requested'));
+    const answered = last?.type === 'permission.requested' && session.state !== 'waiting' && !this.pending(id).length;
+    if (last && !answered) return Promise.resolve(answer(reasonOf(last), events, last));
+    if (session.state === 'idle' || session.state === 'closed') return Promise.resolve(answer(session.state, events));
+    if (session.state === 'waiting') return Promise.resolve(answer('permission_requested', events));
     return new Promise((resolve) => {
-      const done = (reason) => { clearTimeout(timer); this.off('event', onEvent); resolve(answer(reason)); };
-      const onEvent = (ev) => { if (ev.session_id === id && ATTENTION.has(ev.type)) done(reasonOf(ev)); };
+      const done = (reason, ev) => { clearTimeout(timer); this.off('event', onEvent); resolve(answer(reason, replays(), ev)); };
+      const onEvent = (ev) => { if (ev.session_id === id && ATTENTION.has(ev.type)) done(reasonOf(ev), ev); };
       const timer = setTimeout(() => done('timeout'), Math.max(1, Math.min(timeout_s, 600)) * 1000);
       this.on('event', onEvent);
     });

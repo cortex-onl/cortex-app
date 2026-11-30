@@ -70,7 +70,7 @@ Required scope: `control`.
 - `profile` (string, optional): A profile name from profiles.list for this agent.
 - `prompt` (string, optional): The first message. Leave out to create an idle session.
 - `model` (string, optional): Model name. For adapters that need a model, omit to use the configured or first detected model. Other CLIs choose their own default.
-- `mode` (string, optional, one of ask | edits | full, default ask): For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code and ACP agents submit actions when they would ask for permission. The host skips prompts in full or for tools allowed for the session. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. Cortex relays supported approval requests with complete previews and declines explicit patch requests in edits. Trusted Codex commands can run without asking. The exec JSON fallback uses the sandbox for the mode without Cortex approval prompts.
+- `mode` (string, optional, one of ask | edits | full, default ask): For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code submits actions when it asks for permission. ACP relays requests with supported choices. ACP automatic allowance requires an offered one-time choice. The host skips these prompts in full or for tools allowed for the session. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. Cortex relays supported approval requests with complete previews and declines explicit patch requests in edits. Trusted Codex commands can run without asking. The exec JSON fallback uses the sandbox for the mode without Cortex approval prompts.
 - `title` (string, optional): A short name for the session.
 - `worktree` (boolean, optional, default false): Create a worktree from HEAD when the host worktree directory is outside the repository’s checkouts and Git metadata.
 - `branch` (string, optional): New branch name for the worktree. Defaults to cortex/<session-id>.
@@ -259,7 +259,7 @@ Required scope: `read`.
 `POST /v1/permissions/{id}` Answer an approval request.
 Required scope: `approve`.
 - `id` (string, required, in the path): The approval request id.
-- `decision` (string, required, one of allow | allow_session | deny): Use a choice from the pending request’s decisions when present. For Codex, allow_session sends Codex a session decision when offered. For other agents, allow_session allows the tool for the rest of the session. Allow approves this once. Deny refuses.
+- `decision` (string, required, one of allow | allow_session | deny): Use a choice from the pending request’s decisions when present. For Codex and ACP, allow_session uses the agent’s offered session or persistent choice. For other agents, allow_session allows the tool for the rest of the session. Allow approves this once. ACP deny cancels the request when the agent offers no one-time refusal.
 - `note` (string, optional): A denial note sent to Claude Code or the built-in model loop.
 - `session` (string, optional): Require this approval to belong to the given session ID.
 

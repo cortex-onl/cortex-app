@@ -11,7 +11,7 @@ Cortex starts supported coding CLIs and can use a model server you provide. <!--
 
 ## What you do with it
 
-- **Approve.** The browser and iPhone can show commands and text diff previews in approval requests. <!-- claim:C6 --> Choose an available answer. <!-- claim:C22 -->
+- **Approve.** The browser and iPhone can show commands and available text diff previews in approval requests. <!-- claim:C6 --> Choose an available answer. <!-- claim:C22 -->
 - **Review.** See files changed since the last git commit, including new files, and a patch marked when incomplete. <!-- claim:C7 --> An agent can request the same patch. <!-- claim:C7 -->
 - **Race.** Give one task to several agents at once and compare. <!-- claim:C8 --> In the recorded run Claude Code and Codex were right and Ollama was wrong. <!-- claim:C9 -->
 

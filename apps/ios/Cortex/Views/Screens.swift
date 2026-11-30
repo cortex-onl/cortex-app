@@ -415,6 +415,8 @@ struct TimelineRow: View {
             }
         case .note(let text):
             Text(text).font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+        case .warning(let text):
+            Text(text).font(.footnote).foregroundStyle(Theme.Palette.warning)
         case .turnActions:
             EmptyView()
         }
