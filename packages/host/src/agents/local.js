@@ -22,7 +22,7 @@ const TOOLS = [
 const KIND = { read_file: 'read', list_dir: 'read', search: 'read', write_file: 'edit', run_command: 'execute' };
 
 // Leave room under the hub's 8,000-character limit, including JSON escaping and the path.
-const APPROVAL_INPUT_LIMIT = 8000;
+export const APPROVAL_INPUT_LIMIT = 8000;
 const PREVIEW_BYTES = 6000;
 const PREVIEW_LINES = 120;
 const TOO_LARGE = 'This change is too large to preview.';
@@ -44,7 +44,7 @@ function fileBefore(path) {
   } finally { closeSync(fd); }
 }
 
-function replacementDiff(path, before, after) {
+export function replacementDiff(path, before, after) {
   if (before === null || before?.includes('\0') || after.includes('\0')) return NON_TEXT;
   if (before === undefined || Buffer.byteLength(after) > PREVIEW_BYTES) return TOO_LARGE;
   if (before === after) return 'No text changes.';

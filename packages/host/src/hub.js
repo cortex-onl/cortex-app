@@ -79,8 +79,14 @@ export class Hub extends EventEmitter {
     }
     const ev = { session_id: session.id, seq: ++session.seq, ts: now(), type, data };
     this.#apply(session, ev);
-    this.store.append(session.id, ev);
-    this.#save(session);
+    // A log that cannot be written (a full disk, a removed folder) is reported, not thrown: events
+    // arrive from agent callbacks and finished turns, where a throw would stop the whole host.
+    try {
+      this.store.append(session.id, ev);
+      this.#save(session);
+    } catch (err) {
+      process.stderr.write(`cortex-host: could not write the log of session ${session.id} (event ${ev.seq}, ${type}): ${err.message}\n`);
+    }
     this.emit('event', ev);
     return ev;
   }

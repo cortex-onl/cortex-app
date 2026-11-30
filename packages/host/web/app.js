@@ -191,6 +191,7 @@ class Timeline {
         break;
       }
       case 'permission.auto': this.add(h('div', { class: 'note' }, `Allowed without asking: ${d.title} (${d.rule}).`)); break;
+      case 'permission.skipped': this.add(h('div', { class: 'note warn' }, `Not asked: ${d.title}. ${d.note}`)); break;
       case 'plan.updated': this.add(h('div', { class: 'card' }, h('h3', null, 'Plan'), d.entries.map((e) => h('p', null, `${e.status === 'completed' ? '✓' : e.status === 'in_progress' ? '→' : '·'} ${e.content}`)))); break;
       case 'checkpoint.created': {
         if (d.turn > 0) {

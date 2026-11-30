@@ -24,7 +24,7 @@ export function buildAdapters(config = {}) {
   // Config: { "agents": { "<id>": { "type": "acp", "command": "...", "args": [...], "label": "..." } },
   //           "providers": [{ "id": "...", "label": "...", "base_url": "...", "api_key_env": "..." }] }
   for (const [id, def] of Object.entries(config.agents || {})) {
-    if (def.type === 'acp' && def.command) add(acpAdapter({ id, label: def.label || id, vendor: def.vendor, command: def.command, args: def.args || [], login: def.login }));
+    if (def.type === 'acp' && def.command) add(acpAdapter({ id, label: def.label || id, vendor: def.vendor, command: def.command, args: def.args || [], login: def.login, askMode: def.ask_mode }));
   }
   for (const def of config.providers || []) {
     if (def.id && def.base_url) add(localAdapter({ label: def.id, ...def, runs: providerRuns(def.base_url) }));

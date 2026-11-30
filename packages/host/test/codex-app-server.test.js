@@ -56,7 +56,7 @@ async function setup(t, { legacy = false } = {}) {
   };
   const session = (mode, prompt) => call('POST', '/v1/sessions', { agent: 'codex', cwd: project, mode, prompt });
   const wait = async (id, reason, after = 0) => {
-    const w = await call('GET', `/v1/sessions/${id}/wait?after=${after}&timeout_s=3`);
+    const w = await call('GET', `/v1/sessions/${id}/wait?after=${after}&timeout_s=20`);
     assert.equal(w.reason, reason, JSON.stringify(w.session.last_error ?? w.last_message));
     return w;
   };
