@@ -125,6 +125,7 @@ struct HomeView: View {
             }
             ToolbarItem(placement: .topBarLeading) {
                 Menu {
+                    Button("Terminal") { model.path.append(.terminal(nil)) }
                     Button("Plans") { model.path.append(.plans) }
                     ForEach(model.pairings, id: \.id) { host in
                         Button { model.select(host) } label: {
@@ -246,6 +247,9 @@ struct SessionView: View {
                     .accessibilityHint("Shows what is different in the folder since its last commit")
             }
             ToolbarItem(placement: .topBarTrailing) {
+                if let session, session.peer == nil {
+                    Button("Terminal") { model.path.append(.terminal(id)) }.frame(minHeight: Theme.HitTarget.touch)
+                }
                 Button("Close") { confirmClose = true }.frame(minHeight: Theme.HitTarget.touch)
             }
         }

@@ -34,6 +34,13 @@ const PLAN_STEP = {
   },
 };
 
+const terminalSize = (description) => ({ type: 'integer', strict: true, minimum: 1, maximum: 1000, description,
+  fix: 'Send a whole number between 1 and 1000.' });
+const TERMINAL_SIZE = {
+  cols: terminalSize('Columns to record and pass to a new shell as COLUMNS.'),
+  rows: terminalSize('Rows to record and pass to a new shell as LINES.'),
+};
+
 export const OPS = [
   { name: 'host.info', method: 'GET', scope: 'read', path: '/v1', summary: 'What this host is, which agents passed detection, and what needs attention right now.', input: {} },
   { name: 'agents.list', method: 'GET', scope: 'read', path: '/v1/agents', summary: 'Known adapters and model lists. A CLI must pass detection to be available. A turn can still fail if it is signed out or the account cannot run it. Unavailable registry entries are omitted.',
@@ -155,9 +162,25 @@ export const OPS = [
   { name: 'push.list', method: 'GET', scope: 'read', path: '/v1/push/subscriptions', summary: 'List subscription IDs, endpoint origins and device names visible to this token.', input: {} },
   { name: 'push.unsubscribe', method: 'DELETE', scope: 'approve', path: '/v1/push/subscriptions/{id}', summary: 'Remove a device from push notifications.', input: { id: ID('push subscription') } },
   { name: 'push.test', method: 'POST', scope: 'approve', path: '/v1/push/test', summary: 'Attempt a test notification to this device, or to all active subscriptions with the owner token, and count push-service responses and request failures. The sent count records HTTP 2xx responses from the service.', input: {} },
+  { name: 'terminals.open', method: 'POST', scope: 'terminal', path: '/v1/terminals', summary: 'Open an interactive shell in a session folder or an existing folder. Returns the terminal ID, folder, shell and process ID.',
+    input: {
+      session_id: { type: 'string', description: 'Open in a session running on this host. Takes precedence over cwd.' },
+      cwd: { type: 'string', description: 'An existing folder on the host. Required when session_id is omitted.' },
+      ...TERMINAL_SIZE,
+    } },
+  { name: 'terminals.write', method: 'POST', scope: 'terminal', path: '/v1/terminals/{id}/input', bodyOnly: true, summary: 'Send up to 64 KiB of UTF-8 input to an open terminal.',
+    input: { id: ID('terminal'), data: { type: 'string', strict: true, allowEmpty: true, required: true, description: 'Terminal input in the JSON body.', fix: 'Send data as a JSON string.' } } },
+  { name: 'terminals.output', method: 'GET', scope: 'terminal', path: '/v1/terminals/{id}/output', stream: true, streamOnly: true, response: { type: 'string' }, summary: 'Stream terminal output over HTTP as text/event-stream with JSON-escaped data strings. Replays up to the last 256 KiB, then streams live output.',
+    input: { id: ID('terminal') } },
+  { name: 'terminals.resize', method: 'POST', scope: 'terminal', path: '/v1/terminals/{id}/size', summary: 'Record the size. Resize applies to new terminals opened without explicit dimensions, using COLUMNS and LINES.',
+    input: { id: ID('terminal'), cols: { ...TERMINAL_SIZE.cols, required: true }, rows: { ...TERMINAL_SIZE.rows, required: true } } },
+  { name: 'terminals.close', method: 'DELETE', scope: 'terminal', path: '/v1/terminals/{id}', summary: 'Close an open terminal and end its shell and jobs.',
+    input: { id: ID('terminal') } },
+  { name: 'terminals.list', method: 'GET', scope: 'terminal', path: '/v1/terminals', summary: 'List the open terminals on this host.',
+    input: {} },
   { name: 'devices.pair', method: 'POST', scope: 'admin', path: '/v1/devices/pairings', summary: 'Create an expiring, single-use pairing code, phone and browser links, and a QR for the phone link.',
     input: { name: { type: 'string', description: 'A label for the device.' },
-      scopes: { type: 'array', items: { type: 'string', enum: DEVICE_SCOPES }, default: ['read', 'approve'], description: 'Scopes to grant. A device can grant only scopes it holds. Request git explicitly for Git writes.' },
+      scopes: { type: 'array', items: { type: 'string', enum: DEVICE_SCOPES }, default: ['read', 'approve'], description: 'Scopes to grant. A device can grant only scopes it holds. Request git explicitly for Git writes and terminal explicitly for shell access.' },
       ttl_s: { type: 'integer', minimum: 1, maximum: 3600, default: 600, description: 'How many seconds the pairing code is valid.' } } },
   { name: 'devices.claim', method: 'POST', scope: 'admin', path: '/v1/pair', summary: 'Exchange a pairing code for its device token and scopes once.',
     input: { code: { type: 'string', required: true, description: 'The single-use pairing code.' }, name: { type: 'string', description: 'A label for the device that is claiming the code.' } } },
@@ -183,7 +206,7 @@ export function isPairingClaim(op) {
 }
 
 /** Bind each operation name to the function that performs it. */
-export function bindOps({ hub, adapters, config, push, devices, peers, delegated }) {
+export function bindOps({ hub, adapters, config, push, devices, peers, delegated, terminals }) {
   const raceMerges = new RaceMerges(hub);
   /** A local agent named without a model gets the largest one installed. Vendor agents choose their own. */
   async function defaultModel(agentId) {
@@ -269,6 +292,20 @@ export function bindOps({ hub, adapters, config, push, devices, peers, delegated
     'races.compare': ({ id }) => raceMerges.compare(hub.mustRace(id)),
     'races.merge': ({ id, pick, message }) => raceMerges.merge(hub.mustRace(id), pick, message),
     'races.apply': ({ id, sha }) => raceMerges.requestApply(hub.mustRace(id), sha),
+    'terminals.open': (input) => {
+      if (!input.session_id) return terminals.open(input);
+      const session = hub.must(input.session_id);
+      if (delegated.pointer(session.id)) {
+        throw new ApiError(403, 'op_not_forwardable', 'This session runs on another host.',
+          'Connect to the host running the session and open its terminal there.', 'session_id');
+      }
+      return terminals.open({ ...input, cwd: session.cwd });
+    },
+    'terminals.write': (input) => terminals.write(input),
+    'terminals.output': ({ id }) => terminals.output(id),
+    'terminals.resize': (input) => terminals.resize(input),
+    'terminals.close': ({ id }) => terminals.close(id),
+    'terminals.list': () => terminals.list(),
     'devices.pair': (input, context) => devices.pair(input, context),
     'devices.claim': (input) => devices.claim(input),
     'devices.list': () => devices.list(),

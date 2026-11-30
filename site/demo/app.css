@@ -154,3 +154,21 @@ pre.diff .file:first-child { margin-top: 0; }
 .plan-editor-step textarea { min-height: 85px; }
 .plan-editor-step .pair > * { min-width: 0; }
 .plan-editor-step .btn { justify-self: end; }
+
+.mainpane.standalone { grid-column: 1 / -1; }
+.terminal-link { display: inline-flex; align-items: center; }
+.terminal-view { display: flex; flex-direction: column; gap: var(--space-xs); }
+.terminal-view .note { margin: 0; }
+.terminal-controls { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+.terminal-controls input, .terminal-controls select {
+  flex: 1; min-width: 0; min-height: var(--hit-touch); padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-md); background: var(--surface);
+}
+.terminal-screen {
+  flex: 1; min-height: 8rem; max-height: none; margin: 0;
+  white-space: pre; overflow-wrap: normal; background: var(--surface);
+}
+.terminal-cursor { outline: 1px solid var(--ink-muted); }
+.terminal-screen:focus .terminal-cursor { outline-color: var(--focus); }
+.terminal-keys { flex-wrap: nowrap; overflow-x: auto; }
+.terminal-keys .btn { flex: 1 0 auto; min-width: var(--hit-touch); border-color: var(--border-strong); color: var(--ink); }

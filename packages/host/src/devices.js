@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { qrMatrix, qrSvg } from './qr.js';
 import { ApiError, newId, now } from './util.js';
 
-export const DEVICE_SCOPES = ['read', 'approve', 'control', 'admin', 'git'];
+export const DEVICE_SCOPES = ['read', 'approve', 'control', 'admin', 'git', 'terminal'];
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const MINUTE = 60_000;
 const hash = (text) => createHash('sha256').update(text).digest();

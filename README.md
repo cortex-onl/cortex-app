@@ -206,7 +206,7 @@ CORTEX_HOST_URL=http://your-computer.local:7717 node packages/host/src/cli.js pa
 
 Scan the QR with the iPhone Camera app to open the pairing link in Cortex, or paste the phone link into Cortex. <!-- claim:C181 --> For a browser, open the browser link. <!-- claim:C181 --> Each invitation expires and works once across both links. <!-- claim:C182 -->
 
-The default scopes let the device view sessions and answer approvals. <!-- claim:C182 --> Add `control` to let it start, prompt, interrupt and close sessions, start races, or restore checkpoints. <!-- claim:C182 --> Give `admin` to devices that should list, revoke or pair devices. <!-- claim:C182 --> Request `git` by name to grant commit, push and pull request creation. <!-- claim:C254 --> An admin device can grant only scopes it holds. <!-- claim:C182 --> Use **Devices** to revoke a paired token, close its streams and stop future push deliveries. <!-- claim:C183 -->
+The default scopes let the device view sessions and answer approvals. <!-- claim:C182 --> Add `control` to let it start, prompt, interrupt and close sessions, start races, or restore checkpoints. <!-- claim:C182 --> Give `admin` to devices that should list, revoke or pair devices. <!-- claim:C182 --> Request `git` by name to grant commit, push and pull request creation. <!-- claim:C254 --> Select `terminal` explicitly to grant shell access. <!-- claim:C256 --> An admin device can grant only scopes it holds. <!-- claim:C182 --> Use **Devices** to revoke a paired token, close its streams and stop future push deliveries. <!-- claim:C183 -->
 
 ## Memory proposals
 
@@ -226,6 +226,16 @@ On iPhone, scan another host’s QR or choose **Add host** in the host menu to p
 To link two hosts, ask the remote host’s owner to issue a device pairing with the narrowest scopes needed. <!-- claim:C187 --> Grant `read` and `control` for starting and following delegated sessions, and add `approve` only if this host should answer requests there. <!-- claim:C187 --> Claim the invitation with `devices.claim`, then give the returned token and the remote origin to `peers.add` on the calling host. <!-- claim:C187 --> Revoke the device on the remote host to invalidate its token. <!-- claim:C188 -->
 
 Use `sessions.create` with `peer` set to the name from `peers.list` and `cwd` set to a folder on that peer. <!-- claim:C189 --> The calling host lists the last observed session with its peer name and forwards requests for the session, including prompts, waits, events and approval decisions. <!-- claim:C189 --> For other request-and-reply operations, `peers.call` requires `control` and the scope of the advertised operation. <!-- claim:C190 --> It refuses peer, device and terminal operations and returns the remote operation’s status and body. <!-- claim:C190 -->
+
+## Terminal
+
+Open **Terminal** from the host or from a session running on that host in the browser or iPhone app. <!-- claim:C192 --> A session terminal opens in that session’s folder. <!-- claim:C193 --> For a host terminal, enter an existing folder on the host. <!-- claim:C193 --> The browser draws a VT100 subset with cursor movement, erasure, 16- and 256-color SGR, and alternate screen. <!-- claim:C192 --> The iPhone app shows plain text with escape sequences stripped. <!-- claim:C192 -->
+
+The `terminal` scope lets a device run interactive shells as the account running the host and access the host’s open terminals. <!-- claim:C256 --> The owner token has it, and pairing grants it only when explicitly selected by an identity that already holds it. <!-- claim:C256 -->
+
+The host keeps up to 256 KiB of recent output in memory per open terminal for replay. <!-- claim:C194 --> Terminal input and output stay out of the session log. <!-- claim:C194 --> An interactive shell can still save its own command history. <!-- claim:C193 --> Terminals close on host shutdown. <!-- claim:C194 -->
+
+Terminals use the system `script` on macOS or Linux. <!-- claim:C193 --> Resize records the requested dimensions and supplies them as `COLUMNS` and `LINES` to new terminals opened without explicit dimensions. <!-- claim:C195 -->
 
 ## What the host does with your data
 

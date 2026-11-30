@@ -252,6 +252,26 @@ test('delegated Git writes require Git scope on both hosts and run in the remote
   assert.deepEqual(direct, review);
 });
 
+test('terminal operations stay local even when a peer token holds terminal scope', async (t) => {
+  const { a, b, device, project } = await linked(t, ['read', 'control', 'terminal']);
+  const session = await a.ok('POST', '/v1/sessions', { agent: 'mock', cwd: project, peer: 'b' });
+  const calls = [
+    ['open', 'POST', '/v1/terminals', { cwd: project }],
+    ['list', 'GET', '/v1/terminals'],
+    ['write', 'POST', '/v1/terminals/term-test/input', { data: '' }, { id: 'term-test' }],
+    ['output', 'GET', '/v1/terminals/term-test/output', undefined, { id: 'term-test' }],
+    ['resize', 'POST', '/v1/terminals/term-test/size', { cols: 80, rows: 24 }, { id: 'term-test' }],
+    ['close', 'DELETE', '/v1/terminals/term-test', undefined, { id: 'term-test' }],
+  ];
+  for (const [name, method, path, body, params] of calls) {
+    await refusal(await a.request('POST', '/v1/peers/b/call', { op: 'terminals.' + name, input: { ...body, ...params } }), 403, 'op_not_forwardable');
+    await refusal(await b.request(method, path, body, { token: device.token, headers: { 'x-cortex-peer-call': '1' } }), 403, 'op_not_forwardable');
+  }
+  await refusal(await a.request('POST', '/v1/terminals', { session_id: session.id }), 403, 'op_not_forwardable');
+  assert.deepEqual(await a.ok('GET', '/v1/terminals'), { terminals: [] });
+  assert.deepEqual(await b.ok('GET', '/v1/terminals', undefined, { token: device.token }), { terminals: [] });
+});
+
 test('delegated approvals and live events retain the local session ID and bind the decision to it', async (t) => {
   const { a, b, project } = await linked(t, ['read', 'control', 'approve']);
   const spec = { agent: 'mock', cwd: project, peer: 'b' };

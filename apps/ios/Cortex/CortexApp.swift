@@ -44,6 +44,7 @@ struct RootView: View {
                         .navigationDestination(for: Route.self) { route in
                             switch route {
                             case .session(let id): SessionView(id: id)
+                            case .terminal(let id): TerminalView(sessionID: id)
                             case .newSession: NewSessionView()
                             case .race(let id): RaceView(id: id)
                             case .plans: PlansView()

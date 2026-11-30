@@ -2484,6 +2484,334 @@
     }
    }
   },
+  "/v1/terminals": {
+   "post": {
+    "operationId": "terminals.open",
+    "summary": "Open an interactive shell in a session folder or an existing folder. Returns the terminal ID, folder, shell and process ID.",
+    "parameters": [],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "terminal",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "session_id": {
+          "type": "string",
+          "description": "Open in a session running on this host. Takes precedence over cwd."
+         },
+         "cwd": {
+          "type": "string",
+          "description": "An existing folder on the host. Required when session_id is omitted."
+         },
+         "cols": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "Columns to record and pass to a new shell as COLUMNS."
+         },
+         "rows": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "Rows to record and pass to a new shell as LINES."
+         }
+        },
+        "required": []
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "operationId": "terminals.list",
+    "summary": "List the open terminals on this host.",
+    "parameters": [],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "terminal",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/terminals/{id}/input": {
+   "post": {
+    "operationId": "terminals.write",
+    "summary": "Send up to 64 KiB of UTF-8 input to an open terminal.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The terminal id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "terminal",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "data": {
+          "type": "string",
+          "description": "Terminal input in the JSON body."
+         }
+        },
+        "required": [
+         "data"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/terminals/{id}/output": {
+   "get": {
+    "operationId": "terminals.output",
+    "summary": "Stream terminal output over HTTP as text/event-stream with JSON-escaped data strings. Replays up to the last 256 KiB, then streams live output.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The terminal id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "terminal",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "text/event-stream": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/terminals/{id}/size": {
+   "post": {
+    "operationId": "terminals.resize",
+    "summary": "Record the size. Resize applies to new terminals opened without explicit dimensions, using COLUMNS and LINES.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The terminal id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "terminal",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "cols": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "Columns to record and pass to a new shell as COLUMNS."
+         },
+         "rows": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "Rows to record and pass to a new shell as LINES."
+         }
+        },
+        "required": [
+         "cols",
+         "rows"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/terminals/{id}": {
+   "delete": {
+    "operationId": "terminals.close",
+    "summary": "Close an open terminal and end its shell and jobs.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The terminal id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "terminal",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/v1/devices/pairings": {
    "post": {
     "operationId": "devices.pair",
@@ -2537,14 +2865,15 @@
             "approve",
             "control",
             "admin",
-            "git"
+            "git",
+            "terminal"
            ]
           },
           "default": [
            "read",
            "approve"
           ],
-          "description": "Scopes to grant. A device can grant only scopes it holds. Request git explicitly for Git writes."
+          "description": "Scopes to grant. A device can grant only scopes it holds. Request git explicitly for Git writes and terminal explicitly for shell access."
          },
          "ttl_s": {
           "type": "integer",

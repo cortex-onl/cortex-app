@@ -77,7 +77,13 @@ async function api(method, path, body, token = state.token, { url = active?.url,
 }
 async function* sse(path, signal) {
   const res = await fetch(endpoint(path, active?.url), { headers: { authorization: `Bearer ${state.token}`, accept: 'text/event-stream' }, redirect: 'error', credentials: 'omit', signal });
-  if (!res.ok) throw new Error(`stream ${res.status}`);
+  if (!res.ok) {
+    if (path.startsWith('/v1/terminals/')) {
+      const { error } = await res.json().catch(() => ({}));
+      if (error) { const e = new Error(error.message); e.fix = error.fix; throw e; }
+    }
+    throw new Error(`stream ${res.status}`);
+  }
   const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
   for (;;) {
     const { value, done } = await reader.read();
@@ -289,12 +295,12 @@ const route = () => {
   const [, name, id, permission] = location.hash.split('/');
   return { name: name || 'home', id, permission };
 };
-let side, main, notificationSettings, syncRaceApproval;
+let side, main, notificationSettings, syncRaceApproval, stopTerminal, limitedView;
 
 function renderSide() {
   if (!side) return;
   const r = route();
-  const row = (s) => h('button', { class: `row${r.name === 's' && r.id === s.id ? ' on' : ''}`, onclick: () => { location.hash = `#/s/${s.id}`; } },
+  const row = (s) => h('button', { class: `row${(r.name === 's' || r.name === 'terminal') && r.id === s.id ? ' on' : ''}`, onclick: () => { location.hash = `#/s/${s.id}`; } },
     h('span', { class: `dot ${dotClass(s)}`, title: stateWord(s) }),
     h('span', { class: 'main' }, h('span', { class: 'title' }, s.title), h('span', { class: 'meta' }, `${s.agent_label}${s.model ? ` · ${s.model}` : ''} · ${folder(s.cwd)}${s.peer ? ` · ${s.peer}` : ''} · ${ago(s.updated_at)}`), s.last_message ? h('span', { class: 'snip' }, s.last_message) : null));
   const open = state.sessions.filter((s) => s.state !== 'closed');
@@ -315,7 +321,7 @@ function renderSide() {
       working.length ? [h('div', { class: 'label' }, 'Working'), working.map(row)] : null,
       rest.length ? [h('div', { class: 'label' }, 'Sessions'), rest.map(row)] : null,
       !open.length ? h('div', { class: 'empty' }, h('h2', null, 'No sessions yet'), h('p', null, 'Start an agent in a folder on this machine. It keeps working when you close this tab.'), h('button', { class: 'btn primary', onclick: () => { location.hash = '#/new'; } }, 'Start a session')) : null),
-    h('footer', { class: 'foot' }, !demo && [h('a', { href: '#/hosts' }, 'Hosts'), h('a', { href: '#/plans' }, 'Plans'), h('a', { href: '#/devices' }, 'Devices'), h('a', { href: '#/profiles' }, 'Profiles')], h('span', null, 'Agents can drive this host too:'), h('a', { href: endpoint('/llms.txt', active?.url), target: '_blank', rel: 'noopener' }, 'llms.txt'), h('a', { href: endpoint('/openapi.json', active?.url), target: '_blank', rel: 'noopener' }, 'openapi.json')));
+    h('footer', { class: 'foot' }, !demo && [h('a', { href: '#/hosts' }, 'Hosts'), h('a', { href: '#/plans' }, 'Plans'), h('a', { href: '#/devices' }, 'Devices'), h('a', { href: '#/profiles' }, 'Profiles'), h('a', { href: '#/terminal' }, 'Terminal')], h('span', null, 'Agents can drive this host too:'), h('a', { href: endpoint('/llms.txt', active?.url), target: '_blank', rel: 'noopener' }, 'llms.txt'), h('a', { href: endpoint('/openapi.json', active?.url), target: '_blank', rel: 'noopener' }, 'openapi.json')));
 }
 
 function renderApproval(session, id) {
@@ -511,6 +517,7 @@ function renderSession(id) {
       h('button', { class: 'btn quiet only-phone', 'aria-label': 'Back to sessions', onclick: () => { location.hash = '#/'; } }, '‹ Back'),
       h('h1', null, h('span', { class: 't' }, s?.title || 'Session'), h('span', { class: 'sub' }, s ? `${s.agent_label}${s.model ? ` · ${s.model}` : ''}${s.profile ? ' · ' + s.profile : ''} · ${modeWord(s)} · ${s.cwd}${usageWord(s.usage)}` : id)),
       reviewBtn,
+      !demo && !s?.peer && h('a', { class: 'btn quiet terminal-link', href: `#/terminal/${id}` }, 'Terminal'),
       h('button', { class: 'btn quiet', onclick: () => closeSession(id, s) }, 'Close')),
     h('div', { class: 'scroll' }, timeline, memory, review),
     h('div', { class: 'composer' }, text, send, stopBtn));
@@ -1082,7 +1089,7 @@ function renderDevices(adminOnly = false) {
   const items = h('div', { class: 'form' }, h('p', { class: 'note', role: 'status' }, 'Loading devices…'));
   const result = h('div', { class: 'form', 'aria-live': 'polite' });
   const pairButton = h('button', { class: 'btn primary', type: 'submit' }, 'Pair a device');
-  const scopes = ['read', 'approve', 'control', 'admin', 'git'].map((scope) =>
+  const scopes = ['read', 'approve', 'control', 'admin', 'git', 'terminal'].map((scope) =>
     h('input', { type: 'checkbox', name: 'scope', value: scope, checked: (adminOnly ? ['admin'] : ['read', 'approve']).includes(scope) }));
   const name = h('input', { type: 'text', name: 'name' });
 
@@ -1127,9 +1134,23 @@ function renderDevices(adminOnly = false) {
   main.replaceChildren(h('header', { class: 'bar' },
     adminOnly ? h('a', { class: 'btn quiet', href: '#/hosts' }, 'Hosts')
       : h('a', { class: 'btn quiet', href: '#/' }, 'Back'),
-    h('h1', null, 'Devices')),
+    h('h1', null, 'Devices'),
+    adminOnly && limitedView?.terminal && h('a', { class: 'btn quiet terminal-link', href: '#/terminal' }, 'Terminal')),
   h('div', { class: 'scroll' }, form, result, items));
   load();
+}
+
+function renderTerminal(sessionId) {
+  const ctl = new AbortController();
+  stopTerminal = () => ctl.abort();
+  const slot = h('div', { class: 'scroll' }, h('p', { role: 'status' }, 'Loading terminal…'));
+  const back = sessionId ? `#/s/${sessionId}` : limitedView?.admin ? '#/devices' : limitedView ? '#/hosts' : '#/';
+  const home = h('a', { class: 'btn quiet terminal-link', href: back }, sessionId ? 'Session' : back === '#/hosts' ? 'Hosts' : 'Back');
+  main.replaceChildren(h('header', { class: 'bar' }, home,
+    h('h1', null, 'Terminal', sessionId && h('span', { class: 'sub' }, state.sessions.find((s) => s.id === sessionId)?.title))), slot);
+  import('./terminal-view.js').then(({ terminalView }) => {
+    if (!ctl.signal.aborted) slot.replaceWith(terminalView({ h, api, sse, sessionId, signal: ctl.signal }));
+  }).catch((err) => { if (!ctl.signal.aborted) slot.textContent = err.message; });
 }
 
 function renderMain() {
@@ -1137,6 +1158,14 @@ function renderMain() {
   stopPlanView = null;
   syncRaceApproval = null;
   const r = route();
+  stopTerminal?.();
+  stopTerminal = null;
+  if (limitedView) {
+    if (r.name === 'hosts') renderHosts();
+    else if (limitedView.terminal && (r.name === 'terminal' || !limitedView.admin)) renderTerminal();
+    else renderDevices(true);
+    return;
+  }
   $app.classList.toggle('detail', r.name !== 'home');
   if (r.name !== 's') { state.timeline?.stop(); state.timeline = null; }
   if (r.name === 's') renderSession(r.id);
@@ -1149,6 +1178,7 @@ function renderMain() {
   else if (r.name === 'plans' && !demo) r.id === 'new' ? renderPlanEditor() : renderPlans();
   else if (r.name === 'plan' && r.id && !demo) renderPlan(r.id);
   else if (r.name === 'hosts' && !demo) renderHosts();
+  else if (r.name === 'terminal' && !demo) renderTerminal(r.id);
   else main.replaceChildren(h('div', { class: 'empty' }, h('h2', null, 'Pick a session, or start one'), h('p', null, 'Agents run on this machine under your own logins. Local models stay on it.')));
   renderSide();
 }
@@ -1195,15 +1225,16 @@ async function boot(message) {
   if (!state.token) return route().name === 'hosts' ? renderHosts() : askToken(message);
   try { state.info = await api('GET', '/v1', undefined, state.token, { signal: globalThis.AbortSignal?.timeout(3000) }); }
   catch (err) {
-    if (err.status === 403) {
-      try {
-        await api('GET', '/v1/devices');
-        if (route().name === 'hosts') return renderHosts();
-        main = h('main', { class: 'pane mainpane' });
+    if (err.status === 403 && !demo) {
+      const can = (path) => api('GET', path, undefined, state.token, { signal: globalThis.AbortSignal?.timeout(3000) }).then(() => true, () => false);
+      const [admin, terminal] = await Promise.all([can('/v1/devices'), can('/v1/terminals')]);
+      if (admin || terminal) {
+        limitedView = { admin, terminal };
+        main = h('main', { class: 'pane mainpane standalone' });
         $app.classList.add('detail');
         $app.replaceChildren(main);
-        return renderDevices(true);
-      } catch { /* Show the read refusal on the connect form. */ }
+        return renderMain();
+      }
     }
     if (route().name === 'hosts') return renderHosts();
     return askToken(err.status === 401 ? 'That token was not accepted. Ask for a new pairing link or paste the owner token from `cortex-host token`.' : `${err.message} ${err.fix || ''}`);
@@ -1260,9 +1291,8 @@ async function open() {
 
 addEventListener('hashchange', () => {
   if (!demo && /^#(?:pair|token)=/.test(location.hash)) location.reload();
-  else if (side) renderMain();
+  else if (side || limitedView) renderMain();
   else if (route().name === 'hosts' && !demo) renderHosts();
-  else if (main && state.token) renderDevices(true);
   else askToken();
 });
 addEventListener('storage', (event) => {

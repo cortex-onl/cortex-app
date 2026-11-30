@@ -1,7 +1,7 @@
 import { pushEnabled, readPushState } from './push-state.js';
 
 // Keeps the app shell available when the host is briefly unreachable. Never caches /v1 data.
-const SHELL = ['/', '/app.js', '/app.css', '/push-settings.js', '/push-state.js', '/tokens.css', '/icon.svg', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
+const SHELL = ['/', '/app.js', '/app.css', '/terminal-view.js', '/terminal-grid.js', '/push-settings.js', '/push-state.js', '/tokens.css', '/icon.svg', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open('cortex-shell-1').then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });
 self.addEventListener('fetch', (e) => {

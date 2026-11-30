@@ -8,6 +8,7 @@ import { Store } from './store.js';
 import { Hub } from './hub.js';
 import { Peers, PeerReply, forbidden, httpOrigin } from './peers.js';
 import { DelegatedSessions } from './delegated.js';
+import { Terminals } from './terminals.js';
 import { Devices, requireScope } from './devices.js';
 import { createPush } from './push.js';
 import { buildAdapters, detectAgents } from './agents/index.js';
@@ -55,7 +56,8 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
   const push = createPush({ home, config: config.push, hub, deviceActive: (id) => devices.active(id) });
   const peers = new Peers(home, OPS);
   const delegated = new DelegatedSessions(hub, peers);
-  const run = bindOps({ hub, adapters, config, push, devices, peers, delegated });
+  const terminals = new Terminals();
+  const run = bindOps({ hub, adapters, config, push, devices, peers, delegated, terminals });
   const routes = OPS.map((op) => ({ op, re: new RegExp(`^${op.path.replace(/\{(\w+)\}/g, '(?<$1>[^/]+)')}$`) }));
   // The names this host answers to. Anything else is refused, which stops DNS rebinding from a web page.
   const allowed = () => {
@@ -136,8 +138,12 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
     else res.end(reply.body);
   }
 
+  function streamHeaders(res, cache = 'no-cache, no-transform') {
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': cache, 'x-accel-buffering': 'no', ...SECURITY });
+  }
+
   function stream(res, sessionId, after, deviceId) {
-    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', 'x-accel-buffering': 'no', ...SECURITY });
+    streamHeaders(res);
     const send = (ev) => {
       if (!res.writableEnded) res.write(`${ev.ephemeral ? '' : `id: ${ev.seq}\n`}event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`);
     };
@@ -155,6 +161,20 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
       clearInterval(beat);
       hub.off('event', onEvent);
     });
+  }
+
+  function terminalStream(res, terminal, deviceId) {
+    streamHeaders(res, 'no-store, no-transform');
+    trackStream(res, deviceId);
+    const beat = setInterval(() => { if (!res.writableEnded) res.write(': keep-alive\n\n'); }, 15000);
+    const unfollow = terminal.follow((data) => {
+      if (res.writableEnded || res.destroyed) return;
+      // A slow client can attach again and replay the latest output.
+      if (res.writableLength > 2 * 1024 * 1024) return res.destroy();
+      res.write(`event: output\ndata: ${JSON.stringify(data)}\n\n`);
+    }, () => res.end());
+    if (!res.destroyed) res.write(': ready\n\n');
+    res.on('close', () => { clearInterval(beat); unfollow(); });
   }
 
   function serveStatic(res, pathname) {
@@ -216,7 +236,7 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
       const body = ['POST', 'PUT', 'DELETE'].includes(req.method) ? await readBody(req) : {};
       if (needsToken) requireToken(identity);
       // Pairing codes belong in the body so they do not enter request URLs.
-      const raw = byCode ? body : { ...Object.fromEntries(url.searchParams), ...body, ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, decodeURIComponent(v)])) };
+      const raw = byCode ? body : { ...(op.bodyOnly ? {} : Object.fromEntries(url.searchParams)), ...body, ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, decodeURIComponent(v)])) };
       if (op.name === 'peers.add') raw.token = Object.hasOwn(body, 'token') ? body.token : undefined;
       let input;
       if (byCode) devices.checkClaimRate();
@@ -240,6 +260,7 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
         context.base = req.headers.origin === httpsBase ? httpsBase : new URL(base).origin;
       }
       if (wantsStream && !pointer) {
+        if (op.name === 'terminals.output') return terminalStream(res, run[op.name](input), identity.id);
         if (input.id) hub.must(input.id);
         return stream(res, input.id || null, Number(req.headers['last-event-id'] || input.after || 0), identity.id);
       }
@@ -252,6 +273,12 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
       json(res, 200, result);
     } catch (err) { if (!res.destroyed) fail(res, err); }
   });
+  // Start terminal teardown before waiting for HTTP streams to finish.
+  const closeServer = server.close.bind(server);
+  server.close = (callback) => {
+    const stopped = terminals.shutdown();
+    return closeServer(callback && ((error) => { stopped.then(() => callback.call(server, error)); }));
+  };
   server.on('close', () => { push.close(); hub.shutdown(); });
-  return { server, hub, token, config, adapters, port, listen, home };
+  return { server, hub, terminals, token, config, adapters, port, listen, home };
 }

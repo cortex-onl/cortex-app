@@ -72,7 +72,7 @@ test('revoking a device returns 401 on every operation with its token and closes
   const host = await setup(t);
   const token = null;
   const session = await host.ok('POST', '/v1/sessions', { agent: 'mock', cwd: host.project });
-  const device = await host.device(['read', 'approve', 'control', 'admin', 'git']);
+  const device = await host.device(['read', 'approve', 'control', 'admin', 'git', 'terminal']);
   const invitation = await host.ok('POST', '/v1/devices/pairings', {}, { token: device.token });
   const readers = [];
   for (const path of ['/v1/events', `/v1/sessions/${session.id}/events`]) {
@@ -273,7 +273,7 @@ test('pairing operations are generated for OpenAPI, the host guide, MCP and the 
   assert.equal(list.status, 0, list.stderr);
   const { tools } = JSON.parse(list.stdout).result;
   for (const op of OPS) {
-    assert.ok(['read', 'approve', 'control', 'admin', 'git'].includes(op.scope), op.name);
+    assert.ok(['read', 'approve', 'control', 'admin', 'git', 'terminal'].includes(op.scope), op.name);
     const shape = openapi.paths[op.path][op.method.toLowerCase()];
     assert.equal(shape['x-cortex-scope'], op.scope);
     assert.deepEqual(shape.security, op.name === 'devices.claim' ? [] : [{ bearer: [] }]);
@@ -281,7 +281,9 @@ test('pairing operations are generated for OpenAPI, the host guide, MCP and the 
     assert.match(guide, new RegExp(`### ${op.name.replace('.', '\\.')}\n`));
     assert.ok(tools.some((tool) => tool.name === `cortex_${op.name.replace('.', '_')}`));
   }
-  assert.deepEqual(openapi.paths['/v1/devices/pairings'].post.requestBody.content['application/json'].schema.properties.scopes.default, ['read', 'approve']);
+  const pairingScopes = openapi.paths['/v1/devices/pairings'].post.requestBody.content['application/json'].schema.properties.scopes;
+  assert.deepEqual(pairingScopes.default, ['read', 'approve']);
+  assert.deepEqual(pairingScopes.items.enum, ['read', 'approve', 'control', 'admin', 'git', 'terminal']);
   assert.equal(openapi.paths['/v1/devices/pairings'].post.requestBody.content['application/json'].schema.properties.ttl_s.maximum, 3600);
   const { stdout } = await exec(process.execPath, [cli, 'pair', '--scopes', 'read', '--name', 'From CLI'], { env: host.env });
   const [phone, browser, ...qr] = stdout.split('\n');
@@ -319,7 +321,7 @@ test('every operation has a valid scope and the server denies an invalid scope e
     } finally { op.scope = scope; }
   }
 
-  const valid = ['read', 'approve', 'control', 'admin', 'git'];
+  const valid = ['read', 'approve', 'control', 'admin', 'git', 'terminal'];
   const scopes = Object.fromEntries(OPS.map(({ name, scope }) => [name, scope]));
   for (const [name, scope] of Object.entries(scopes)) assert.ok(valid.includes(scope), name);
   for (const name of ['folders.inspect', 'sessions.checkpoints', 'sessions.changes', 'push.key', 'push.list']) {
@@ -402,6 +404,8 @@ test('the browser Devices view lists, displays the pairing QR and revokes', asyn
   const view = await browser(host, `${host.base}/#/devices`, current.token);
   await view.waitFor((node) => node.text === 'Existing device');
   const form = await view.waitFor((node) => node.tag === 'form' && node.hidden === false);
+  const terminalScope = await view.waitFor((node) => node.tag === 'input' && node.attrs.get('name') === 'scope' && node.value === 'terminal');
+  assert.ok(!terminalScope.checked);
   await form.handlers.submit({ preventDefault() {} });
   const qr = await view.waitFor((node) => node.tag === 'img' && node.attrs.get('alt') === 'Phone pairing QR');
   assert.match(decodeURIComponent(qr.attrs.get('src')), /^data:image\/svg\+xml,<svg /);

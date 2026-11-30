@@ -73,7 +73,7 @@ export function validate(schema, input, opName) {
   const out = {};
   for (const [field, rule] of Object.entries(schema || {})) {
     let v = input?.[field];
-    if (v === undefined || v === null || v === '') {
+    if (v === undefined || v === null || (v === '' && !rule.allowEmpty)) {
       if (rule.required) {
         throw new ApiError(400, 'missing_field', `${opName} needs "${field}".`,
           `Send "${field}" (${rule.type}): ${rule.description}`, field);
@@ -85,7 +85,7 @@ export function validate(schema, input, opName) {
       const n = Number(v);
       if (rule.strict && (!Number.isSafeInteger(n) || (typeof v !== 'number' && (typeof v !== 'string' || !/^-?\d+$/.test(v))))) {
         throw new ApiError(400, 'bad_field', `"${field}" must be an integer.`,
-          `Send "${field}" as an integer from the checkpoint list.`, field);
+          rule.fix || `Send "${field}" as an integer from the checkpoint list.`, field);
       }
       if (!Number.isFinite(n)) {
         throw new ApiError(400, 'bad_field', `"${field}" must be a number, got ${JSON.stringify(v)}.`,
@@ -110,7 +110,7 @@ export function validate(schema, input, opName) {
     } else if (rule.type === 'object' && (typeof v !== 'object' || Array.isArray(v))) {
       throw new ApiError(400, 'bad_field', `"${field}" must be an object.`, `Send "${field}" as a JSON object.`, field);
     } else if (rule.type === 'string' && typeof v !== 'string') {
-      if (rule.strict) throw new ApiError(400, 'bad_field', `"${field}" must be text.`, `Send "${field}" as a string.`, field);
+      if (rule.strict) throw new ApiError(400, 'bad_field', `"${field}" must be text.`, rule.fix || `Send "${field}" as a string.`, field);
       v = String(v);
     }
     if (rule.items?.enum && !v.every((item) => rule.items.enum.includes(item))) {

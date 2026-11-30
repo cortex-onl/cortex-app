@@ -8,6 +8,7 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 
 - Base URL: `http://127.0.0.1:7717` (the person may give you another).
 - Send `Authorization: Bearer <token>` for `/v1` calls. For `devices.claim`, omit that header and send the pairing code in a JSON body. The owner token, printed by `cortex-host token`, grants every scope. Device tokens grant the scopes returned at claim.
+- Device pairing defaults to read and approve. Request git explicitly for Git writes and terminal explicitly for interactive shells and their live output.
 - API refusals are JSON with error.code, error.message and error.fix. A field error can also name the field. JSON request bodies over 2 MB get a 413 refusal.
 - On the host machine use `cortex-host call <operation> --field value` or MCP via `cortex-host mcp` for request-and-reply operations. Live event feeds are HTTP only.
 
@@ -333,12 +334,53 @@ Required scope: `approve`.
 `POST /v1/push/test` Attempt a test notification to this device, or to all active subscriptions with the owner token, and count push-service responses and request failures. The sent count records HTTP 2xx responses from the service.
 Required scope: `approve`.
 
+### terminals.open
+
+`POST /v1/terminals` Open an interactive shell in a session folder or an existing folder. Returns the terminal ID, folder, shell and process ID.
+Required scope: `terminal`.
+- `session_id` (string, optional): Open in a session running on this host. Takes precedence over cwd.
+- `cwd` (string, optional): An existing folder on the host. Required when session_id is omitted.
+- `cols` (integer, optional): Columns to record and pass to a new shell as COLUMNS.
+- `rows` (integer, optional): Rows to record and pass to a new shell as LINES.
+
+### terminals.write
+
+`POST /v1/terminals/{id}/input` Send up to 64 KiB of UTF-8 input to an open terminal.
+Required scope: `terminal`.
+- `id` (string, required, in the path): The terminal id.
+- `data` (string, required): Terminal input in the JSON body.
+
+### terminals.output
+
+`GET /v1/terminals/{id}/output` Stream terminal output over HTTP as text/event-stream with JSON-escaped data strings. Replays up to the last 256 KiB, then streams live output.
+Required scope: `terminal`.
+- `id` (string, required, in the path): The terminal id.
+
+### terminals.resize
+
+`POST /v1/terminals/{id}/size` Record the size. Resize applies to new terminals opened without explicit dimensions, using COLUMNS and LINES.
+Required scope: `terminal`.
+- `id` (string, required, in the path): The terminal id.
+- `cols` (integer, required): Columns to record and pass to a new shell as COLUMNS.
+- `rows` (integer, required): Rows to record and pass to a new shell as LINES.
+
+### terminals.close
+
+`DELETE /v1/terminals/{id}` Close an open terminal and end its shell and jobs.
+Required scope: `terminal`.
+- `id` (string, required, in the path): The terminal id.
+
+### terminals.list
+
+`GET /v1/terminals` List the open terminals on this host.
+Required scope: `terminal`.
+
 ### devices.pair
 
 `POST /v1/devices/pairings` Create an expiring, single-use pairing code, phone and browser links, and a QR for the phone link.
 Required scope: `admin`.
 - `name` (string, optional): A label for the device.
-- `scopes` (array, optional, default ["read","approve"]): Scopes to grant. A device can grant only scopes it holds. Request git explicitly for Git writes.
+- `scopes` (array, optional, default ["read","approve"]): Scopes to grant. A device can grant only scopes it holds. Request git explicitly for Git writes and terminal explicitly for shell access.
 - `ttl_s` (integer, optional, default 600): How many seconds the pairing code is valid.
 
 ### devices.claim

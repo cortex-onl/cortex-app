@@ -169,6 +169,11 @@ enum StreamItem {
     case event(HostEvent)
 }
 
+enum TerminalStreamItem {
+    case ready
+    case output(String)
+}
+
 struct HostClient {
     let base: URL
     let token: String
@@ -230,27 +235,54 @@ struct HostClient {
         }
     }
 
+    // A nil message is the host's ready comment.
+    private func readSSE(path: String, query: [String: String] = [:],
+                         onMessage: (SSEParser.Message?) -> Void) async throws {
+        var req = try request("GET", path, query: query)
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        let (bytes, response) = try await Self.session.bytes(for: req, delegate: NoRedirects())
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw Self.failure(status: status, data: Data()) }
+        var parser = SSEParser()
+        var line: [UInt8] = []
+        for try await byte in bytes {
+            if byte != 0x0A { line.append(byte); continue }
+            if line.last == 0x0D { line.removeLast() }
+            let text = String(decoding: line, as: UTF8.self)
+            line.removeAll(keepingCapacity: true)
+            if text == ": ready" { onMessage(nil) }
+            if let message = parser.feed(line: text) { onMessage(message) }
+        }
+    }
+
     /// Events from one session (replayed from `after`) or from the whole host. Ends when the connection does.
     func events(path: String, after: Int) -> AsyncThrowingStream<StreamItem, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    var req = try request("GET", path, query: ["after": String(after)])
-                    req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-                    let (bytes, response) = try await Self.session.bytes(for: req, delegate: NoRedirects())
-                    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                    guard status == 200 else { throw Self.failure(status: status, data: Data()) }
-                    var parser = SSEParser()
-                    var line: [UInt8] = []
                     let decoder = JSONDecoder()
-                    for try await byte in bytes {
-                        if byte != 0x0A { line.append(byte); continue }
-                        if line.last == 0x0D { line.removeLast() }
-                        let text = String(decoding: line, as: UTF8.self)
-                        line.removeAll(keepingCapacity: true)
-                        if text == ": ready" { continuation.yield(.ready) }
-                        if let message = parser.feed(line: text), let event = try? decoder.decode(HostEvent.self, from: Data(message.data.utf8)) {
+                    try await readSSE(path: path, query: ["after": String(after)]) { message in
+                        guard let message else { continuation.yield(.ready); return }
+                        if let event = try? decoder.decode(HostEvent.self, from: Data(message.data.utf8)) {
                             continuation.yield(.event(event))
+                        }
+                    }
+                    continuation.finish()
+                } catch { continuation.finish(throwing: error) }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    func terminalOutput(id: String) -> AsyncThrowingStream<TerminalStreamItem, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let decoder = JSONDecoder()
+                    try await readSSE(path: "/v1/terminals/\(id)/output") { message in
+                        guard let message else { continuation.yield(.ready); return }
+                        if message.event == "output", let text = try? decoder.decode(String.self, from: Data(message.data.utf8)) {
+                            continuation.yield(.output(text))
                         }
                     }
                     continuation.finish()

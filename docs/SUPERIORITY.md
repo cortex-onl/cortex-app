@@ -1,6 +1,6 @@
 # Scorecard against T3 Code
 
-The bar for this project is to be better than T3 Code. This page scores that bar row by row, and it is not met yet. Cortex is ahead on 11 rows, level on 12 and behind on 9.
+The bar for this project is to be better than T3 Code. This page scores that bar row by row, and it is not met yet. Cortex is ahead on 11 rows, level on 13 and behind on 8.
 
 Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 Code rows come from T3 Code's own README and user docs as read that day (file named in each row); where we did not read a primary source the row says "not assessed" instead of guessing.
 
@@ -36,6 +36,7 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 | 23 | Worktree per session | T3 Code lets each thread have its own. Cortex sessions can create a worktree from HEAD outside the repository’s checkouts and Git metadata. Edits and full races use separate worktrees on the same conditions. Check `session worktrees isolate agent edits and preserve the checkout`. |
 | 27 | Work across machines | The clients can switch among saved hosts. Cortex delegates sessions to a named peer with a scoped device token. Check `node --test packages/host/test/peers.test.js` for browser pairing, delegation, revocation and scope enforcement. T3 Code offers linked machines and delegated tasks. |
 | 21 | Pull requests | Commit selected files, push one branch and open a draft or ready pull request from the clients. The browser lists branch commits and shows their diff against a base. Check `node --test packages/host/test/gitops.test.js`. |
+| 22 | Terminal | In-app terminals. Cortex’s browser has a VT100 subset and its iPhone shows plain text. Check `node --test packages/host/test/terminals.test.js`. |
 
 ## Behind today
 
@@ -45,7 +46,6 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 | 15 | Android | Installable web app and native Kotlin/Compose source with pairing and event decoding tests. Native build and tests await Android toolchain verification. | Google Play | Google Play listing is the owner’s decision. |
 | 16 | Desktop app and installers | Run the host from a source checkout, or build a single host executable and an npm tarball locally. The shell installer accepts a local executable or a URL. | macOS, Windows, Linux apps; brew, winget, scoop and others | A public download, pending the owner's decision |
 | 19 | Reach from outside the house | Bring your own private network | A managed tunnel, a Tailscale guide, managed SSH hosts | A guide first, then a built-in peer-to-peer path |
-| 22 | Terminal | None | Terminals in the app | A terminal operation with its own approval scope |
 | 24 | Codex approvals | The app server starts read-only in ask. Cortex offers one-time approval for reviewable in-folder patches. Edits uses Codex’s workspace sandbox and declines explicit patch approvals. Supported command approvals require a complete preview in either mode. Trusted commands may run without asking. Full runs unrestricted. The exec JSON fallback uses its sandbox without Cortex approval prompts. | Supervised mode asks | See the Codex app-server fixture tests listed in claim C4. |
 | 25 | Built-in providers we have not run | ACP adapters for Grok Build, Cursor Agent and Gemini CLI. The replay contains no turns from these or the 13 registry adapters. | Lists more providers, among them Antigravity, Kiro, Pi, Muse Code | Run each to a completed turn and record it here |
 | 28 | Install path | Source checkout only | Public releases every few days | A public repository and a package, both the owner's decision |

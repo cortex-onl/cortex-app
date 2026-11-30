@@ -4,6 +4,7 @@ import Observation
 enum Route: Hashable {
     case session(String)
     case newSession
+    case terminal(String?)
     case race(String)
     case plans
     case plan(String)

@@ -31,6 +31,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p();
   p(`- Base URL: \`${base}\` (the person may give you another).`);
   p('- Send `Authorization: Bearer <token>` for `/v1` calls. For `devices.claim`, omit that header and send the pairing code in a JSON body. The owner token, printed by `cortex-host token`, grants every scope. Device tokens grant the scopes returned at claim.');
+  p('- Device pairing defaults to read and approve. Request git explicitly for Git writes and terminal explicitly for interactive shells and their live output.');
   p('- API refusals are JSON with error.code, error.message and error.fix. A field error can also name the field. JSON request bodies over 2 MB get a 413 refusal.');
   p('- On the host machine use `cortex-host call <operation> --field value` or MCP via `cortex-host mcp` for request-and-reply operations. Live event feeds are HTTP only.');
   p();
@@ -109,7 +110,7 @@ export function openapi() {
       else { props[name] = { ...schema, description: rule.description }; if (rule.required) required.push(name); }
     }
     const entry = { operationId: op.name, summary: op.summary, parameters: params, security: isPairingClaim(op) ? [] : [{ bearer: [] }], 'x-cortex-scope': op.scope,
-      responses: { 200: { description: 'OK', content: { [op.streamOnly ? 'text/event-stream' : 'application/json']: { schema: { type: 'object' } } } }, default: { description: 'Error', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } } } };
+      responses: { 200: { description: 'OK', content: { [op.streamOnly ? 'text/event-stream' : 'application/json']: { schema: op.response || { type: 'object' } } } }, default: { description: 'Error', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } } } };
     if (Object.keys(props).length) entry.requestBody = { required: required.length > 0, content: { 'application/json': { schema: { type: 'object', properties: props, required } } } };
     (paths[op.path] ||= {})[op.method.toLowerCase()] = entry;
   }

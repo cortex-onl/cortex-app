@@ -80,7 +80,8 @@ try {
         host.server.closeAllConnections();
         host.hub.shutdown();
         // Let child close handlers and their kill timers run before the final shutdown deadline.
-        setTimeout(() => process.exit(0), 3000).unref();
+        const terminalsStopped = host.terminals.shutdown();
+        setTimeout(async () => { await terminalsStopped; process.exit(0); }, 3000).unref();
       };
       process.on('SIGINT', stop); process.on('SIGTERM', stop);
       break;
