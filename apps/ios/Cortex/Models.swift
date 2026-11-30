@@ -135,13 +135,15 @@ struct Session: Codable, Identifiable, Hashable {
     let lastTurn: String?
     let lastError: TurnError?
     let raceId: String?
+    let sourceCwd: String?
     let worktree: SessionWorktree?
     let worktreeRemoved: Bool?
     let peer: String?
     enum CodingKeys: String, CodingKey {
         case id, agent, cwd, model, mode, title, state, seq, usage, worktree, peer
         case agentLabel = "agent_label", updatedAt = "updated_at", lastMessage = "last_message"
-        case lastTurn = "last_turn", lastError = "last_error", raceId = "race_id", worktreeRemoved = "worktree_removed"
+        case lastTurn = "last_turn", lastError = "last_error", raceId = "race_id", sourceCwd = "source_cwd"
+        case worktreeRemoved = "worktree_removed"
     }
 
     var folder: String { cwd.split(separator: "/").last.map(String.init) ?? "/" }

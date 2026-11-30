@@ -76,6 +76,7 @@ class LocalRun {
       role: 'system',
       content: `You are a coding agent working in the folder ${session.cwd} on the user's own machine. Use the tools to read files, change files and run commands. Paths are relative to that folder. Read before you edit. Keep answers short. When the task is done, say what you did and what you verified.`,
     }];
+    this.children = new Set();
   }
 
   // Where a path really leads, with every link on the way followed, the last part included.
@@ -231,18 +232,54 @@ class LocalRun {
 
   exec(bin, args, timeout) {
     return new Promise((done) => {
-      const child = this.child = spawn(bin, args, { cwd: this.session.cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+      const grouped = process.platform !== 'win32';
+      const child = this.child = spawn(bin, args, { cwd: this.session.cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: grouped });
+      child.cortexProcessGroup = grouped;
+      this.children.add(child);
       let out = '';
       const add = (c) => { if (out.length < 64000) out += c; };
       child.stdout.on('data', add); child.stderr.on('data', add);
-      const timer = setTimeout(() => { out += `\n[stopped after ${timeout / 1000} seconds]`; child.kill('SIGKILL'); child.stdout.destroy(); child.stderr.destroy(); }, timeout);
-      child.on('error', (err) => { clearTimeout(timer); done(`Error: ${err.message}`); });
-      child.on('close', (code) => { clearTimeout(timer); this.child = null; done(`${out}${code ? `\n[exit code ${code}]` : ''}`.trim() || '(no output)'); });
+      let finished = false, drain;
+      const finish = (code, error) => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer); clearTimeout(drain);
+        if (this.child === child) this.child = null;
+        done(error ? `Error: ${error.message}` : `${out}${code ? `\n[exit code ${code}]` : ''}`.trim() || '(no output)');
+      };
+      const timer = setTimeout(() => {
+        out += `\n[stopped after ${timeout / 1000} seconds]`;
+        try {
+          if (grouped) process.kill(-child.pid, 'SIGKILL');
+          else child.kill('SIGKILL');
+        } catch { /* The process finished at the deadline. */ }
+        child.stdout.destroy(); child.stderr.destroy();
+      }, timeout);
+      child.on('error', (err) => finish(null, err));
+      child.on('exit', (code) => {
+        clearTimeout(timer);
+        // Descendants can retain the output pipes. Bound that drain separately without
+        // misreporting a completed direct command as an execution timeout.
+        drain = setTimeout(() => {
+          child.stdout.destroy(); child.stderr.destroy();
+          finish(code);
+        }, 1000);
+      });
+      child.on('close', (code) => finish(code));
     });
   }
 
-  interrupt() { this.abort?.abort(); this.child?.kill(); }
-  close() { this.abort?.abort(); return stopChild(this.child); }
+  interrupt() {
+    this.abort?.abort();
+    if (this.child?.cortexProcessGroup) {
+      try { process.kill(-this.child.pid, 'SIGTERM'); } catch { /* already stopped */ }
+    } else this.child?.kill();
+  }
+  async close() {
+    this.abort?.abort();
+    await Promise.all([...this.children].map((child) => stopChild(child)));
+    this.children.clear();
+  }
 }
 
 export function localAdapter(def) {

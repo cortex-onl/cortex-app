@@ -81,7 +81,7 @@ final class AppModel {
     var resting: [Session] { openSessions.filter { !$0.isBusy } }
     var recentFolders: [String] {
         var seen = Set<String>()
-        return sessions.map { $0.worktree?.repo ?? $0.cwd }.filter { seen.insert($0).inserted }.prefix(12).map { $0 }
+        return sessions.map { $0.sourceCwd ?? $0.worktree?.repo ?? $0.cwd }.filter { seen.insert($0).inserted }.prefix(12).map { $0 }
     }
 
     func start() {

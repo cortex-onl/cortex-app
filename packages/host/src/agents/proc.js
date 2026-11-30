@@ -22,7 +22,9 @@ export function start(bin, args, { cwd, env } = {}) {
     err.code = 'agent_not_installed'; err.fix = `Install ${bin} and make sure it runs from a terminal, then try again.`;
     throw err;
   }
-  const child = spawn(path, args, { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const grouped = process.platform !== 'win32';
+  const child = spawn(path, args, { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'], detached: grouped });
+  child.cortexProcessGroup = grouped;
   child.stderrTail = '';
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', (chunk) => { child.stderrTail = (child.stderrTail + chunk).slice(-1500); });
@@ -32,21 +34,46 @@ export function start(bin, args, { cwd, env } = {}) {
 
 /** Wait for the direct child to exit before a caller removes its working folder. */
 export function stopChild(child, { graceful = false } = {}) {
-  if (!child || child.exitCode !== null || child.signalCode !== null || !child.pid) return;
+  if (!child?.pid) return;
+  const grouped = child.cortexProcessGroup && process.platform !== 'win32';
+  const alive = () => {
+    if (!grouped) return child.exitCode === null && child.signalCode === null;
+    try { process.kill(-child.pid, 0); return true; }
+    catch (error) { if (error.code === 'ESRCH') return false; throw error; }
+  };
+  if (!alive()) return;
+  const signal = (name) => {
+    try {
+      if (grouped) process.kill(-child.pid, name);
+      else child.kill(name);
+    } catch (error) {
+      if (error.code !== 'ESRCH') throw error;
+    }
+  };
   return new Promise((resolve, reject) => {
-    const exited = () => {
+    let finished = false;
+    const finish = (error) => {
+      if (finished) return;
+      finished = true;
       clearTimeout(kill);
       clearTimeout(deadline);
-      resolve();
-    };
-    const kill = setTimeout(() => child.kill('SIGKILL'), 1500);
-    const deadline = setTimeout(() => {
+      clearInterval(check);
       child.off('exit', exited);
-      reject(new Error('The agent process did not exit.'));
-    }, 5000);
+      error ? reject(error) : resolve();
+    };
+    const stopped = () => {
+      try { return !alive(); }
+      catch (error) { finish(error); return false; }
+    };
+    const exited = () => { if (stopped()) finish(); };
+    const check = setInterval(() => { if (stopped()) finish(); }, 40);
+    const kill = setTimeout(() => { try { signal('SIGKILL'); } catch (error) { finish(error); } }, 1500);
+    const deadline = setTimeout(() => finish(new Error('The agent process group did not exit.')), 5000);
     child.once('exit', exited);
     if (graceful) child.stdin.end();
-    else child.kill();
+    else {
+      try { signal('SIGTERM'); } catch (error) { finish(error); }
+    }
   });
 }
 

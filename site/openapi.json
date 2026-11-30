@@ -332,7 +332,7 @@
          "worktree": {
           "type": "boolean",
           "default": false,
-          "description": "Create a worktree from HEAD when the host worktree directory is outside the repository’s checkouts and Git metadata."
+          "description": "Create a worktree from HEAD when Git identifies the primary checkout and the host worktree directory is outside every checkout and Git metadata."
          },
          "branch": {
           "type": "string",
@@ -503,7 +503,7 @@
    },
    "delete": {
     "operationId": "sessions.close",
-    "summary": "Stop the agent process and close the session. The log stays on disk.",
+    "summary": "Wait for the agent process to stop, then close the session. The log stays on disk.",
     "parameters": [
      {
       "name": "id",
@@ -518,7 +518,7 @@
       "name": "worktree",
       "in": "query",
       "required": false,
-      "description": "Keep the session worktree, or remove it when unused and on a branch.",
+      "description": "Keep the session worktree, or remove it when unused, unlocked and on a branch.",
       "schema": {
        "type": "string",
        "enum": [
@@ -1891,7 +1891,7 @@
   "/v1/races": {
    "post": {
     "operationId": "races.create",
-    "summary": "Give the same prompt to two or more agents at once and compare. In edits and full, each racer gets its own worktree when the git repository has a commit and the host worktree directory is outside its checkouts and Git metadata. In ask, racers share the folder and use their usual approval rules.",
+    "summary": "Give the same prompt to two or more agents at once and compare. In edits and full, each racer gets its own worktree when the git repository has a commit, Git identifies its primary checkout, and the host worktree directory is outside every checkout and Git metadata. In ask, racers share the folder and use their usual approval rules.",
     "parameters": [],
     "security": [
      {

@@ -579,7 +579,7 @@ async function closeSession(id, session) {
 }
 
 function renderNew() {
-  const recent = [...new Set(state.sessions.map((s) => s.worktree?.repo || s.cwd))].slice(0, 12);
+  const recent = [...new Set(state.sessions.map((s) => s.source_cwd || s.worktree?.repo || s.cwd))].slice(0, 12);
   const ready = state.agents.filter((a) => a.runs !== 'test' || a.available);
   const agentNotes = { local: 'Local option', hosted: 'Configured model server', test: 'Scripted test agent' };
   const pick = (a, type) => h('label', { class: 'pick' }, h('input', { type, name: 'agent', value: a.id, disabled: !a.available }), h('b', null, a.label), h('span', null, a.available ? (agentNotes[a.runs] || 'Uses the agent’s own login') : 'Unavailable on this host'));

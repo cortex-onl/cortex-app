@@ -1,18 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, realpathSync, renameSync, unlinkSync, symlinkSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, realpathSync, renameSync, unlinkSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import { once } from 'node:events';
 import { runInNewContext } from 'node:vm';
 import { localAdapter } from '../src/agents/local.js';
+import { stopChild } from '../src/agents/proc.js';
 import { Hub } from '../src/hub.js';
 import { Store } from '../src/store.js';
 import { bindOps } from '../src/ops.js';
 import { openapi, llmsTxt } from '../src/docs.js';
 import { serveMcp } from '../src/mcp.js';
+import * as worktrees from '../src/worktrees.js';
 
 function setup() {
   const root = mkdtempSync(join(tmpdir(), 'cortex-wtree-'));
@@ -199,10 +201,13 @@ test('edits and full races accept a bare repository with HEAD', async () => {
 
 test('a failed checkout is distinct from an existing branch', async () => {
   const fixture = setup();
-  const { git, repo } = fixture;
+  const { git, repo, hub } = fixture;
   const blob = git('rev-parse', 'HEAD:file.txt');
   unlinkSync(join(repo, '.git', 'objects', blob.slice(0, 2), blob.slice(2)));
   await assert.rejects(ownSession(fixture, { branch: 'interrupted' }), reject('worktree_create_failed', 'worktree'));
+  assert.equal(hub.list().length, 0);
+  assert.throws(() => git('show-ref', '--verify', 'refs/heads/interrupted'));
+  assert.equal(git('worktree', 'list', '--porcelain').split('\n').filter((line) => line.startsWith('worktree ')).length, 1);
 });
 
 test('restart reconciles a registered creation and an already removed checkout', async () => {
@@ -230,6 +235,30 @@ test('restart reconciles a registered creation and an already removed checkout',
   assert.ok(gitAt(repo, 'show-ref', '--verify', 'refs/heads/' + create.worktree.branch));
 });
 
+test('restart settles a branch-only creation recovery for inspection', async () => {
+  const fixture = setup();
+  const session = await ownSession(fixture);
+  const saved = { ...fixture.hub.must(session.id) };
+  saved.state = 'closed';
+  saved.worktree_intent = {
+    action: 'create',
+    tree: { ...saved.worktree, ...saved.worktree_identity },
+  };
+  delete saved.worktree;
+  delete saved.worktree_identity;
+  fixture.git('worktree', 'remove', '--force', session.cwd);
+  fixture.hub.store.saveSession(saved);
+  const restarted = new Hub({ store: fixture.hub.store, adapters: fixture.adapters });
+  await restarted.worktreesReady;
+  const recovered = restarted.must(session.id);
+  assert.equal(recovered.worktree_intent, undefined);
+  assert.deepEqual(recovered.worktree_recovery, {
+    state: 'branch_only', repo: realpathSync(fixture.repo),
+    branch: session.worktree.branch, base: session.worktree.base,
+  });
+  assert.ok(fixture.git('show-ref', '--verify', `refs/heads/${session.worktree.branch}`));
+});
+
 test('ignored files require explicit force even with a clean Git status', async () => {
   const fixture = setup();
   const { hub, git } = fixture;
@@ -254,6 +283,41 @@ test('skip-worktree and assume-unchanged edits require force', async () => {
   }
 });
 
+test('configured case folding and file modes cannot hide local files or mode changes', async () => {
+  const folded = setup();
+  folded.git('config', 'core.ignoreCase', 'true');
+  const a = await ownSession(folded);
+  writeFileSync(join(a.cwd, 'FILE.TXT'), 'separate local file');
+  await assert.rejects(folded.hub.close(a.id, { worktree: 'remove' }), reject('worktree_dirty', 'worktree'));
+  assert.equal(readFileSync(join(a.cwd, 'FILE.TXT'), 'utf8'), 'separate local file');
+  await folded.hub.close(a.id, { worktree: 'remove', force: true });
+
+  const modes = setup();
+  modes.git('config', 'core.fileMode', 'false');
+  const b = await ownSession(modes);
+  chmodSync(join(b.cwd, 'file.txt'), 0o755);
+  await assert.rejects(modes.hub.close(b.id, { worktree: 'remove' }), reject('worktree_dirty', 'worktree'));
+  assert.equal(existsSync(b.cwd), true);
+});
+
+test('a staged gitlink with no folder requires force before shutdown', async () => {
+  const fixture = setup();
+  const session = await ownSession(fixture);
+  gitAt(session.cwd, 'update-index', '--add', '--cacheinfo', `160000,${fixture.git('rev-parse', 'HEAD')},module`);
+  assert.match(gitAt(session.cwd, 'status', '--porcelain'), /^AD module$/m);
+  await assert.rejects(fixture.hub.close(session.id, { worktree: 'remove' }), reject('worktree_dirty', 'worktree'));
+  assert.equal(fixture.hub.must(session.id).state, 'idle');
+});
+
+test('a Git-locked worktree is refused before the session closes', async () => {
+  const fixture = setup();
+  const session = await ownSession(fixture);
+  gitAt(session.cwd, 'worktree', 'lock', '--reason', 'fixture', session.cwd);
+  await assert.rejects(fixture.hub.close(session.id, { worktree: 'remove', force: true }), reject('worktree_locked', 'worktree'));
+  assert.equal(fixture.hub.must(session.id).state, 'idle');
+  assert.equal(existsSync(session.cwd), true);
+});
+
 test('racer prompts only start after every member and the race record exist', async () => {
   const { hub, repo, adapters } = setup();
   const seen = [];
@@ -267,15 +331,34 @@ test('racer prompts only start after every member and the race record exist', as
   });
   const originalSave = hub.store.saveSession.bind(hub.store);
   let saved = 0;
+  let started = 0;
   hub.store.saveSession = (s) => {
     if (s.race_id && s.seq === 0 && !s.worktree_intent) saved++;
     originalSave(s);
   };
+  hub.on('event', (event) => {
+    if (event.type !== 'turn.started') return;
+    started++;
+    const race = hub.races.get(hub.must(event.session_id).race_id);
+    assert.equal(race?.session_ids.length, 3);
+    assert.equal(saved, 3);
+    assert.ok(race.session_ids.every((id) => hub.sessions.has(id)));
+  });
   const race = await hub.createRace({ cwd: repo, prompt: 'compare', agents: ['edit', 'edit', 'edit'], mode: 'full' });
   await firstPrompt.promise;
   await Promise.all(race.sessions.map((s) => hub.wait(s.id, { timeout_s: 15 })));
   assert.equal(saved, 3);
+  assert.equal(started, 3);
   assert.deepEqual(seen, [3, 3, 3]);
+});
+
+test('race sessions expose their source folder for both recent-folder clients', async () => {
+  const fixture = setup();
+  const race = await fixture.hub.createRace({ cwd: fixture.repo, prompt: 'compare', agents: ['edit', 'edit'], mode: 'edits' });
+  assert.ok(race.sessions.every((session) => session.source_cwd === realpathSync(fixture.repo)));
+  assert.match(web('app.js'), /s\.source_cwd \|\| s\.worktree\?\.repo \|\| s\.cwd/);
+  const swiftModel = readFileSync(new URL('../../../apps/ios/Cortex/AppModel.swift', import.meta.url), 'utf8');
+  assert.match(swiftModel, /\$0\.sourceCwd \?\? \$0\.worktree\?\.repo \?\? \$0\.cwd/);
 });
 
 test('removal refuses a replaced worktree identity and leaves both directories alone', async () => {
@@ -287,6 +370,19 @@ test('removal refuses a replaced worktree identity and leaves both directories a
   writeFileSync(join(session.cwd, 'file.txt'), 'replacement content');
   await assert.rejects(fixture.hub.close(session.id, { worktree: 'remove', force: true }), reject('worktree_changed', 'worktree'));
   assert.equal(readFileSync(join(session.cwd, 'file.txt'), 'utf8'), 'replacement content');
+  assert.equal(readFileSync(join(moved, 'file.txt'), 'utf8'), 'original\n');
+});
+
+test('a replaced checkout cannot become the final session binding', async () => {
+  const fixture = setup();
+  const prepared = await worktrees.prepare(realpathSync(fixture.repo), fixture.hub.store.dir, 'direct-bind', 'direct-bind');
+  const created = await worktrees.create(prepared, () => {});
+  const moved = created.path + '-moved';
+  renameSync(created.path, moved);
+  mkdirSync(created.path);
+  writeFileSync(join(created.path, 'file.txt'), 'replacement content');
+  await assert.rejects(worktrees.bind(created), reject('worktree_changed', 'worktree'));
+  assert.equal(readFileSync(join(created.path, 'file.txt'), 'utf8'), 'replacement content');
   assert.equal(readFileSync(join(moved, 'file.txt'), 'utf8'), 'original\n');
 });
 
@@ -327,6 +423,22 @@ test('host worktrees cannot be parked inside the main checkout', async () => {
   assert.equal(git('status', '--porcelain', '--untracked-files=all'), before);
 });
 
+test('a separate Git directory still protects its primary checkout from host worktrees', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'cortex-wtree-separate-'));
+  const primary = join(root, 'primary'); mkdirSync(primary);
+  const metadata = join(root, 'metadata');
+  execFileSync('git', ['init', '-q', '--separate-git-dir', metadata, primary]);
+  writeFileSync(join(primary, 'file.txt'), 'original\n');
+  gitAt(primary, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'add', '.');
+  gitAt(primary, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base');
+  const linked = join(root, 'linked');
+  gitAt(primary, 'worktree', 'add', '-q', '-b', 'linked', linked);
+  const adapter = { id: 'edit', label: 'Edit', create: () => ({ close() {} }) };
+  const hub = new Hub({ store: new Store(join(primary, '.host')), adapters: new Map([['edit', adapter]]) });
+  await assert.rejects(hub.createSession({ agent: 'edit', cwd: linked, worktree: true }), reject('worktree_primary_unknown', 'worktree'));
+  assert.equal(gitAt(primary, 'status', '--porcelain', '--untracked-files=all'), '');
+});
+
 test('local commands drain stdout after the process exit event', async () => {
   const { repo, hub } = setup();
   const run = localAdapter({ id: 'local-test' }).create({ cwd: repo, id: 'local-test' }, { store: hub.store });
@@ -336,6 +448,28 @@ test('local commands drain stdout after the process exit event', async () => {
   await once(child, 'exit');
   child.stdout.resume();
   assert.equal(await result, 'late output');
+});
+
+test('a completed local command is not labelled timed out while a worker holds its pipe', async () => {
+  const { repo, hub } = setup();
+  const run = localAdapter({ id: 'local-test' }).create({ cwd: repo, id: 'local-test' }, { store: hub.store });
+  const script = `const {spawn}=require('node:child_process'); console.log('done'); const worker=spawn(process.execPath,['-e','setTimeout(()=>{},600)'],{stdio:['ignore',1,2]}); worker.unref();`;
+  assert.equal(await run.exec(process.execPath, ['-e', script], 250), 'done');
+});
+
+test('adapter shutdown waits for its process group before close completes', async () => {
+  if (process.platform === 'win32') return;
+  const child = spawn(process.execPath, ['-e', `
+    const { spawn } = require('node:child_process');
+    const worker = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' });
+    console.log(worker.pid);
+    setInterval(()=>{},1000);
+  `], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  child.cortexProcessGroup = true;
+  const [line] = await once(child.stdout, 'data');
+  const worker = Number(String(line).trim());
+  await stopChild(child);
+  assert.throws(() => process.kill(worker, 0), { code: 'ESRCH' });
 });
 
 const web = (name) => readFileSync(new URL('../web/' + name, import.meta.url), 'utf8');
@@ -440,6 +574,40 @@ test('a failure after shutdown leaves a closed session whose removal can be retr
   assert.equal((await hub.close(session.id, { worktree: 'remove', force: true })).worktree_removed, true);
 });
 
+test('a rejected adapter shutdown can be retried without restarting the host', async () => {
+  const fixture = setup();
+  let attempts = 0;
+  fixture.adapters.get('edit').create = () => ({
+    async prompt() {},
+    close() {
+      attempts++;
+      if (attempts === 1) throw new Error('fixture stop failure');
+    },
+  });
+  const session = await ownSession(fixture);
+  const turn = fixture.hub.prompt(session.id, 'start');
+  await fixture.hub.wait(session.id, { after: turn.after, timeout_s: 2 });
+  await assert.rejects(fixture.hub.close(session.id, { worktree: 'remove', force: true }), reject('worktree_remove_failed', 'worktree'));
+  assert.equal(fixture.hub.must(session.id)._stopPending, false);
+  assert.equal((await fixture.hub.close(session.id, { worktree: 'remove', force: true })).worktree_removed, true);
+});
+
+test('keep close waits for confirmed adapter shutdown and reports it', async () => {
+  const fixture = setup();
+  const gate = Promise.withResolvers();
+  fixture.adapters.get('edit').create = () => ({ async prompt() {}, close: () => gate.promise });
+  const session = await ownSession(fixture);
+  const turn = fixture.hub.prompt(session.id, 'start');
+  await fixture.hub.wait(session.id, { after: turn.after, timeout_s: 2 });
+  let settled = false;
+  const closing = fixture.hub.close(session.id).then((value) => { settled = true; return value; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, false);
+  gate.resolve();
+  const result = await closing;
+  assert.equal(result.agent_stopped, true);
+});
+
 test('a failed race registration starts no member turns', async () => {
   const { hub, repo, adapters } = setup();
   let started = 0;
@@ -494,4 +662,34 @@ test('retrying removal of a legacy worktree already removed by Git is idempotent
   const reply = await restarted.close(session.id, { worktree: 'remove' });
   assert.equal(reply.worktree_removed, true);
   assert.equal(reply.branch_kept, session.worktree.branch);
+});
+
+test('a persisted removal intent reserves its checkout immediately after restart', async () => {
+  const fixture = setup();
+  const session = await ownSession(fixture);
+  const saved = { ...fixture.hub.must(session.id) };
+  saved.worktree_intent = {
+    action: 'remove',
+    tree: { ...saved.worktree, ...saved.worktree_identity },
+    branch: saved.worktree.branch,
+  };
+  fixture.hub.store.saveSession(saved);
+  const restarted = new Hub({ store: fixture.hub.store, adapters: fixture.adapters });
+  await assert.rejects(
+    restarted.createSession({ agent: 'edit', cwd: session.cwd }),
+    reject('worktree_in_use', 'cwd'),
+  );
+});
+
+test('worktree compatibility avoids Git options added after worktree support', () => {
+  const source = readFileSync(new URL('../src/worktrees.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /--path-format=absolute/);
+  assert.doesNotMatch(source, /\['worktree', 'list', '--porcelain', '-z'\]/);
+});
+
+test('destructive removal and checkout do not load live repository programs', () => {
+  const source = readFileSync(new URL('../src/worktrees.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /\['worktree', 'remove'/);
+  assert.match(source, /isolatedCheckout/);
+  assert.match(source, /rename\(tree\.path/);
 });

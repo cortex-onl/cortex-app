@@ -681,12 +681,15 @@ test('active plan turns are bounded across plans', async (t) => {
   const run = host.events().runs.get(permission.session_id);
   const close = run.close.bind(run);
   const exit = Promise.withResolvers();
+  const entered = Promise.withResolvers();
   t.after(exit.resolve);
-  run.close = () => { close(); return exit.promise; };
+  run.close = () => { close(); entered.resolve(); return exit.promise; };
+  const closing = host.ok('DELETE', `/v1/sessions/${permission.session_id}`);
   try {
-    await host.ok('DELETE', `/v1/sessions/${permission.session_id}`);
+    await entered.promise;
     assert.equal((await host.ok('GET', '/v1/sessions')).sessions.length, 4, 'a closing adapter still occupies its slot');
   } finally { exit.resolve(); }
+  await closing;
   for (let i = 0; i < 200; ++i) {
     const { sessions: running } = await host.ok('GET', '/v1/sessions');
     if (running.length === 5) break;

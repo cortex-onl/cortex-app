@@ -69,7 +69,10 @@ export class Hub extends EventEmitter {
       }
       if (s.worktree_intent) {
         s.state = 'closed';
-        recovery.push(this.#recoverWorktree(s));
+        if (s.worktree_intent.action === 'remove') {
+          this.removing.set(s.id, s.worktree_intent.tree.path);
+        }
+        recovery.push(this.#recoverWorktree(s, { settled: true }));
       } else if (interruptedRace) {
         try { this.#save(s); } catch { /* The interrupted race can be reconciled on the next restart. */ }
       } else if (s.state === 'running' || s.state === 'waiting') {
@@ -220,6 +223,7 @@ export class Hub extends EventEmitter {
       usage: { input_tokens: 0, output_tokens: 0, cost_usd: 0 },
       last_prompt: null, last_message: null, last_turn: null, last_error: null,
       race_id: input.race_id || null, allow_tools: [], native: {},
+      ...(input.race_id && { source_cwd: cwd }),
       ...(input.profile === undefined ? {} : { profile: input.profile }),
       ...(parent && { parent }),
     };
@@ -243,7 +247,7 @@ export class Hub extends EventEmitter {
           }, verifyWorkspace);
           Object.assign(session, worktrees.record(created));
           session.cwd = tree.path;
-          session.checkpoint_workspace = bindWorkspace(session);
+          session.checkpoint_workspace = await worktrees.bind(created);
           delete session.worktree_intent;
           this.#saveWorktreeIntent(session, 'worktree_create_failed');
         } catch (err) {
@@ -291,10 +295,16 @@ export class Hub extends EventEmitter {
         } else if (current.entry) {
           Object.assign(session, worktrees.record(tree));
           session.cwd = tree.path;
-        } else if (!settled) {
-          // A Git child may finish after a host restart. Keep its intent available for a retry.
-          this.#save(session);
-          return;
+        } else {
+          const branch = await worktrees.keptBranch(tree);
+          if (branch) {
+            session.worktree_kept_branch = branch;
+            session.worktree_recovery = { state: 'branch_only', repo: tree.repo, branch, base: tree.base };
+          } else if (!settled) {
+            // The caller still owns a Git child. Keep its intent available until that child settles.
+            this.#save(session);
+            return;
+          }
         }
       } else {
         if (!current.missing || current.entry) {
@@ -303,6 +313,7 @@ export class Hub extends EventEmitter {
         }
         session.worktree_removed = true;
         session.worktree_kept_branch = branch;
+        this.removing.delete(session.id);
       }
       delete session.worktree_intent;
       this.#save(session);
@@ -431,8 +442,11 @@ export class Hub extends EventEmitter {
     if (run) {
       this.runs.delete(session.id);
       session._stopPending = true;
-      session._stopping = Promise.resolve().then(() => run.close()).then(() => { session._stopPending = false; });
-      session._stopping.catch(() => {}); // A keep closes the log without waiting for the adapter.
+      session._stopping = Promise.resolve().then(() => run.close()).then(
+        () => { session._stopPending = false; delete session._stopping; },
+        (error) => { session._stopPending = false; delete session._stopping; throw error; },
+      );
+      session._stopping.catch(() => {});
     }
     if (session.state !== 'closed') this.event(session, 'session.closed', {});
   }
@@ -460,7 +474,7 @@ export class Hub extends EventEmitter {
         try { await session._stopping; }
         catch {
           throw new ApiError(409, 'worktree_remove_failed', 'The agent could not be confirmed stopped.',
-            'Keep the worktree until the agent has stopped, then restart the host and retry.', 'worktree');
+            'Keep the worktree until the agent has stopped, then retry.', 'worktree');
         }
         branch = await worktrees.remove(plan.tree, force, plan.branch);
         session.worktree_removed = true;
@@ -469,6 +483,11 @@ export class Hub extends EventEmitter {
         this.#saveWorktreeIntent(session, 'worktree_remove_failed');
       } else {
         this.#stopSession(session);
+        try { await session._stopping; }
+        catch {
+          throw new ApiError(409, 'session_stop_failed', 'The agent could not be confirmed stopped.',
+            'Wait for the agent to stop, then retry closing the session.', 'id');
+        }
         if (saved) {
           try {
             const tree = await worktrees.reattach({ ...saved, ...session.worktree_identity, branch: session.worktree_kept_branch || saved.branch }, this.store.dir, id);
@@ -476,7 +495,7 @@ export class Hub extends EventEmitter {
           } catch { /* A keep can still close a session whose repository moved. */ }
         }
       }
-      return { ...this.view(session), ...(branch ? { branch_kept: branch } : {}) };
+      return { ...this.view(session), agent_stopped: !session._stopPending, ...(branch ? { branch_kept: branch } : {}) };
     } finally {
       release?.();
       this.removing.delete(id);

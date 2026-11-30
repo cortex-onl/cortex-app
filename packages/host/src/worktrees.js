@@ -1,8 +1,8 @@
 // Git worktree operations shared by sessions and races.
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { constants, realpathSync, statSync } from 'node:fs';
-import { lstat, mkdir, open, readFile, opendir, readlink, realpath } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, opendir, readlink, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { ApiError } from './util.js';
@@ -37,9 +37,9 @@ const env = {
 };
 
 async function git(cwd, args, options = {}) {
-  const { gitDir, commonDir, workTree, filters = [], guard } = options;
+  const { gitDir, commonDir, workTree, indexFile, alternateObjects, guard } = options;
   await guard?.();
-  const entries = [...Object.entries(settings), ...filters];
+  const entries = Object.entries(settings);
   const config = { GIT_CONFIG_COUNT: String(entries.length) };
   for (const [i, [key, value]] of entries.entries()) {
     config['GIT_CONFIG_KEY_' + i] = key;
@@ -49,23 +49,14 @@ async function git(cwd, args, options = {}) {
   if (gitDir) flags.push('--git-dir=' + gitDir);
   if (workTree) flags.push('--work-tree=' + workTree);
   if (commonDir) config.GIT_COMMON_DIR = commonDir;
+  if (indexFile) config.GIT_INDEX_FILE = indexFile;
+  if (alternateObjects) config.GIT_ALTERNATE_OBJECT_DIRECTORIES = JSON.stringify(alternateObjects);
   const { stdout } = await exec('git', [...flags, ...args], {
     cwd, env: { ...env, ...config }, encoding: 'buffer', timeout: 15000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024,
   });
   const output = stdout.toString('utf8');
   if (!Buffer.from(output).equals(stdout)) throw changed();
   return output;
-}
-
-async function filterOverrides(cwd, options) {
-  let keys;
-  try {
-    keys = await git(cwd, ['config', '--includes', '--null', '--name-only', '--get-regexp', '^filter\\..*\\.(clean|smudge|process|required)$'], options);
-  } catch (err) {
-    if (err.code !== 1) throw err;
-    return [];
-  }
-  return [...new Set(keys.split('\0').filter(Boolean))].map((key) => [key, key.endsWith('.required') ? 'false' : '']);
 }
 
 export function folder(cwd) {
@@ -93,12 +84,24 @@ export async function repository(cwd) {
   const repo = working === 'true' ? endLine(await git(cwd, ['rev-parse', '--show-toplevel'], { guard })) : cwd;
   if (!inside(repo, cwd)) return null;
   const repoId = await directory(repo);
-  const absolute = async (arg) => realpath(endLine(await git(cwd, ['rev-parse', '--path-format=absolute', arg], { guard })));
+  const absolute = async (arg) => {
+    const value = endLine(await git(cwd, ['rev-parse', arg], { guard }));
+    return realpath(isAbsolute(value) ? value : resolve(cwd, value));
+  };
   const [common, sourceAdmin] = await Promise.all([absolute('--git-common-dir'), absolute('--absolute-git-dir')]);
   const [commonId, sourceAdminId] = await Promise.all([directory(common), directory(sourceAdmin)]);
+  let mainWorktree;
+  try {
+    const configured = endLine(await git(cwd, ['config', '--path', '--get', 'core.worktree'], { guard }));
+    mainWorktree = await realpath(isAbsolute(configured) ? configured : resolve(common, configured));
+  } catch (err) {
+    if (err.code !== 1) throw err;
+  }
+  const mainWorktreeId = mainWorktree && await directory(mainWorktree);
   await guard();
   await checkDirectory(repo, repoId);
-  return { repo, repoId, common, commonId, sourceAdmin, sourceAdminId, working: working === 'true' };
+  return { repo, repoId, common, commonId, sourceAdmin, sourceAdminId,
+    ...(mainWorktree && { mainWorktree, mainWorktreeId }), working: working === 'true' };
 }
 
 export async function inspect(cwd, { bare = false } = {}) {
@@ -157,8 +160,13 @@ export async function prepare(cwd, home, name, branch, { base: expectedBase, sou
     const root = join(await realpath(home), 'worktrees');
     const path = join(root, name);
     if (!inside(root, path) || path === root) throw changed();
-    if ((working && inside(repo.repo, path)) || inside(repo.common, path) ||
-        (await registrations(repo)).some((entry) => inside(entry.path, path))) {
+    const listed = await registrations(repo);
+    if (working && listed.some((entry) => entry.path === repo.common)) {
+      throw error('worktree_primary_unknown', 'Git does not identify this repository’s primary checkout.',
+        'Use a repository whose primary checkout appears as a working tree in git worktree list.');
+    }
+    if ((working && inside(repo.repo, path)) || (repo.mainWorktree && inside(repo.mainWorktree, path)) || inside(repo.common, path) ||
+        listed.some((entry) => inside(entry.path, path))) {
       throw error('worktree_inside_repo', 'The host worktree directory is inside this repository.',
         'Choose a host directory outside the checkout and its Git metadata.');
     }
@@ -199,13 +207,35 @@ async function checkParent(tree) {
 }
 
 async function registrations(tree) {
-  const output = await git(tree.common, ['worktree', 'list', '--porcelain', '-z'], commonOptions(tree));
-  return output.split('\0\0').filter(Boolean).map((record) => {
-    const [path, ...fields] = record.split('\0');
+  const output = await git(tree.common, ['worktree', 'list', '--porcelain'], commonOptions(tree));
+  return output.trimEnd().split('\n\n').filter(Boolean).map((record) => {
+    const [path, ...fields] = record.split('\n');
     const ref = fields.find((field) => field.startsWith('branch refs/heads/'));
-    return { path: path.slice('worktree '.length), branch: ref?.slice('branch refs/heads/'.length),
+    return { path: unquotePath(path.slice('worktree '.length)), branch: ref?.slice('branch refs/heads/'.length),
       head: fields.find((field) => field.startsWith('HEAD '))?.slice(5) };
   });
+}
+
+function unquotePath(value) {
+  if (!value.startsWith('"') || !value.endsWith('"')) return value;
+  const bytes = [];
+  for (let i = 1; i < value.length - 1; i++) {
+    if (value[i] !== '\\') {
+      bytes.push(...Buffer.from(value[i]));
+      continue;
+    }
+    const next = value[++i];
+    if (/[0-7]/.test(next)) {
+      let octal = next;
+      while (octal.length < 3 && /[0-7]/.test(value[i + 1])) octal += value[++i];
+      bytes.push(Number.parseInt(octal, 8));
+    } else {
+      bytes.push({ a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 }[next] ?? next.charCodeAt(0));
+    }
+  }
+  const path = Buffer.from(bytes).toString('utf8');
+  if (!Buffer.from(path).equals(Buffer.from(bytes))) throw changed();
+  return path;
 }
 
 async function registration(tree) {
@@ -224,8 +254,8 @@ async function checkout(tree) {
     };
     const paths = ['--show-toplevel', '--absolute-git-dir', '--git-common-dir'];
     const [actualRoot, actualAdmin, actualCommon] = await Promise.all(paths.map(async (arg) =>
-      endLine(await git(tree.path, ['rev-parse', '--path-format=absolute', arg], { guard }))));
-    if (actualRoot !== tree.path || await realpath(actualCommon) !== tree.common ||
+      endLine(await git(tree.path, ['rev-parse', arg], { guard }))));
+    if (actualRoot !== tree.path || await realpath(isAbsolute(actualCommon) ? actualCommon : resolve(tree.path, actualCommon)) !== tree.common ||
         dirname(actualAdmin) !== join(tree.common, 'worktrees')) throw changed();
     const adminId = await directory(actualAdmin);
     if (tree.admin && (actualAdmin !== tree.admin || adminId !== tree.adminId)) throw changed();
@@ -240,9 +270,28 @@ export async function guardRepository(tree) {
   await checkDirectory(tree.repo, tree.repoId);
   await checkDirectory(tree.common, tree.commonId);
   await checkDirectory(tree.sourceAdmin, tree.sourceAdminId);
+  if (tree.mainWorktree) await checkDirectory(tree.mainWorktree, tree.mainWorktreeId);
+}
+
+async function isolatedCheckout(tree) {
+  const gitDir = join(tree.root, `.checkout-${randomBytes(12).toString('hex')}`);
+  await mkdir(join(gitDir, 'objects'), { recursive: true, mode: 0o700 });
+  await mkdir(join(gitDir, 'refs'), { mode: 0o700 });
+  const objectFormat = tree.base.length === 64 ? '\n[extensions]\n\tobjectFormat = sha256' : '';
+  await writeFile(join(gitDir, 'config'), `[core]\n\trepositoryformatversion = ${objectFormat ? 1 : 0}\n\tbare = false${objectFormat}\n`, { mode: 0o600 });
+  await writeFile(join(gitDir, 'HEAD'), 'ref: refs/heads/checkout\n', { mode: 0o600 });
+  try {
+    await git(tree.path, ['read-tree', '--reset', '-u', '--no-recurse-submodules', tree.base], {
+      gitDir, workTree: tree.path, indexFile: join(tree.admin, 'index'),
+      alternateObjects: join(tree.common, 'objects'), guard: () => guardCheckout(tree),
+    });
+  } finally {
+    await rm(gitDir, { recursive: true, force: true });
+  }
 }
 
 export async function create(tree, registered, verifyWorkspace) {
+  let pending;
   const guard = async () => {
     await checkParent(tree);
     await guardRepository(tree);
@@ -256,16 +305,20 @@ export async function create(tree, registered, verifyWorkspace) {
     const entry = await registration(tree);
     if (entry?.branch !== tree.branch || entry.head !== tree.base) throw changed();
     const identity = await checkout(tree);
-    const pending = { ...tree, ...identity };
+    pending = { ...tree, ...identity };
     registered(pending);
-    const options = checkoutOptions(pending);
-    const filters = await filterOverrides(tree.path, options);
-    await git(tree.path, ['read-tree', '--reset', '-u', '--no-recurse-submodules', tree.base], { ...options, filters });
+    await isolatedCheckout(pending);
     await checkout(pending);
     const finished = await registration(tree);
     if (finished?.branch !== tree.branch || finished.head !== tree.base) throw changed();
     return pending;
   } catch (err) {
+    if (pending && !tree.existingBranch) {
+      try {
+        await remove(pending, true, tree.branch);
+        await git(tree.common, ['update-ref', '-d', `refs/heads/${tree.branch}`, tree.base], commonOptions(tree));
+      } catch { /* Preserve an ambiguous registration or ref for recovery. */ }
+    }
     if (err instanceof ApiError) throw err;
     if (/^fatal: (?:a branch named .* already exists|cannot lock ref .* reference already exists)$/m.test(String(err.stderr || ''))) throw branchExists();
     throw createFailed();
@@ -320,20 +373,27 @@ async function hiddenEdit(path, ref, mode, algorithm) {
     if (mode === '120000' ? !stat.isSymbolicLink() : !stat.isFile()) return true;
     if (mode !== '120000' && Boolean(stat.mode & 0o100) !== (mode === '100755')) return true;
     // Hash raw bytes. A conversion that changes the bytes is conservatively treated as dirty.
-    if (stat.size > 16 * 1024 * 1024) return true;
-    let data;
-    if (mode === '120000') data = await readlink(path, { encoding: 'buffer' });
+    const hash = createHash(algorithm).update('blob ' + stat.size + '\0');
+    if (mode === '120000') hash.update(await readlink(path, { encoding: 'buffer' }));
     else {
       const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
         const actual = await file.stat();
-        if (!actual.isFile() || actual.dev !== stat.dev || actual.ino !== stat.ino) return true;
-        data = Buffer.alloc(stat.size + 1);
-        const { bytesRead } = await file.read(data, 0, data.length);
-        data = data.subarray(0, bytesRead);
+        if (!actual.isFile() || actual.dev !== stat.dev || actual.ino !== stat.ino || actual.size !== stat.size) return true;
+        const data = Buffer.alloc(Math.min(Math.max(stat.size, 1), 1024 * 1024));
+        let total = 0;
+        for (;;) {
+          const { bytesRead } = await file.read(data);
+          if (!bytesRead) break;
+          hash.update(data.subarray(0, bytesRead));
+          total += bytesRead;
+        }
+        const after = await file.stat();
+        if (total !== stat.size || after.dev !== actual.dev || after.ino !== actual.ino ||
+            after.size !== actual.size || after.mtimeMs !== actual.mtimeMs || after.ctimeMs !== actual.ctimeMs) return true;
       } finally { await file.close(); }
     }
-    return createHash(algorithm).update('blob ' + data.length + '\0').update(data).digest('hex') !== ref;
+    return hash.digest('hex') !== ref;
   } catch (err) {
     if (err.code === 'ENOENT') return true;
     throw err;
@@ -347,20 +407,28 @@ export async function guardCheckout(tree) {
   await checkDirectory(tree.admin, tree.adminId);
 }
 
+export async function bind(tree) {
+  await guardCheckout(tree);
+  return tree.pathId;
+}
+
 function checkoutOptions(tree, guard = () => guardCheckout(tree)) {
   return { gitDir: tree.admin, commonDir: tree.common, workTree: tree.path, guard };
 }
 
 async function checkClean(tree) {
   const options = checkoutOptions(tree);
-  const entries = await git(tree.path, ['ls-files', '-v', '--stage', '-z'], options);
+  const entries = await git(tree.path, ['ls-files', '--stage', '-z'], options);
+  const indexed = new Map();
   let dirty = false;
   for (const entry of entries.split('\0').filter(Boolean)) {
     const tab = entry.indexOf('\t');
-    const [flag, mode, oid] = entry.slice(0, tab).split(' ');
-    const file = join(tree.path, entry.slice(tab + 1));
+    const [mode, oid, stage] = entry.slice(0, tab).split(' ');
+    const name = entry.slice(tab + 1);
+    const file = join(tree.path, name);
     if (!inside(tree.path, file) || file === tree.path) throw changed();
-    if (mode !== '160000' && flag !== 'S' && flag !== flag.toLowerCase()) continue;
+    if (stage !== '0' || indexed.has(name)) dirty = true;
+    indexed.set(name, { mode, oid });
     if (await realpath(dirname(file)).catch(() => undefined) !== dirname(file)) {
       dirty = true;
       continue;
@@ -374,11 +442,40 @@ async function checkClean(tree) {
       dirty = true;
     }
   }
-  const filters = await filterOverrides(tree.path, options);
-  if (dirty || await git(tree.path, ['status', '--porcelain', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=all'], { ...options, filters })) {
+  const committed = new Map();
+  for (const entry of (await git(tree.path, ['ls-tree', '-r', '-z', tree.base], options)).split('\0').filter(Boolean)) {
+    const tab = entry.indexOf('\t');
+    const [mode, , oid] = entry.slice(0, tab).split(' ');
+    committed.set(entry.slice(tab + 1), { mode, oid });
+  }
+  if (committed.size !== indexed.size) dirty = true;
+  for (const [name, entry] of indexed) {
+    const base = committed.get(name);
+    if (!base || base.mode !== entry.mode || base.oid !== entry.oid) dirty = true;
+  }
+  if (await hasUntracked(tree.path, indexed)) dirty = true;
+  if (dirty) {
     throw error('worktree_dirty', 'The worktree has local changes or files.',
       'Save any changes and local files, keep the worktree, or set force to true.', 'worktree');
   }
+}
+
+async function hasUntracked(root, indexed) {
+  const directories = [''];
+  while (directories.length) {
+    const relativeDir = directories.pop();
+    const directory = await opendir(join(root, relativeDir));
+    try {
+      for await (const entry of directory) {
+        const name = join(relativeDir, entry.name);
+        if (!relativeDir && entry.name === '.git') continue;
+        const tracked = indexed.get(name);
+        if (entry.isDirectory() && tracked?.mode !== '160000') directories.push(name);
+        else if (!tracked) return true;
+      }
+    } finally { await directory.close().catch(() => {}); }
+  }
+  return false;
 }
 
 async function populated(path) {
@@ -392,6 +489,7 @@ export async function planRemoval(tree, force) {
   try {
     const current = await recover(tree);
     const branch = await keptBranch(tree, { required: true });
+    if (!current.missing) await checkLocks(current.tree);
     if (!current.missing && !force) await checkClean(current.tree);
     return { tree: current.tree || tree, branch };
   } catch (err) {
@@ -401,26 +499,54 @@ export async function planRemoval(tree, force) {
   }
 }
 
+async function checkLocks(tree) {
+  const directory = await opendir(tree.admin);
+  try {
+    for await (const entry of directory) {
+      if (entry.name === 'locked' || entry.name.endsWith('.lock')) {
+        throw error('worktree_locked', 'Git has locked the worktree.',
+          'Finish the Git operation or unlock the worktree, then try again.');
+      }
+    }
+  } finally { await directory.close().catch(() => {}); }
+}
+
 export async function remove(tree, force, expectedBranch) {
   try {
     const current = await recover(tree);
     if (current.missing && !current.entry) return keptBranch({ ...tree, branch: expectedBranch });
     if (await keptBranch(tree, { required: true }) !== expectedBranch) throw changed();
-    if (!current.missing && !force) await checkClean(current.tree);
-    const guard = async () => {
-      await checkDirectory(tree.common, tree.commonId);
-      await checkParent(tree);
-      if (current.missing) {
-        if (await pathExists(tree.path)) throw changed();
-      } else {
-        await checkDirectory(tree.path, current.tree.pathId);
-        await checkDirectory(current.tree.admin, current.tree.adminId);
+    const active = current.tree || tree;
+    if (!current.missing) {
+      await checkLocks(active);
+      if (!force) await checkClean(active);
+    }
+    if (!active.admin || !active.adminId) throw changed();
+    const adminParent = dirname(active.admin);
+    const adminParentId = await directory(adminParent);
+    const suffix = randomBytes(12).toString('hex');
+    const parkedPath = join(tree.root, `.remove-${suffix}`);
+    const parkedAdmin = join(adminParent, `.remove-${suffix}`);
+    let movedPath = false;
+    try {
+      if (!current.missing) {
+        await guardCheckout(active);
+        await rename(tree.path, parkedPath);
+        movedPath = true;
+        await checkDirectory(parkedPath, active.pathId);
       }
-    };
-    // Git runs its own cleanliness check for non-force removal.
-    const options = commonOptions(tree, guard);
-    const filters = current.missing ? [] : await filterOverrides(tree.path, checkoutOptions(current.tree, guard));
-    await git(tree.common, ['worktree', 'remove', ...(force ? ['--force'] : []), tree.path], { ...options, filters });
+      await checkDirectory(adminParent, adminParentId);
+      await checkDirectory(active.admin, active.adminId);
+      await rename(active.admin, parkedAdmin);
+      await checkDirectory(parkedAdmin, active.adminId);
+    } catch (err) {
+      if (movedPath && !await pathExists(tree.path)) {
+        try { await checkDirectory(parkedPath, active.pathId); await rename(parkedPath, tree.path); } catch { /* Recovery retains the intent. */ }
+      }
+      throw err;
+    }
+    await rm(parkedPath, { recursive: true, force: true });
+    await rm(parkedAdmin, { recursive: true, force: true });
     if ((await recover(tree)).entry) throw removeFailed();
     return await keptBranch({ ...tree, branch: expectedBranch });
   } catch (err) {

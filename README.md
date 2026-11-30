@@ -52,9 +52,9 @@ listen address, and do not approve any agent action on my behalf.
 
 ## Session worktrees
 
-Set `worktree: true` on `sessions.create` to create a worktree on a new branch from HEAD when the host worktree directory is outside the repository’s checkouts and Git metadata. <!-- claim:C43 --> Use `branch` to name it. <!-- claim:C43 -->
+Set `worktree: true` on `sessions.create` to create a worktree on a new branch from HEAD when Git identifies the primary checkout and the host worktree directory is outside every checkout and Git metadata. <!-- claim:C43 --> Use `branch` to name it. <!-- claim:C43 -->
 
-On `sessions.close`, choose `worktree: "remove"` to remove an unused worktree with a checked-out branch. <!-- claim:C43 --> Local changes, ignored files and populated submodule folders require `force: true`. <!-- claim:C43 --> The reply names the branch when Git still resolves it after removal. <!-- claim:C43 -->
+On `sessions.close`, choose `worktree: "remove"` to remove an unused, unlocked worktree with a checked-out branch after the agent process stops. <!-- claim:C43 --> Local changes, ignored files and populated submodule folders require `force: true`. <!-- claim:C43 --> The reply names the branch when Git still resolves it after removal. <!-- claim:C43 -->
 
 ## Start it yourself
 
@@ -72,7 +72,7 @@ The host needs Node 22 or newer and uses the Node standard library. <!-- claim:C
 - **Start a session** with one agent in one folder and follow it live. <!-- claim:C20 -->
 - **Answer approvals.** The browser and iPhone can show commands and available text diff previews in approval requests. <!-- claim:C6 --> The built-in model loop includes removed and added lines for text replacements that fit in the preview. <!-- claim:C6 --> Choose an available answer. <!-- claim:C22 --> Cortex relays supported Codex app-server approvals with complete previews. <!-- claim:C4 -->
 - **Review the changes.** See files changed since the last git commit, including new files, and a patch marked when incomplete. <!-- claim:C7 -->
-- **Race agents.** Give the same task to several agents and compare the answers side by side. <!-- claim:C8 --> In `edits` and `full`, each racer gets its own worktree when the git repository has a commit and the host worktree directory is outside its checkouts and Git metadata. <!-- claim:C8 --> In `ask`, racers share the folder and use their usual approval rules. <!-- claim:C8 -->
+- **Race agents.** Give the same task to several agents and compare the answers side by side. <!-- claim:C8 --> In `edits` and `full`, each racer gets its own worktree when the git repository has a commit, Git identifies its primary checkout, and the host worktree directory is outside every checkout and Git metadata. <!-- claim:C8 --> In `ask`, racers share the folder and use their usual approval rules. <!-- claim:C8 -->
 - **Race, then merge.** In the browser, compare worktree racers against their common base and select changes file by file. <!-- claim:C240 --> On iPhone, pick one racer’s changes. <!-- claim:C240 --> Review the resulting patch on a separate branch, then request approval to merge it into the checkout. <!-- claim:C241 --> Applying always needs approval, including in `full`, and requires a clean checkout. <!-- claim:C242 -->
 - **Stop, continue, close.** You can interrupt a turn, send a follow-up to an idle session or close it and keep the log. <!-- claim:C35 -->
 
