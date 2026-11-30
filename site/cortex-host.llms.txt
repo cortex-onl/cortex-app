@@ -118,21 +118,27 @@ Required scope: `read`.
 
 ### sessions.changes
 
-`GET /v1/sessions/{id}/changes` List changes since the last git commit or between the start and end checkpoints of one turn. Return a bounded patch and explain when it is incomplete.
+`GET /v1/sessions/{id}/changes` List changes since the last git commit or between two checkpoints, which can include edits from outside the turn. Return a bounded patch and explain when it is incomplete.
 Required scope: `read`.
 - `id` (string, required, in the path): The session id.
 - `max_bytes` (integer, optional, default 200000): Limit the patch to about this many characters. The patch also includes at most 40 new files. Incomplete patches set "truncated".
-- `turn` (integer, optional): Compare this turn’s start and end checkpoints. Omit to review changes since the last commit.
+- `turn` (integer, optional): Compare the folder at this turn’s start and end checkpoints. Omit to review changes since the last commit.
 
 ### sessions.checkpoints
 
-`GET /v1/sessions/{id}/checkpoints` List this session’s start and end checkpoints and whether checkpoint storage is available.
+`GET /v1/sessions/{id}/checkpoints` List the retained checkpoints for this session and whether checkpoint storage is available.
 Required scope: `read`.
+- `id` (string, required, in the path): The session id.
+
+### sessions.purge_checkpoints
+
+`DELETE /v1/sessions/{id}/checkpoints` Delete this session’s stored checkpoint files and undo history from the host.
+Required scope: `admin`.
 - `id` (string, required, in the path): The session id.
 
 ### sessions.restore
 
-`POST /v1/sessions/{id}/restore` Restore the session folder to a checkpoint and return the pre-restore checkpoint number as saved_as.
+`POST /v1/sessions/{id}/restore` Restore checkpointed files in the original session folder after saving a current checkpoint. Return the saved checkpoint number as saved_as.
 Required scope: `control`.
 - `id` (string, required, in the path): The session id.
 - `turn` (integer, required): The checkpoint’s turn number or a saved_as number from a previous restore.

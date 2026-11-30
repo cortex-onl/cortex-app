@@ -103,7 +103,7 @@
     <li data-claim="C20"><code>sessions.create</code> starts a session in a folder.</li>
     <li data-claim="C21"><code>sessions.wait</code> can wait for a turn to finish or need approval.</li>
     <li data-claim="C22"><code>permissions.decide</code> sends the person’s answer.</li>
-    <li data-claim="C7"><code>sessions.changes</code> returns a bounded git patch for review.</li>
+    <li data-claim="C7"><code>sessions.changes</code> returns a bounded git patch for changes since the last commit when no turn is requested.</li>
   </ol>
   <pre tabindex="0" data-claim="C20"><code>curl -s http://127.0.0.1:7717/v1/sessions \
   -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \

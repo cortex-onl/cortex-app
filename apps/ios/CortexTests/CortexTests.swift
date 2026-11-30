@@ -101,4 +101,26 @@ final class CortexTests: XCTestCase {
         XCTAssertEqual(route.stack, [.session("ses_1"), .changes("ses_1")])
         XCTAssertEqual(Route(link: URL(string: "cortex://session/ses_1")!)?.stack, [.session("ses_1")])
     }
+
+    func testCheckpointReviewAndRestoreConfirmationKeepTheSelectedTurn() {
+        let turn = TurnCheckpoint(session: "ses_example", turn: 7)
+        XCTAssertEqual(turn.reviewRoute, .turnChanges("ses_example", 7))
+        XCTAssertEqual(turn.reviewPath, "/v1/sessions/ses_example/changes")
+        XCTAssertEqual(turn.reviewQuery, ["turn": "7"])
+
+        var confirmation = CheckpointRestoreConfirmation()
+        XCTAssertNil(confirmation.accept())
+        confirmation.request(turn)
+        XCTAssertEqual(confirmation.pending, turn)
+        confirmation.cancel()
+        XCTAssertNil(confirmation.accept())
+
+        confirmation.request(turn)
+        let confirmed = confirmation.accept()
+        XCTAssertEqual(confirmed?.restorePath, "/v1/sessions/ses_example/restore")
+        XCTAssertEqual(confirmed?.restoreBody["turn"] as? Int, 7)
+        XCTAssertEqual(confirmed?.restoreBody["at"] as? String, "start")
+        XCTAssertNil(confirmation.accept())
+    }
+
 }

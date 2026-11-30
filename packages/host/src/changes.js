@@ -47,7 +47,7 @@ export async function changes(cwd, maxBytes = 200_000) {
 }
 
 /** Compare two immutable checkpoint commits, using the same review shape and patch limits. */
-export async function checkpointChanges(runGit, turn, start, end, maxBytes) {
+export async function checkpointChanges(runGit, turn, start, end, maxBytes, shared) {
   const read = (args) => runGit(args).catch(() => null);
   const diff = ['diff-tree', '--no-commit-id', '-r', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', start, end];
   const [names, counts, tracked] = await Promise.all([
@@ -67,7 +67,8 @@ export async function checkpointChanges(runGit, turn, start, end, maxBytes) {
     ...diff, '-p', '--diff-filter=A', '--', ...fresh.slice(0, NEW_FILE_LIMIT).map((path) => `:(top,literal)${path}`),
   ]) : '';
   return patchAnswer({ files, patch: (tracked || '') + (additions || ''), maxBytes, branch: null,
-    since: `in turn ${turn}`, omitted: Math.max(0, fresh.length - NEW_FILE_LIMIT),
+    since: `between checkpoints for turn ${turn}`,
+    context: `The comparison can include edits from outside this turn.${shared ? ' Another session overlapped this checkpoint window.' : ''}`, omitted: Math.max(0, fresh.length - NEW_FILE_LIMIT),
     incomplete: names === null || counts === null || tracked === null || additions === null });
 }
 
@@ -83,7 +84,7 @@ function readFiles(names, counts, countTabbedPaths = false) {
   return files;
 }
 
-function patchAnswer({ files, patch, maxBytes, branch, since, omitted, incomplete }) {
+function patchAnswer({ files, patch, maxBytes, branch, since, context, omitted, incomplete }) {
   const list = [...files.values()];
   const added = list.reduce((n, f) => n + (f.added || 0), 0);
   const removed = list.reduce((n, f) => n + (f.removed || 0), 0);
@@ -98,5 +99,5 @@ function patchAnswer({ files, patch, maxBytes, branch, since, omitted, incomplet
   const summary = list.length
     ? `${list.length} ${list.length === 1 ? 'file' : 'files'} changed ${since}: ${added} ${added === 1 ? 'line' : 'lines'} added, ${removed} removed.`
     : reasons.length ? 'No changes were listed.' : `Nothing has changed ${since}.`;
-  return { git: true, branch, summary: [summary, ...reasons].join(' '), files: list, patch, truncated: reasons.length > 0 };
+  return { git: true, branch, summary: [summary, context, ...reasons].filter(Boolean).join(' '), files: list, patch, truncated: reasons.length > 0 };
 }

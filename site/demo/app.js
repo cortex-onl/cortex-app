@@ -163,10 +163,10 @@ class Timeline {
     const points = this.checkpoints.get(turn);
     this.checkpoints.delete(turn);
     if (window.CORTEX_DEMO || !points?.has('start')) return;
-    this.add(h('div', { class: 'card' }, h('div', { class: 'acts' },
-      h('button', { class: 'btn', disabled: !points.has('end'), onclick: () => this.onReview(turn) }, 'Changes in this turn'),
+    this.add(h('div', { class: 'card', 'data-checkpoint-actions': true }, h('div', { class: 'acts' },
+      h('button', { class: 'btn', disabled: !points.has('end'), onclick: () => this.onReview(turn) }, 'Changes between checkpoints'),
       h('button', { class: 'btn danger', onclick: async (event) => {
-        if (!confirm(`Restore files to their state before turn ${turn}? This can overwrite files changed since then and delete files added since then. Cortex will save the current files first.`)) return;
+        if (!confirm(`Restore files to their state before turn ${turn}? This can overwrite files changed since then and delete files added since then. Cortex will save a checkpoint of the current folder first.`)) return;
         const button = event.currentTarget;
         button.disabled = true;
         try { await api('POST', `/v1/sessions/${this.id}/restore`, { turn, at: 'start' }); }
@@ -209,6 +209,15 @@ class Timeline {
         }
         break;
       }
+      case 'checkpoint.purged':
+        this.checkpoints.clear();
+        for (const actions of this.root.querySelectorAll('[data-checkpoint-actions]')) actions.remove();
+        break;
+      case 'checkpoint.restore_interrupted':
+        this.add(h('div', { class: 'note warn' }, d.saved_as === undefined
+          ? 'A restore was interrupted. Check the restore journal on the host.'
+          : `A restore was interrupted. Recover using checkpoint ${d.saved_as} on the host.`));
+        break;
       case 'checkpoint.restored':
         this.add(h('div', { class: 'note' }, `Restored checkpoint ${d.turn} (${d.at}). Undo checkpoint number ${d.saved_as}.`));
         break;

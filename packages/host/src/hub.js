@@ -7,6 +7,7 @@ import * as worktrees from './worktrees.js';
 import { ApiError, APPROVAL_INPUT_LIMIT, newId, now, clip } from './util.js';
 import { Checkpoints } from './checkpoints.js';
 import { Profiles } from './profiles.js';
+import { bindWorkspace } from './checkpoint-workspace.js';
 
 export const MODES = ['ask', 'edits', 'full'];
 const short = (session, title) => String(title ?? '').replaceAll(`${session.cwd}/`, '');
@@ -46,6 +47,7 @@ export class Hub extends EventEmitter {
     this.races = new Map(Object.entries(store.readJson('..', 'races.json', {})));
     for (const s of store.loadSessions()) {
       this.sessions.set(s.id, s);
+      this.checkpoints.register(s);
       if (s.state === 'running' || s.state === 'waiting') {
         this.event(s, 'checkpoint.skipped', { turn: s.turns, reason: 'The host restarted before the end checkpoint.' });
         this.event(s, 'turn.failed', {
@@ -63,7 +65,7 @@ export class Hub extends EventEmitter {
     return s;
   }
   view(s) {
-    const { native, allow_tools, ...pub } = s;
+    const { native, allow_tools, checkpoint_workspace, ...pub } = s;
     for (const k of Object.keys(pub)) if (k.startsWith('_')) delete pub[k];
     pub.pending_permissions = this.pending(s.id).length;
     return pub;
@@ -156,6 +158,7 @@ export class Hub extends EventEmitter {
         session.worktree = await worktrees.create(cwd, join(this.store.dir, 'worktrees', session.id), input.branch || `cortex/${session.id}`);
         session.cwd = session.worktree.path;
       }
+      session.checkpoint_workspace = bindWorkspace(session);
       this.sessions.set(session.id, session);
       this.#save(session);
       this.event(session, 'session.created', { agent: session.agent, cwd: session.cwd, model: session.model, mode: session.mode,
@@ -187,7 +190,8 @@ export class Hub extends EventEmitter {
   prompt(id, text) {
     const session = this.must(id);
     if (session.state === 'closed') throw new ApiError(409, 'session_closed', 'This session is closed.', 'Start a new one with sessions.create.');
-    if (session.state !== 'idle' || this.checkpoints.isRestoring(session)) {
+    this.checkpoints.assertAvailable(session);
+    if (session.state !== 'idle') {
       throw new ApiError(409, 'turn_in_progress', 'This session is still working on the last message.',
         'Call sessions.wait until it returns, or sessions.interrupt, then send again.');
     }
@@ -195,7 +199,10 @@ export class Hub extends EventEmitter {
     const turn = session.turns + 1;
     const label = session.agent_label;
     const progress = session._progress = { started: false, interrupted: false };
-    this.checkpoints.active.add(session);
+    if (!session.checkpoint_workspace) {
+      try { session.checkpoint_workspace = bindWorkspace(session); } catch { /* checkpoint capture reports an unavailable folder */ }
+    }
+    this.checkpoints.startTurn(session);
     this.event(session, 'turn.started', { turn, text });
     this.checkpoints.capture(session, turn, 'start').then(() => {
       if (session.state === 'closed' || progress.interrupted) return { stop_reason: 'cancelled' };
@@ -235,18 +242,22 @@ export class Hub extends EventEmitter {
 
   async close(id, { worktree = 'keep', force = false } = {}) {
     const session = this.must(id);
-    if (worktree === 'remove' && session.worktree && !session.worktree_removed && !force && await worktrees.dirty(session.worktree))
-      throw new ApiError(409, 'worktree_dirty', 'The worktree has uncommitted changes.', 'Commit the changes, keep the worktree, or set force to true.', 'worktree');
-    this.#cancelPermissions(session, 'The session was closed.');
-    const run = this.runs.get(id);
-    if (run) { try { run.close(); } catch { /* already gone */ } this.runs.delete(id); }
-    if (worktree === 'remove' && session.worktree && !session.worktree_removed) {
-      await worktrees.remove(session.worktree, force);
-      session.worktree_removed = true;
-    }
-    if (session.state !== 'closed') this.event(session, 'session.closed', {});
-    else this.#save(session);
-    return { ...this.view(session), ...(session.worktree ? { branch_kept: session.worktree.branch } : {}) };
+    const remove = worktree === 'remove' && session.worktree && !session.worktree_removed;
+    const release = remove ? this.checkpoints.reserveRemoval(session) : null;
+    try {
+      if (remove && !force && await worktrees.dirty(session.worktree))
+        throw new ApiError(409, 'worktree_dirty', 'The worktree has uncommitted changes.', 'Commit the changes, keep the worktree, or set force to true.', 'worktree');
+      this.#cancelPermissions(session, 'The session was closed.');
+      const run = this.runs.get(id);
+      if (run) { try { run.close(); } catch { /* already gone */ } this.runs.delete(id); }
+      if (remove) {
+        await worktrees.remove(session.worktree, force);
+        session.worktree_removed = true;
+      }
+      if (session.state !== 'closed') this.event(session, 'session.closed', {});
+      else this.#save(session);
+      return { ...this.view(session), ...(session.worktree ? { branch_kept: session.worktree.branch } : {}) };
+    } finally { release?.(); }
   }
 
   shutdown() {

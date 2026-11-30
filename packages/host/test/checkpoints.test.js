@@ -1,13 +1,16 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { createHost } from '../src/server.js';
 import { serveMcp } from '../src/mcp.js';
+import { setTimeout as delay } from 'node:timers/promises';
+import { which } from '../src/util.js';
 import { buildAdapters } from '../src/agents/index.js';
 
 process.env.CORTEX_HOST_MOCK = '1';
@@ -425,13 +428,404 @@ test('checkpoint operations and turn input appear in OpenAPI, the host guide and
   const { result: { tools } } = await response;
   const path = '/v1/sessions/{id}';
   assert.equal(api.paths[path + '/checkpoints'].get.operationId, 'sessions.checkpoints');
+  assert.equal(api.paths[path + '/checkpoints'].delete.operationId, 'sessions.purge_checkpoints');
   const restoreBody = api.paths[path + '/restore'].post.requestBody.content['application/json'].schema;
   assert.deepEqual(restoreBody.required, ['turn']);
   assert.equal(restoreBody.properties.at.default, 'start');
   assert.equal(api.paths[path + '/changes'].get.parameters.find((p) => p.name === 'turn').required, false);
   assert.match(guide, /### sessions\.checkpoints/);
   assert.match(guide, /### sessions\.restore/);
+  assert.match(guide, /### sessions\.purge_checkpoints/);
   assert.ok(tools.some((t) => t.name === 'cortex_sessions_checkpoints'));
+  assert.deepEqual(tools.find((t) => t.name === 'cortex_sessions_purge_checkpoints').inputSchema.required, ['id']);
   assert.deepEqual(tools.find((t) => t.name === 'cortex_sessions_restore').inputSchema.required, ['id', 'turn']);
   assert.equal(tools.find((t) => t.name === 'cortex_sessions_changes').inputSchema.properties.turn.type, 'integer');
+});
+
+test('restore and undo preserve private file and directory modes', async () => {
+  const cwd = workspace();
+  const oldUmask = process.umask(0o022);
+  try {
+    mkdirSync(join(cwd, 'private'), { mode: 0o700 });
+    write(cwd, 'private/key', 'private original');
+    chmodSync(join(cwd, 'private/key'), 0o600);
+    write(cwd, 'secret', 'secret original');
+    chmodSync(join(cwd, 'secret'), 0o600);
+    const path = await session(cwd, 'mock');
+    await turn(path);
+    rmSync(join(cwd, 'private'), { recursive: true });
+    write(cwd, 'secret', 'secret current');
+    const { saved_as } = await restore(path, 1);
+    assert.equal(read(cwd, 'private/key'), 'private original');
+    assert.equal(read(cwd, 'secret'), 'secret original');
+    assert.deepEqual(['private', 'secret', 'private/key'].map((file) => statSync(join(cwd, file)).mode & 0o777),
+      [0o700, 0o600, 0o600]);
+    await restore(path, saved_as);
+    assert.equal(read(cwd, 'secret'), 'secret current');
+    assert.equal(statSync(join(cwd, 'secret')).mode & 0o777, 0o600);
+    assert.ok(!existsSync(join(cwd, 'private')));
+  } finally { process.umask(oldUmask); }
+});
+
+test('repository-local excludes apply below the root of a linked worktree', async () => {
+  const repo = workspace();
+  const linked = workspace();
+  const cwd = join(linked, 'sub');
+  git(repo, 'init', '-q');
+  git(repo, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'initial');
+  git(repo, 'worktree', 'add', '--detach', linked);
+  mkdirSync(cwd);
+  const exclude = '/sub/secret.txt\n';
+  write(repo, '.git/info/exclude', exclude);
+  write(cwd, 'secret.txt', 'first private');
+  write(cwd, 'visible.txt', 'first visible');
+  git(cwd, 'check-ignore', 'secret.txt');
+  const path = await session(cwd);
+  await turn(path, [['secret.txt', 'second private'], ['visible.txt', 'second visible']]);
+  const diff = await ok('GET', path + '/changes?turn=1');
+  assert.deepEqual(diff.files.map(({ path }) => path), ['visible.txt']);
+  await restore(path, 1);
+  assert.equal(read(cwd, 'secret.txt'), 'second private');
+  assert.equal(read(cwd, 'visible.txt'), 'first visible');
+  assert.equal(read(repo, '.git/info/exclude'), exclude);
+});
+
+test('restore refuses to replace an empty ignored directory', async () => {
+  const cwd = workspace();
+  write(cwd, 'slot', 'checkpointed file');
+  const path = await session(cwd, 'mock');
+  await turn(path);
+  rmSync(join(cwd, 'slot'));
+  mkdirSync(join(cwd, 'slot'));
+  write(cwd, '.gitignore', 'slot/\n');
+  const r = await call('POST', path + '/restore', { turn: 1 });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.error.code, 'checkpoint_conflict');
+  assert.ok(statSync(join(cwd, 'slot')).isDirectory());
+});
+
+test('overlapping turns report a shared checkpoint window without attributing edits', async () => {
+  const cwd = workspace();
+  const first = await session(cwd, 'mock');
+  const alias = join(workspace(), 'alias');
+  symlinkSync(cwd, alias);
+  const second = await session(alias, 'mock');
+  for (const path of [first, second]) assert.equal((await turn(path, [], 'edit')).reason, 'permission_requested');
+  write(cwd, 'unattributed', 'edited outside either session');
+  for (const path of [first, second]) {
+    const pending = (await ok('GET', '/v1/permissions')).permissions.find((p) => path.endsWith(p.session_id));
+    const { seq } = await ok('GET', path);
+    await ok('POST', '/v1/permissions/' + pending.id, { decision: 'deny' });
+    await ok('GET', path + '/wait?after=' + seq);
+    const diff = await ok('GET', path + '/changes?turn=1');
+    assert.deepEqual(diff.files.map(({ path }) => path), ['unattributed']);
+    assert.match(diff.summary, /between checkpoints for turn 1/);
+    assert.match(diff.summary, /Another session overlapped/);
+    assert.match(diff.summary, /can include edits from outside this turn/);
+  }
+});
+
+test('restore refuses a different directory at the session’s original path', async () => {
+  const cwd = workspace();
+  write(cwd, 'file', 'original');
+  const path = await session(cwd, 'mock');
+  await turn(path);
+  const moved = cwd + '-moved';
+  renameSync(cwd, moved);
+  mkdirSync(cwd);
+  write(cwd, 'file', 'replacement');
+  const r = await call('POST', path + '/restore', { turn: 1 });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.error.code, 'checkpoint_unavailable');
+  assert.equal(read(cwd, 'file'), 'replacement');
+  assert.equal(read(moved, 'file'), 'original');
+});
+
+test('undo keeps paths ignored when its checkpoint was saved', async () => {
+  const cwd = workspace();
+  write(cwd, '.gitignore', '*.other\n');
+  const path = await session(cwd);
+  await turn(path, [['.gitignore', 'keep.txt\n']]);
+  write(cwd, 'keep.txt', 'preserve me');
+  const { saved_as } = await restore(path, 1);
+  assert.equal(read(cwd, 'keep.txt'), 'preserve me');
+  await restore(path, saved_as);
+  assert.equal(read(cwd, '.gitignore'), 'keep.txt\n');
+  assert.equal(read(cwd, 'keep.txt'), 'preserve me');
+});
+
+test('later worktree attributes cannot alter an earlier checkpoint diff', async () => {
+  const cwd = workspace();
+  write(cwd, 'file.txt', 'before\n');
+  const path = await session(cwd);
+  await turn(path, [['file.txt', 'after\n']]);
+  const view = () => ok('GET', path + '/changes?turn=1');
+  const expected = await view();
+  assert.match(expected.patch, /\+after/);
+  write(cwd, '.gitattributes', '*.txt -diff\n');
+  assert.deepEqual(await view(), expected);
+  await turn(path);
+  assert.deepEqual(await view(), expected);
+});
+
+test('checkpoint list and diff survive worktree removal and host restart', async () => {
+  const repo = workspace();
+  git(repo, 'init', '-q');
+  git(repo, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'initial');
+  const s = await ok('POST', '/v1/sessions', { cwd: repo, agent: 'mock', worktree: true });
+  const path = '/v1/sessions/' + s.id;
+  await turn(path);
+  const previous = await checkpoints(path);
+  const diff = await ok('GET', path + '/changes?turn=1');
+  await ok('DELETE', path + '?worktree=remove');
+  assert.ok(!existsSync(s.cwd));
+  assert.deepEqual(await checkpoints(path), previous);
+  const reopened = createHost({ home });
+  const url = `http://127.0.0.1:${await listen(reopened.server)}`;
+  try {
+    assert.deepEqual(await ok('GET', path + '/checkpoints', undefined, reopened, url), previous);
+    assert.deepEqual(await ok('GET', path + '/changes?turn=1', undefined, reopened, url), diff);
+    const r = await call('POST', path + '/restore', { turn: 1 }, reopened, url);
+    assert.equal(r.status, 409);
+    assert.match(r.data.error.message, /folder/);
+  } finally {
+    reopened.server.closeAllConnections();
+    await new Promise((resolve) => reopened.server.close(resolve));
+  }
+});
+
+test('an interrupted restore reserves its folder across restart until recovery', async () => {
+  const repo = workspace();
+  git(repo, 'init', '-q');
+  git(repo, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'initial');
+  const recoveryHome = join(root, 'recovery');
+  mkdirSync(recoveryHome);
+  write(recoveryHome, 'config.json', JSON.stringify(config));
+  let running, url;
+  async function restart() {
+    if (running) {
+      running.server.closeAllConnections();
+      await new Promise((resolve) => running.server.close(resolve));
+    }
+    running = createHost({ home: recoveryHome });
+    url = `http://127.0.0.1:${await listen(running.server)}`;
+  }
+  await restart();
+  const request = (method, route, body) => call(method, route, body, running, url);
+  const good = (method, route, body) => ok(method, route, body, running, url);
+  const previousPath = process.env.PATH;
+  const fixture = workspace();
+  const realGit = which('git');
+  try {
+    const s = await good('POST', '/v1/sessions', { cwd: repo, agent: 'mock', worktree: true });
+    const path = '/v1/sessions/' + s.id;
+    const peer = await good('POST', '/v1/sessions', { cwd: s.cwd, agent: 'mock' });
+    // In the fixed host, race the second file after planning so the worker stops after the first write.
+    write(fixture, 'git', `#!/bin/sh
+for arg do
+  case "$arg" in
+    --dry-run) exec "${realGit}" "$@" ;;
+    checkout-index) stage=1 ;;
+    --no-recurse-submodules) checkout=1 ;;
+  esac
+done
+if [ "$stage" = 1 ]; then
+  "${realGit}" "$@" || exit
+  printf partial > "${s.cwd}/file"
+  exit
+fi
+if [ "$checkout" = 1 ]; then
+  printf original > "${s.cwd}/a-first"
+  printf partial > "${s.cwd}/file"
+  exit 1
+fi
+exec "${realGit}" "$@"
+`);
+    chmodSync(join(fixture, 'git'), 0o700);
+    process.env.PATH = fixture + ':' + previousPath;
+    write(s.cwd, 'a-first', 'original');
+    write(s.cwd, 'file', 'original');
+    const { after } = await good('POST', path + '/turns', { text: 'hello' });
+    await good('GET', path + '/wait?after=' + after);
+    write(s.cwd, 'a-first', 'before restore');
+    write(s.cwd, 'file', 'before restore');
+    const failed = await request('POST', path + '/restore', { turn: 1 });
+    process.env.PATH = previousPath;
+    assert.equal(failed.status, 500);
+    assert.equal(read(s.cwd, 'file'), 'partial');
+    assert.equal(read(s.cwd, 'a-first'), 'original');
+    await restart();
+    const log = await good('GET', path + '/events');
+    const interrupted = log.events.findLast((event) => event.type === 'checkpoint.restore_interrupted');
+    assert.ok(interrupted);
+    assert.ok(interrupted.data.saved_as < 0);
+    const removal = await request('DELETE', path + '?worktree=remove&force=true');
+    assert.equal(removal.data.error?.code, 'checkpoint_recovery_required');
+    const prompt = await request('POST', '/v1/sessions/' + peer.id + '/turns', { text: 'hello' });
+    assert.equal(prompt.data.error?.code, 'checkpoint_recovery_required');
+    await good('POST', path + '/restore', { turn: interrupted.data.saved_as });
+    assert.equal(read(s.cwd, 'file'), 'before restore');
+    assert.equal(read(s.cwd, 'a-first'), 'before restore');
+    assert.equal((await request('POST', '/v1/sessions/' + peer.id + '/turns', { text: 'hello' })).status, 200);
+  } finally {
+    process.env.PATH = previousPath;
+    running.server.closeAllConnections();
+    await new Promise((resolve) => running.server.close(resolve));
+  }
+});
+
+test('history quota skips new checkpoints and the purge operation deletes retained objects', async () => {
+  const quotaHome = join(root, 'history');
+  mkdirSync(quotaHome);
+  write(quotaHome, 'config.json', JSON.stringify({ ...config, checkpoints: { max_history_bytes: 150_000 } }));
+  const limited = createHost({ home: quotaHome });
+  const url = `http://127.0.0.1:${await listen(limited.server)}`;
+  const get = (...args) => ok(...args, limited, url);
+  try {
+    const cwd = workspace();
+    const s = await get('POST', '/v1/sessions', { cwd, agent: 'mock' });
+    const path = '/v1/sessions/' + s.id;
+    const run = async () => {
+      const { after } = await get('POST', path + '/turns', { text: 'hello' });
+      return get('GET', path + '/wait?after=' + after, undefined);
+    };
+    writeFileSync(join(cwd, 'file'), randomBytes(80_000));
+    await run();
+    const shadow = join(quotaHome, 'checkpoints', s.id + '.git');
+    const diskUsage = () => git(shadow, 'count-objects', '-v').toString();
+    const before = diskUsage();
+    for (let n = 0; n < 3; n++) {
+      writeFileSync(join(cwd, 'file'), randomBytes(80_000));
+      const result = await run();
+      assert.equal(result.events.filter((e) => e.type === 'checkpoint.skipped' && /history limit/.test(e.data.reason)).length, 2);
+    }
+    assert.equal(diskUsage(), before);
+    assert.deepEqual((await get('GET', path + '/checkpoints', undefined)).checkpoints.map((cp) => cp.turn), [1, 1]);
+    const invitation = await get('POST', '/v1/devices/pairings', { scopes: ['read', 'control'] });
+    const { token } = await get('POST', '/v1/pair', { code: invitation.code });
+    const refused = await call('DELETE', path + '/checkpoints', undefined, { token }, url);
+    assert.equal(refused.status, 403);
+    assert.ok(existsSync(shadow));
+    await get('DELETE', path + '/checkpoints', undefined);
+    assert.ok(!existsSync(shadow));
+    assert.deepEqual((await get('GET', path + '/checkpoints', undefined)).checkpoints, []);
+    await run();
+    assert.deepEqual((await get('GET', path + '/checkpoints', undefined)).checkpoints.map((cp) => cp.turn), [5, 5]);
+  } finally {
+    limited.server.closeAllConnections();
+    await new Promise((resolve) => limited.server.close(resolve));
+  }
+});
+
+test('restore refuses to put private contents back into a widened directory', async () => {
+  const cwd = workspace();
+  mkdirSync(join(cwd, 'private'), { mode: 0o700 });
+  write(cwd, 'private/file', 'private content');
+  chmodSync(join(cwd, 'private/file'), 0o644);
+  const path = await session(cwd, 'mock');
+  await turn(path);
+  write(cwd, 'private/file', 'public content');
+  chmodSync(join(cwd, 'private'), 0o755);
+  const refused = await call('POST', path + '/restore', { turn: 1 });
+  assert.equal(refused.status, 409);
+  assert.equal(refused.data.error.code, 'checkpoint_conflict');
+  assert.equal(read(cwd, 'private/file'), 'public content');
+});
+
+test('restore refuses a workspace swapped after Git preflight', async () => {
+  const cwd = workspace();
+  const path = await session(cwd, 'mock');
+  write(cwd, 'file', 'content at checkpoint');
+  const moved = cwd + '-moved';
+  const bin = workspace();
+  const before = process.env.PATH;
+  const realGit = which('git');
+  write(bin, 'git', `#!/bin/sh
+for arg do
+  if [ "$arg" = --dry-run ]; then
+    "${realGit}" "$@" || exit
+    mv "${cwd}" "${moved}"
+    mkdir "${cwd}"
+    printf 'pre-restore content' > "${cwd}/file"
+    exit
+  fi
+done
+exec "${realGit}" "$@"
+`);
+  chmodSync(join(bin, 'git'), 0o700);
+  try {
+    process.env.PATH = bin + ':' + before;
+    await turn(path);
+    write(cwd, 'file', 'pre-restore content');
+    const response = await call('POST', path + '/restore', { turn: 1 });
+    assert.equal(read(moved, 'file'), 'pre-restore content');
+    assert.equal(read(cwd, 'file'), 'pre-restore content');
+    assert.equal(response.status, 409);
+    assert.equal(response.data.error.code, 'checkpoint_unavailable');
+  } finally { process.env.PATH = before; }
+});
+
+test('worktree removal refuses while restore has reserved its workspace', async () => {
+  const repo = workspace();
+  git(repo, 'init', '-q');
+  git(repo, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'initial');
+  const s = await ok('POST', '/v1/sessions', { cwd: repo, agent: 'mock', worktree: true });
+  const path = '/v1/sessions/' + s.id;
+  const bin = workspace();
+  const ready = join(bin, 'ready');
+  const release = join(bin, 'release');
+  const before = process.env.PATH;
+  const realGit = which('git');
+  write(bin, 'git', `#!/bin/sh
+for arg do
+  case "$arg" in
+    --dry-run) exec "${realGit}" "$@" ;;
+    --no-recurse-submodules|checkout-index) paused=1 ;;
+  esac
+done
+if [ "$paused" = 1 ]; then
+  : > "${ready}"
+  while [ ! -e "${release}" ]; do sleep .02; done
+fi
+exec "${realGit}" "$@"
+`);
+  chmodSync(join(bin, 'git'), 0o700);
+  let pending;
+  try {
+    process.env.PATH = bin + ':' + before;
+    write(s.cwd, 'file', 'before');
+    await turn(path);
+    write(s.cwd, 'file', 'during');
+    pending = call('POST', path + '/restore', { turn: 1 });
+    for (let n = 0; n < 200 && !existsSync(ready); n++) await delay(20);
+    assert.ok(existsSync(ready));
+    const refused = await call('DELETE', path + '?worktree=remove&force=true');
+    assert.equal(refused.status, 409);
+    assert.equal(refused.data.error.code, 'turn_in_progress');
+  } finally {
+    write(bin, 'release', '');
+    process.env.PATH = before;
+    await pending;
+  }
+  assert.equal((await pending).status, 200);
+  assert.equal(read(s.cwd, 'file'), 'before');
+});
+
+test('restore handles multiple workspace links to the same outside inode', async () => {
+  const cwd = workspace();
+  const outside = workspace();
+  write(outside, 'outside', 'outside bytes');
+  write(cwd, 'first', 'first bytes');
+  write(cwd, 'second', 'second bytes');
+  const path = await session(cwd, 'mock');
+  await turn(path);
+  for (const name of ['first', 'second']) {
+    rmSync(join(cwd, name));
+    linkSync(join(outside, 'outside'), join(cwd, name));
+  }
+  await restore(path, 1);
+  assert.equal(read(cwd, 'first'), 'first bytes');
+  assert.equal(read(cwd, 'second'), 'second bytes');
+  assert.equal(read(outside, 'outside'), 'outside bytes');
+  assert.equal(statSync(join(outside, 'outside')).nlink, 1);
 });

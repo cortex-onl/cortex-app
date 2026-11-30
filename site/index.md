@@ -41,7 +41,7 @@ The routes, OpenAPI document, host’s `/llms.txt` and MCP tools use one operati
 2. `sessions.create` starts a session in a folder. <!-- claim:C20 -->
 3. `sessions.wait` can wait for a turn to finish or need approval. <!-- claim:C21 -->
 4. `permissions.decide` sends the person’s answer. <!-- claim:C22 -->
-5. `sessions.changes` returns a bounded git patch for review. <!-- claim:C7 -->
+5. `sessions.changes` returns a bounded git patch for changes since the last commit when no turn is requested. <!-- claim:C7 -->
 
 ```sh
 curl -s http://127.0.0.1:7717/v1/sessions \

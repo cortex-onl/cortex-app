@@ -169,7 +169,7 @@ struct SessionView: View {
     @State private var sending = false
     @State private var confirmClose = false
     @State private var confirmRestore = false
-    @State private var restoreTurn: Int?
+    @State private var restoreConfirmation = CheckpointRestoreConfirmation()
     @State private var restoring = false
     @FocusState private var composing: Bool
 
@@ -230,11 +230,13 @@ struct SessionView: View {
             Button("Close session", role: .destructive) { Task { await model.close(id); model.path = [] } }
             Button("Keep it open", role: .cancel) {}
         }
-        .confirmationDialog("Restore files to before this turn?", isPresented: $confirmRestore, titleVisibility: .visible, presenting: restoreTurn) { turn in
-            Button("Restore files", role: .destructive) { restore(turn) }
-            Button("Cancel", role: .cancel) {}
-        } message: { turn in
-            Text("This can overwrite files changed since turn \(turn) started and delete files added since then. Cortex will save the current files first.")
+        .confirmationDialog("Restore files to before this turn?", isPresented: $confirmRestore, titleVisibility: .visible, presenting: restoreConfirmation.pending) { _ in
+            Button("Restore files", role: .destructive) {
+                if let checkpoint = restoreConfirmation.accept() { restore(checkpoint) }
+            }
+            Button("Cancel", role: .cancel) { restoreConfirmation.cancel() }
+        } message: { checkpoint in
+            Text("This can overwrite files changed since turn \(checkpoint.turn) started and delete files added since then. Cortex will save a checkpoint of the current folder first.")
         }
         .task(id: id) {
             timeline.setBusy(session?.isBusy ?? false)
@@ -243,22 +245,23 @@ struct SessionView: View {
     }
 
     private func turnActions(_ turn: Int, canReview: Bool) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Space.xs) {
-            Button("Changes in this turn") { model.path.append(.turnChanges(id, turn)) }
+        let checkpoint = TurnCheckpoint(session: id, turn: turn)
+        return VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            Button("Changes between checkpoints") { model.path.append(checkpoint.reviewRoute) }
                 .buttonStyle(HouseButton(look: .plain)).disabled(!canReview)
             Button("Restore to before this turn") {
-                restoreTurn = turn
+                restoreConfirmation.request(checkpoint)
                 confirmRestore = true
             }
             .buttonStyle(HouseButton(look: .danger)).disabled(timeline.busy || restoring)
         }
     }
 
-    private func restore(_ turn: Int) {
+    private func restore(_ checkpoint: TurnCheckpoint) {
         restoring = true
         Task {
             let _: JSONValue? = await model.attempt {
-                try await $0.send("POST", "/v1/sessions/\(id)/restore", body: ["turn": turn, "at": "start"])
+                try await $0.send("POST", checkpoint.restorePath, body: checkpoint.restoreBody)
             }
             restoring = false
         }
@@ -642,15 +645,17 @@ struct ChangesView: View {
         }
         .background(Theme.Palette.bg)
         .refreshable { await load() }
-        .navigationTitle(turn.map { "Changes in turn \($0)" } ?? "Changes")
+        .navigationTitle(turn.map { "Turn \($0) checkpoints" } ?? "Changes")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
     }
 
     private func load() async {
         loading = true
-        let query = turn.map { ["turn": String($0)] } ?? [:]
-        let answer: Changes? = await model.attempt { try await $0.send("GET", "/v1/sessions/\(id)/changes", query: query) }
+        let checkpoint = turn.map { TurnCheckpoint(session: id, turn: $0) }
+        let answer: Changes? = await model.attempt {
+            try await $0.send("GET", checkpoint?.reviewPath ?? "/v1/sessions/\(id)/changes", query: checkpoint?.reviewQuery ?? [:])
+        }
         if let answer { changes = answer }
         loading = false
     }

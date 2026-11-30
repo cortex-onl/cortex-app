@@ -29,6 +29,29 @@ enum Route: Hashable {
     }
 }
 
+struct TurnCheckpoint: Equatable {
+    let session: String
+    let turn: Int
+
+    var reviewRoute: Route { .turnChanges(session, turn) }
+    var reviewPath: String { "/v1/sessions/\(session)/changes" }
+    var reviewQuery: [String: String] { ["turn": String(turn)] }
+    var restorePath: String { "/v1/sessions/\(session)/restore" }
+    var restoreBody: [String: Any] { ["turn": turn, "at": "start"] }
+}
+
+struct CheckpointRestoreConfirmation {
+    private(set) var pending: TurnCheckpoint?
+
+    mutating func request(_ checkpoint: TurnCheckpoint) { pending = checkpoint }
+    mutating func cancel() { pending = nil }
+
+    mutating func accept() -> TurnCheckpoint? {
+        defer { pending = nil }
+        return pending
+    }
+}
+
 /// Everything the screens show about one host: who is paired, what is running, what is waiting.
 @MainActor
 @Observable
@@ -312,6 +335,17 @@ final class TimelineModel {
             if let turn = data["turn"]?.int, turn > 0, let at = data["at"]?.string {
                 checkpoints[turn, default: []].insert(at)
             }
+        case "checkpoint.purged":
+            checkpoints.removeAll()
+            items.removeAll {
+                if case .turnActions = $0.entry { return true }
+                return false
+            }
+        case "checkpoint.restore_interrupted":
+            let reference = data["saved_as"]?.int
+            let message = reference.map { "A restore was interrupted. Recover using checkpoint \($0) on the host." }
+                ?? "A restore was interrupted. Check the restore journal on the host."
+            items.append(.init(id: key, entry: .note(message)))
         case "checkpoint.restored":
             if let turn = data["turn"]?.int, let at = data["at"]?.string, let saved = data["saved_as"]?.int {
                 items.append(.init(id: key, entry: .note("Restored checkpoint \(turn) (\(at)). Undo checkpoint number \(saved).")))
