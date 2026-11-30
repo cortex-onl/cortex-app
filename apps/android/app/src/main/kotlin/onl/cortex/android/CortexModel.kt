@@ -7,9 +7,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import java.util.concurrent.Executors
 
-internal class CortexModel(application: Application) : AndroidViewModel(application) {
+internal class CortexModel(
+    application: Application,
+    private val savedState: SavedStateHandle,
+) : AndroidViewModel(application) {
     private val handler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
     private val store by lazy { PairingStore(application) }
@@ -30,8 +34,12 @@ internal class CortexModel(application: Application) : AndroidViewModel(applicat
         private set
     var session by mutableStateOf<Session?>(null)
         private set
-    var events by mutableStateOf(emptyList<HostEvent>())
-        private set
+    private var timeline by mutableStateOf(EventTimeline.startingAt(0))
+    private var history by mutableStateOf<EventPage?>(null)
+    val events get() = history?.rows ?: timeline.recent.asReversed()
+    val showingHistory get() = history != null
+    val hasOlderEvents get() = timeline.recent.firstOrNull()?.sequence?.let { it > 1 } ?: (timeline.after > 0)
+    val hasMoreHistory get() = history?.mayHaveMore == true
     var approvals by mutableStateOf(emptyList<Approval>())
         private set
     var showingChanges by mutableStateOf(false)
@@ -48,7 +56,16 @@ internal class CortexModel(application: Application) : AndroidViewModel(applicat
     init {
         runCatching { store.load() }
             .onSuccess { credential = it }
-            .onFailure { actionProblem = "The saved pairing could not be read. Pair again." }
+            .onFailure {
+                actionProblem = if (it is HostFailure) describe(it) else "The saved pairing could not be read. Pair again."
+            }
+        savedState.get<String>(PENDING_INVITE)?.let { sealed ->
+            invite = runCatching { PairingInvite.parse(store.unseal(sealed)) }.getOrNull()
+            if (invite == null) {
+                clearInvite()
+                actionProblem = "The pending pairing link could not be restored. Open or paste it again."
+            }
+        }
     }
 
     fun setForeground(value: Boolean) {
@@ -64,26 +81,41 @@ internal class CortexModel(application: Application) : AndroidViewModel(applicat
 
     fun offerInvite(link: String) {
         if (busy) return
+        clearInvite()
         val parsed = PairingInvite.parse(link)
-        invite = parsed
-        actionProblem = if (parsed == null) "Open or paste a current Cortex pairing link." else null
+        if (parsed == null) {
+            actionProblem = "Open or paste a current Cortex pairing link for an HTTPS host."
+            return
+        }
+        runCatching { store.seal(link) }.onSuccess { sealed ->
+            savedState[PENDING_INVITE] = sealed
+            invite = parsed
+            actionProblem = null
+        }.onFailure {
+            actionProblem = "The pairing link could not be saved. Open or paste it again."
+        }
     }
 
-    fun dismissInvite() {
-        if (!busy) invite = null
+    fun dismissInvite(displayed: PairingInvite) {
+        if (!busy && invite === displayed) clearInvite()
     }
 
-    fun pair() {
-        val current = invite ?: return
+    fun pair(displayed: PairingInvite) {
+        if (invite !== displayed) return
         act({
-            HostClient.claim(current).also(store::save)
+            HostClient.claim(displayed).also(store::save)
         }) {
             credential = it
-            invite = null
+            clearInvite()
             pairingForm = false
             sessions = null
             openSession(null)
         }
+    }
+
+    private fun clearInvite() {
+        savedState.remove<String>(PENDING_INVITE)
+        invite = null
     }
 
     fun disconnect() = act({ store.clear() }) {
@@ -95,7 +127,8 @@ internal class CortexModel(application: Application) : AndroidViewModel(applicat
     fun openSession(selected: Session?) {
         view++
         session = selected
-        events = emptyList()
+        timeline = EventTimeline.startingAt(selected?.sequence ?: 0)
+        history = null
         approvals = emptyList()
         showingChanges = false
         changes = null
@@ -104,12 +137,28 @@ internal class CortexModel(application: Application) : AndroidViewModel(applicat
         schedule(0)
     }
 
-    fun decide(approval: Approval, allow: Boolean) {
+    fun decide(approval: Approval, decision: String) {
         val current = credential ?: return
-        if ("approve" !in current.scopes || approval !in approvals) return
-        act({ HostClient(current).decide(approval.id, allow) }) {
+        if ("approve" !in current.scopes || approval !in approvals || !approval.offers(decision)) return
+        act({ HostClient(current).decide(approval, decision) }) {
             approvals = approvals.filterNot { it.id == approval.id }
         }
+    }
+
+    fun openHistory() {
+        val current = credential ?: return
+        val selected = session ?: return
+        val after = history?.rows?.lastOrNull()?.sequence ?: 0L
+        val through = timeline.recent.firstOrNull()?.sequence?.minus(1) ?: timeline.after
+        act({
+            HostClient(current).events(selected.id, after).endingAt(through)
+        }) { history = it }
+    }
+
+    fun closeHistory() {
+        history = null
+        actionProblem = null
+        schedule(0)
     }
 
     fun openChanges() {
@@ -137,7 +186,7 @@ internal class CortexModel(application: Application) : AndroidViewModel(applicat
 
     private data class Snapshot(
         val sessions: List<Session>? = null,
-        val events: List<HostEvent> = emptyList(),
+        val events: Result<EventPage>? = null,
         val approvals: List<Approval> = emptyList(),
     )
 
@@ -147,11 +196,15 @@ internal class CortexModel(application: Application) : AndroidViewModel(applicat
         reading = true
         val selected = session
         val requestedView = view
-        val after = events.lastOrNull()?.sequence ?: 0L
+        val after = timeline.after
+        val showRecent = !showingHistory
         submit({
             val host = HostClient(current)
             if (selected == null) Snapshot(sessions = host.sessions())
-            else Snapshot(events = host.events(selected.id, after, PAGE_SIZE), approvals = host.approvals(selected.id))
+            else Snapshot(
+                events = if (showRecent) runCatching { host.events(selected.id, after) } else null,
+                approvals = host.approvals(selected.id),
+            )
         }) { result ->
             reading = false
             if (requestedView != view) {
@@ -161,13 +214,15 @@ internal class CortexModel(application: Application) : AndroidViewModel(applicat
             var delay = REFRESH_MS
             result.onSuccess { snapshot ->
                 snapshot.sessions?.let { sessions = it }
-                if (selected != null) {
-                    events = events + snapshot.events
-                    // An action queued behind this read may have changed the answer by the time it returns.
-                    if (!busy) approvals = snapshot.approvals
-                }
-                if (snapshot.events.size == PAGE_SIZE) delay = 0
+                // An action queued behind this read may have changed the answer by the time it returns.
+                if (selected != null && !busy) approvals = snapshot.approvals
                 readProblem = null
+                snapshot.events?.onSuccess { page ->
+                    if (!showingHistory && !busy) {
+                        timeline = timeline.append(page)
+                        if (page.mayHaveMore) delay = 0
+                    }
+                }?.onFailure { readProblem = describe(it) }
             }.onFailure { readProblem = describe(it) }
             schedule(delay)
         }
@@ -201,7 +256,7 @@ internal class CortexModel(application: Application) : AndroidViewModel(applicat
     }
 
     private companion object {
-        const val PAGE_SIZE = 100
+        const val PENDING_INVITE = "pendingPairing"
         const val REFRESH_MS = 2500L
     }
 }

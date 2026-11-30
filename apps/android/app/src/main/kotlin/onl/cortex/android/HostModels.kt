@@ -14,10 +14,11 @@ internal fun <T> JSONObject.objects(name: String, decode: JSONArray.(Int) -> T):
     return List(array.length()) { array.decode(it) }
 }
 
-internal data class Session(val id: String, val title: String, val agent: String, val state: String) {
+internal data class Session(val id: String, val title: String, val agent: String, val state: String, val sequence: Long) {
     companion object {
         fun decode(json: JSONObject) = Session(
             json.getString("id"), json.getString("title"), json.getString("agent"), json.getString("state"),
+            json.optLong("seq", 0),
         )
     }
 }
@@ -50,11 +51,20 @@ internal data class HostEvent(val sequence: Long, val type: String, val data: JS
 
 internal data class Approval(
     val id: String, val sessionId: String, val title: String, val tool: String, val input: String,
+    val cwd: String?, private val decisions: Set<String>,
 ) {
+    fun offers(decision: String): Boolean = decision in supportedDecisions && decision in decisions
+
     companion object {
+        private val supportedDecisions = setOf("allow", "deny")
+
         fun decode(json: JSONObject) = Approval(
             json.getString("id"), json.getString("session_id"), json.getString("title"),
             json.getString("tool"), if (json.isNull("input")) "" else json.get("input").toString(),
+            json.text("cwd"),
+            if (!json.has("decisions")) supportedDecisions else json.optJSONArray("decisions")?.let { choices ->
+                List(choices.length()) { choices.opt(it) as? String }.filterNotNull().toSet()
+            }.orEmpty(),
         )
     }
 }

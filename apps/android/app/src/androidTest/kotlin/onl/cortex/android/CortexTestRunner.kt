@@ -1,9 +1,16 @@
 package onl.cortex.android
 
 import android.app.Activity
+import android.app.Application
 import android.app.Instrumentation
 import android.os.Bundle
+import androidx.lifecycle.SavedStateHandle
+import org.json.JSONArray
 import org.json.JSONObject
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.SocketTimeoutException
+import java.net.URI
 
 // These unit cases run against Android's JSONObject with the platform instrumentation runner.
 class CortexTestRunner : Instrumentation() {
@@ -16,9 +23,16 @@ class CortexTestRunner : Instrumentation() {
         val cases = listOf(
             "parsesHostGeneratedPairingLinks" to ::parsesHostGeneratedPairingLinks,
             "refusesConflictingOrMalformedPairingLinks" to ::refusesConflictingOrMalformedPairingLinks,
-            "refusesAHostThatIsNotAnHttpOrigin" to ::refusesAHostThatIsNotAnHttpOrigin,
+            "refusesAHostThatIsNotAnHttpsOrigin" to ::refusesAHostThatIsNotAnHttpsOrigin,
+            "refusesCleartextClaimsAndSavedCredentialsBeforeConnecting" to ::refusesCleartextClaimsAndSavedCredentialsBeforeConnecting,
+            "stalePairingConfirmationCannotClaimAReplacementInvite" to ::stalePairingConfirmationCannotClaimAReplacementInvite,
+            "restoresOnlyAnEncryptedPendingInvite" to ::restoresOnlyAnEncryptedPendingInvite,
             "decodesStoredEventsAndApprovalResults" to ::decodesStoredEventsAndApprovalResults,
             "keepsPayloadsForNewEventTypes" to ::keepsPayloadsForNewEventTypes,
+            "distinguishesIdenticalRelativeApprovalsByTheirDirectory" to ::distinguishesIdenticalRelativeApprovalsByTheirDirectory,
+            "refusesDecisionsTheApprovalDoesNotOffer" to ::refusesDecisionsTheApprovalDoesNotOffer,
+            "capsHostResponseBytesBeforeDecoding" to ::capsHostResponseBytesBeforeDecoding,
+            "retainsBoundedRecentEventsAndPagesOlderEvents" to ::retainsBoundedRecentEventsAndPagesOlderEvents,
         )
 
         var failures = 0
@@ -54,8 +68,8 @@ class CortexTestRunner : Instrumentation() {
         check(https?.origin?.toASCIIString() == "https://office.example:7717")
         check(https?.code == "0123-ABCD")
 
-        val http = PairingInvite.parse("cortex://pair?code=ABCD-0123&url=http%3A%2F%2F%5B%3A%3A1%5D%3A7717")
-        check(http?.origin?.toASCIIString() == "http://[::1]:7717")
+        val ipv6 = PairingInvite.parse("cortex://pair?code=ABCD-0123&url=https%3A%2F%2F%5B%3A%3A1%5D%3A7717")
+        check(ipv6?.origin?.toASCIIString() == "https://[::1]:7717")
     }
 
     private fun refusesConflictingOrMalformedPairingLinks() {
@@ -72,15 +86,80 @@ class CortexTestRunner : Instrumentation() {
         )) check(PairingInvite.parse(invalid) == null)
     }
 
-    private fun refusesAHostThatIsNotAnHttpOrigin() {
+    private fun refusesAHostThatIsNotAnHttpsOrigin() {
         for (badHost in listOf(
             "file%3A%2F%2Foffice.example",
+            "http%3A%2F%2Foffice.example",
+            "http%3A%2F%2F%5B%3A%3A1%5D%3A7717",
             "https%3A%2F%2Fuser%40office.example",
             "https%3A%2F%2Foffice.example%2Fother",
             "https%3A%2F%2Foffice.example%3Fq%3Dx",
             "https%3A%2F%2Foffice.example%23fragment",
             "https%3A%2F%2Foffice.example%3A65536",
         )) check(PairingInvite.parse("cortex://pair?code=0123-ABCD&url=$badHost") == null)
+    }
+
+    private fun loopback() = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+
+    private fun refusesCleartextClaimsAndSavedCredentialsBeforeConnecting() {
+        loopback().use { socket ->
+            val origin = URI("http://127.0.0.1:${socket.localPort}")
+            val invite = PairingInvite(origin, "0123-ABCD")
+            val legacy = Credential(origin, "A".repeat(43), setOf("read"))
+            for (request in listOf<() -> Any>({ HostClient.claim(invite) }, { HostClient(legacy).sessions() })) {
+                val failure = runCatching(request).exceptionOrNull()
+                check(failure is HostFailure && failure.message == "Android pairing and requests require HTTPS.")
+            }
+            assertNoConnection(socket)
+        }
+    }
+
+    private fun assertNoConnection(socket: ServerSocket) {
+        socket.soTimeout = 100
+        check(runCatching { socket.accept().close() }.exceptionOrNull() is SocketTimeoutException)
+    }
+
+    private fun onMain(run: () -> Unit) {
+        var result: Result<Unit>? = null
+        runOnMainSync { result = runCatching(run) }
+        checkNotNull(result).getOrThrow()
+    }
+
+    private fun stalePairingConfirmationCannotClaimAReplacementInvite() {
+        loopback().use { first ->
+            loopback().use { second ->
+                onMain {
+                    val model = CortexModel(targetContext.applicationContext as Application, SavedStateHandle())
+                    model.offerInvite("cortex://pair?url=https://127.0.0.1:${first.localPort}&code=0123-ABCD")
+                    val displayed = checkNotNull(model.invite)
+                    model.offerInvite("cortex://pair?url=https://127.0.0.1:${second.localPort}&code=ABCD-0123")
+                    model.pair(displayed)
+                    model.dismissInvite(displayed)
+                    check(!model.busy)
+                    check(model.invite?.origin?.port == second.localPort)
+                }
+                assertNoConnection(second)
+            }
+        }
+    }
+
+    private fun restoresOnlyAnEncryptedPendingInvite() = onMain {
+        val application = targetContext.applicationContext as Application
+        val link = "cortex://pair?url=https://office.example&code=0123-ABCD"
+        val state = SavedStateHandle()
+        val model = CortexModel(application, state)
+        model.offerInvite(link)
+        val snapshot = state.keys().associateWith { state.get<String>(it) }
+        check(snapshot.size == 1)
+        check(snapshot.values.none { it == null || it.contains("office.example") || it.contains("0123-ABCD") })
+
+        val restoredState = SavedStateHandle(snapshot)
+        val restored = CortexModel(application, restoredState)
+        val invite = checkNotNull(restored.invite)
+        check(invite == PairingInvite.parse(link))
+        restored.dismissInvite(invite)
+        check(restoredState.keys().isEmpty())
+        check(CortexModel(application, restoredState).invite == null)
     }
 
     private fun decodesStoredEventsAndApprovalResults() {
@@ -102,5 +181,60 @@ class CortexTestRunner : Instrumentation() {
         check(event.label == "new.event")
         check(event.detail.contains("extra"))
         check(event.data.getJSONArray("extra").getInt(1) == 42)
+    }
+
+    private fun approvalJson() = JSONObject("""
+        {"id":"perm_0123456789ab","session_id":"ses_0123456789ab","title":"Write notes",
+         "tool":"write_file","input":{"path":"demo.txt"}}
+    """.trimIndent())
+
+    private fun distinguishesIdenticalRelativeApprovalsByTheirDirectory() {
+        val first = Approval.decode(approvalJson().put("cwd", "/work/one"))
+        val second = Approval.decode(approvalJson().put("cwd", "/work/two"))
+        check(first.input == second.input && first.title == second.title)
+        check(first.cwd == "/work/one" && second.cwd == "/work/two")
+    }
+
+    private fun refusesDecisionsTheApprovalDoesNotOffer() {
+        val ordinary = Approval.decode(approvalJson())
+        check(ordinary.offers("allow") && ordinary.offers("deny") && !ordinary.offers("allow_session"))
+
+        val denyOnly = Approval.decode(approvalJson().put("decisions", JSONArray(listOf("deny"))))
+        check(!denyOnly.offers("allow") && denyOnly.offers("deny"))
+        val empty = Approval.decode(approvalJson().put("decisions", JSONArray()))
+        check(!empty.offers("allow") && !empty.offers("deny"))
+
+        loopback().use { socket ->
+            val origin = URI("https://127.0.0.1:${socket.localPort}")
+            val client = HostClient(Credential(origin, "A".repeat(43), setOf("approve")))
+            val refused = runCatching { client.decide(denyOnly, "allow") }.exceptionOrNull()
+            check(refused is HostFailure && refused.message == "This approval does not offer that decision.")
+            assertNoConnection(socket)
+        }
+    }
+
+    private fun capsHostResponseBytesBeforeDecoding() {
+        check("éé".toByteArray().inputStream().readHostText(maxBytes = 4) == "éé")
+        val oversized = ByteArray(20).inputStream()
+        check(runCatching { oversized.readHostText(maxBytes = 4) }.exceptionOrNull() is HostResponseTooLarge)
+        check(oversized.available() == 15)
+    }
+
+    private fun retainsBoundedRecentEventsAndPagesOlderEvents() {
+        val opened = EventTimeline.startingAt(350)
+        check(opened.after == 250L)
+        fun page(range: LongRange) = EventPage(range.map { EventRow(it, "Event", "") }, true)
+        val timeline = opened.append(page(251L..350L)).append(page(351L..360L))
+        check(timeline.recent.map(EventRow::sequence) == (261L..360L).toList())
+        check(timeline.after == 360L)
+
+        val older = page(201L..300L).endingAt(260)
+        check(older.rows.map(EventRow::sequence) == (201L..260L).toList())
+        check(!older.mayHaveMore)
+        check(page(1L..100L).endingAt(260).mayHaveMore)
+
+        val detail = "x".repeat(20_000)
+        val row = EventRow(HostEvent(361, "message.completed", JSONObject().put("text", detail)))
+        check(row.detail.length < detail.length && row.detail.endsWith("[Preview shortened]"))
     }
 }

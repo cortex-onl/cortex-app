@@ -1,13 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- LAN pairings can use HTTP. The pairing dialog shows the origin and asks before connecting. -->
     <application
         android:allowBackup="false"
         android:icon="@drawable/ic_cortex"
         android:label="Cortex"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
-        android:usesCleartextTraffic="true">
+        android:usesCleartextTraffic="false">
         <activity
             android:name=".MainActivity"
             android:exported="true"

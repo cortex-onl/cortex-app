@@ -180,9 +180,9 @@ The host accepts browser push endpoints from Apple, Google, Mozilla and Microsof
 
 ## Android
 
-Open your Cortex host over HTTPS in Chrome on Android, then use Chrome’s install option to open Cortex as a standalone web app. <!-- claim:C150 --> To receive approval notifications, open the installed app and follow the [notification setup](#notifications). <!-- claim:C171 -->
+Open your Cortex host over HTTPS in Chrome on Android, then use Chrome’s install option to open Cortex as a standalone web app. <!-- claim:C150 --> In the installed app, approval notifications require Web Push and Web Locks support, opt-in and notification permission. <!-- claim:C171 --> See [notification setup](#notifications). <!-- claim:C171 -->
 
-The native Android source and its pairing and event decoding tests are in `apps/android`. <!-- claim:C151 --> Its screens cover sessions, events, approvals and changes. <!-- claim:C151 --> Open the host’s phone pairing link from a QR scanner that supports app links, or paste it into Cortex. <!-- claim:C151 --> The client encrypts the device token with an Android Keystore key before saving it. <!-- claim:C151 -->
+The native Android source and its pairing and event decoding tests are in `apps/android`. <!-- claim:C151 --> Its screens cover sessions, event previews, approvals and changes. <!-- claim:C151 --> The native Android app requires an HTTPS host. <!-- claim:C151 --> Open the host’s phone pairing link from a QR scanner that opens `cortex://` links, or paste it into Cortex. <!-- claim:C151 --> The client encrypts the device token with an Android Keystore key before saving it. <!-- claim:C151 -->
 
 ## The iPhone app
 

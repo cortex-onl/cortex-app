@@ -1422,6 +1422,7 @@ async function boot(message, retryCleanup = false) {
   });
   if (!demo && onThisHost()) {
     const token = state.token;
+    const worker = registerWorker();
     import('./push-settings.js').then(({ pushSettings }) => {
       notificationSettings = pushSettings({
         h, token, worker, api: (method, path, body, credential = token) => api(method, path, body, credential, { url: localOrigin }),
@@ -1429,7 +1430,7 @@ async function boot(message, retryCleanup = false) {
       });
       renderSide();
     }).catch(toast);
-  }
+  } else if (!demo) registerWorker();
 }
 
 async function cleanNotifications(keepToken, commit) {
@@ -1491,9 +1492,15 @@ addEventListener('storage', (event) => {
   else if (event.key === pairingsKey && event.newValue !== JSON.stringify(pairings)) location.reload();
   else if (event.key === 'cortex.token' && onThisHost() && event.newValue !== state.token) location.reload();
 });
-// Register the installable shell even on the connect screen. The replay uses this script too.
-const worker = !demo && window.isSecureContext
-  ? navigator.serviceWorker?.register('/sw.js', { type: 'module' })
-  : undefined;
-worker?.catch(() => {});
+let worker;
+function registerWorker(beforeConnect = false) {
+  if (window.CORTEX_DEMO || !window.isSecureContext) return;
+  if (beforeConnect && navigator.userAgentData?.platform !== 'Android' && !/\bAndroid\b/.test(navigator.userAgent || '')) return;
+  worker ??= navigator.serviceWorker?.register('/sw.js', { type: 'module' });
+  worker?.catch(() => {});
+  return worker;
+}
+
+// Android needs the installable shell on the connect screen. Other browsers wait for boot.
+registerWorker(true);
 open();

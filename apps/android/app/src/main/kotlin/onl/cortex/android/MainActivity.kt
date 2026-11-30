@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         receive(intent)
     }
 
@@ -85,6 +86,7 @@ private fun CortexScreen(model: CortexModel) {
             when {
                 pairing -> model.showPairingForm(false)
                 model.showingChanges -> model.closeChanges()
+                model.showingHistory -> model.closeHistory()
                 else -> model.openSession(null)
             }
         }
@@ -113,24 +115,22 @@ private fun CortexScreen(model: CortexModel) {
     }
 
     model.invite?.let { invite ->
-        val http = invite.origin.scheme == "http"
         AlertDialog(
-            onDismissRequest = model::dismissInvite,
+            onDismissRequest = { model.dismissInvite(invite) },
             title = { Text("Pair this device?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(invite.origin.toASCIIString())
-                    if (http) Text("This address uses unencrypted HTTP. Continue only on a private network you trust.")
                     model.actionProblem?.let { Problem(it) }
                 }
             },
             confirmButton = {
-                TextButton(onClick = model::pair, enabled = !model.busy) {
-                    Text(if (http) "Pair over HTTP" else "Pair")
+                TextButton(onClick = { model.pair(invite) }, enabled = !model.busy) {
+                    Text("Pair")
                 }
             },
             dismissButton = {
-                TextButton(onClick = model::dismissInvite, enabled = !model.busy) { Text("Cancel") }
+                TextButton(onClick = { model.dismissInvite(invite) }, enabled = !model.busy) { Text("Cancel") }
             },
         )
     }
@@ -150,7 +150,7 @@ private fun Problem(message: String) {
 @Composable
 private fun PairingForm(model: CortexModel) {
     var link by remember { mutableStateOf("") }
-    Text("Scan the host's pairing QR with your phone's camera, or paste the phone link below.")
+    Text("Open the host’s pairing QR with a scanner that opens Cortex links, or paste the phone link below.")
     OutlinedTextField(
         value = link,
         onValueChange = { link = it.take(2048) },
@@ -203,29 +203,51 @@ private fun SessionView(model: CortexModel) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(approval.title, style = MaterialTheme.typography.titleMedium)
                     Text(approval.tool, style = MaterialTheme.typography.bodySmall)
+                    if (approval.cwd != null) {
+                        Text("Working directory", style = MaterialTheme.typography.bodySmall)
+                        Text(approval.cwd, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    }
                     if (approval.input.isNotEmpty()) {
                         Text(approval.input, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
                     }
-                    if (canApprove) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { model.decide(approval, true) }, enabled = !model.busy) { Text("Allow") }
-                            TextButton(onClick = { model.decide(approval, false) }, enabled = !model.busy) { Text("Deny") }
-                        }
-                    } else {
+                    if (!canApprove) {
                         Text("This device needs the approve scope to answer.")
+                    } else if (!approval.offers("allow") && !approval.offers("deny")) {
+                        Text("No supported decision is available on Android.")
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (approval.offers("allow")) {
+                                Button(onClick = { model.decide(approval, "allow") }, enabled = !model.busy) { Text("Allow") }
+                            }
+                            if (approval.offers("deny")) {
+                                TextButton(onClick = { model.decide(approval, "deny") }, enabled = !model.busy) { Text("Deny") }
+                            }
+                        }
                     }
                 }
             }
         }
-        item { Text("Events", style = MaterialTheme.typography.titleMedium) }
-        if (model.events.isEmpty() && model.readProblem == null) item { Text("Waiting for events…") }
-        items(model.events.asReversed(), key = HostEvent::sequence) { event ->
+        item {
+            Text(if (model.showingHistory) "Older events" else "Events", style = MaterialTheme.typography.titleMedium)
+            if (model.showingHistory) {
+                TextButton(onClick = model::closeHistory, enabled = !model.busy) { Text("Recent events") }
+            } else if (model.hasOlderEvents) {
+                TextButton(onClick = model::openHistory, enabled = !model.busy) { Text("Browse from first event") }
+            }
+        }
+        if (model.events.isEmpty() && model.readProblem == null) item {
+            Text(if (model.showingHistory) "No older events on this page." else "Waiting for events…")
+        }
+        items(model.events, key = EventRow::sequence) { event ->
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(event.label, style = MaterialTheme.typography.titleSmall)
                 val detail = event.detail
                 if (detail.isNotEmpty()) Text(detail)
                 HorizontalDivider()
             }
+        }
+        if (model.hasMoreHistory) item {
+            TextButton(onClick = model::openHistory, enabled = !model.busy) { Text("Next page") }
         }
     }
 }

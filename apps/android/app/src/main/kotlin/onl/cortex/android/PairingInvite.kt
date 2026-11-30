@@ -38,7 +38,7 @@ internal data class PairingInvite(val origin: URI, val code: String) {
             } catch (_: URISyntaxException) {
                 return null
             }
-            if (uri.scheme !in listOf("https", "http") || uri.host == null ||
+            if (uri.scheme != "https" || uri.host == null ||
                 uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null ||
                 uri.rawPath !in listOf("", "/") || (uri.port != -1 && uri.port !in 1..65535)
             ) return null
