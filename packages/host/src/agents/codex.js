@@ -1,8 +1,8 @@
-// OpenAI Codex, driven through `codex exec --json` on the person's machine under their login.
-// exec cannot route an approval to a person, so the three modes map to Codex's own sandbox:
-// ask = read-only, edits = workspace-write, full = danger-full-access.
+// Codex uses its app server when available. The exec transport also serves Codex on Ollama.
+import { execFile } from 'node:child_process';
 import { cliVersion, start } from './proc.js';
-import { onLines, clip } from '../util.js';
+import { CodexAppServerRun } from './codex-app-server.js';
+import { onLines, clip, which } from '../util.js';
 
 const SANDBOX = { ask: 'read-only', edits: 'workspace-write', full: 'danger-full-access' };
 
@@ -70,11 +70,62 @@ class CodexRun {
 }
 
 const approvals = 'Codex runs in its own sandbox: ask is read-only, edits may write inside the folder, full is unrestricted.';
-export const codex = {
-  id: 'codex', label: 'Codex', vendor: 'OpenAI', runs: 'frontier', transport: 'codex exec --json', approvals,
-  async detect(cfg = {}) { return cliVersion(cfg.command || 'codex'); },
-  create: (session, io, cfg) => new CodexRun(session, io, cfg, []),
+const execTransport = { transport: 'codex exec --json', approvals };
+const appTransport = {
+  transport: 'codex app-server (stdio)',
+  approvals: 'Cortex relays Codex approval requests. Ask starts read-only. Edits auto-allows eligible in-folder patches. Codex can run trusted commands without asking in either mode. Full runs unrestricted without approval.',
 };
+const probes = new WeakMap();
+const defaultConfig = {};
+const probeKey = (cfg) => cfg.command || cfg.env ? cfg : defaultConfig;
+
+function appServerArgs(cfg, path = which(cfg.command || 'codex')) {
+  if (!path) return Promise.resolve(null);
+  const key = probeKey(cfg);
+  const cached = probes.get(key);
+  if (cached?.path === path) return cached.result;
+  const result = new Promise((resolve) => {
+    execFile(path, ['app-server', '--help'], { timeout: 8000, env: { ...process.env, ...cfg.env } }, (err, stdout) => {
+      if (err || !/^\s*Usage:.*\bapp-server\b/m.test(stdout)) resolve(null);
+      else resolve(/^\s+--listen\b/m.test(stdout) ? ['--listen', 'stdio://'] : []);
+    });
+  });
+  probes.set(key, { path, result });
+  return result;
+}
+
+export const codex = {
+  id: 'codex', label: 'Codex', vendor: 'OpenAI', runs: 'frontier', ...execTransport,
+  async detect(cfg = {}) {
+    const found = await cliVersion(cfg.command || 'codex');
+    if (!found) return found;
+    // The transport this install will use; the registry lists it in place of the descriptor's default.
+    return { ...found, ...((await appServerArgs(cfg, found.path)) ? appTransport : execTransport) };
+  },
+  create(session, io, cfg = {}) {
+    let run, cancelled = false;
+    return {
+      async prompt(text) {
+        if (!run) {
+          cancelled = false;
+          const args = await appServerArgs(cfg);
+          if (cancelled) return { stop_reason: 'cancelled' };
+          run = args ? new CodexAppServerRun(session, io, cfg, args) : new CodexRun(session, io, cfg, []);
+        }
+        return run.prompt(text);
+      },
+      interrupt() {
+        cancelled = true;
+        run?.interrupt();
+      },
+      close() {
+        cancelled = true;
+        run?.close();
+      },
+    };
+  },
+};
+
 /** Run Codex with its Ollama provider selected. */
 export const codexLocal = {
   id: 'codex-local', label: 'Codex on a local model', vendor: 'OpenAI harness, your model', runs: 'local', transport: 'codex exec --json --oss', approvals,

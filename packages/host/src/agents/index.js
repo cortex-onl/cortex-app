@@ -42,13 +42,15 @@ let pending = null;
 export function detectAgents(adapters, config = {}, { fresh = false } = {}) {
   const mine = cache && cache.adapters === adapters ? cache : null;
   const stale = !mine || Date.now() - mine.at >= 30_000;
-  if ((stale || fresh) && !pending) {
-    pending = scan(adapters, config)
+  // A scan belongs to one host's adapters; another host in the same process never receives it.
+  if ((stale || fresh) && pending?.adapters !== adapters) {
+    const run = scan(adapters, config)
       .then((list) => { cache = { at: Date.now(), list, adapters }; return list; })
-      .finally(() => { pending = null; });
-    pending.catch(() => {});
+      .finally(() => { if (pending?.run === run) pending = null; });
+    run.catch(() => {});
+    pending = { adapters, run };
   }
-  return mine && !fresh ? Promise.resolve(mine.list) : pending;
+  return mine && !fresh ? Promise.resolve(mine.list) : pending.run;
 }
 
 async function scan(adapters, config) {
@@ -57,7 +59,8 @@ async function scan(adapters, config) {
     try { found = await a.detect(config.agents?.[a.id] || {}); } catch { /* treated as not available */ }
     if (found?.ok === false) found = null;
     return {
-      id: a.id, label: a.label, vendor: a.vendor, runs: a.runs, transport: a.transport, approvals: a.approvals,
+      id: a.id, label: a.label, vendor: a.vendor, runs: a.runs,
+      transport: found?.transport || a.transport, approvals: found?.approvals || a.approvals,
       // run: this project has started it and spoken its protocol on a real machine.
       // registry: the start command comes from the public ACP registry and has not been run here yet.
       support: a.support || 'run',
