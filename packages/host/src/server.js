@@ -2,7 +2,6 @@
 import { createServer } from 'node:http';
 import { readFileSync, existsSync, mkdirSync, chmodSync, writeFileSync } from 'node:fs';
 import { join, extname, normalize } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { Store } from './store.js';
 import { Hub } from './hub.js';
@@ -10,10 +9,9 @@ import { Devices, requireScope } from './devices.js';
 import { createPush } from './push.js';
 import { buildAdapters, detectAgents } from './agents/index.js';
 import { OPS, bindOps, isPairingClaim } from './ops.js';
-import { llmsTxt, openapi } from './docs.js';
+import { hostGuide, hostOpenapi, readWebAsset } from './assets.js';
 import { ApiError, validate } from './util.js';
 
-const WEB = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'web');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.json': 'application/json' };
 const SECURITY = {
   'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY',
@@ -137,10 +135,10 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
 
   function serveStatic(res, pathname) {
     const rel = pathname === '/' ? 'index.html' : normalize(pathname).replace(/^[/\\]+/, '');
-    const file = join(WEB, rel);
-    if (!file.startsWith(WEB) || !existsSync(file)) return false;
-    res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache', ...SECURITY });
-    res.end(readFileSync(file));
+    const content = readWebAsset(rel);
+    if (content === null) return false;
+    res.writeHead(200, { 'content-type': TYPES[extname(rel)] || 'application/octet-stream', 'cache-control': 'no-cache', ...SECURITY });
+    res.end(content);
     return true;
   }
 
@@ -154,8 +152,8 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
       const url = new URL(req.url, `http://${host}`);
       const pathname = url.pathname.replace(/\/+$/, '') || '/';
       const base = `http://${host}`;
-      if (req.method === 'GET' && pathname === '/llms.txt') { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', ...SECURITY }); return res.end(llmsTxt(base)); }
-      if (req.method === 'GET' && pathname === '/openapi.json') return json(res, 200, openapi());
+      if (req.method === 'GET' && pathname === '/llms.txt') { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', ...SECURITY }); return res.end(hostGuide(base)); }
+      if (req.method === 'GET' && pathname === '/openapi.json') return json(res, 200, hostOpenapi());
       if (!pathname.startsWith('/v1')) {
         if (req.method === 'GET' && serveStatic(res, pathname)) return;
         throw new ApiError(404, 'not_found', `Nothing is served at ${pathname}.`, 'The API is under /v1. Read /llms.txt for the list of operations.');

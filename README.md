@@ -12,6 +12,25 @@ Cortex starts supported coding CLIs with their existing login and can run a buil
 
 The screenshots show sessions from the demo repository. <!-- claim:C38 --> The browser replay plays saved events from the demo session. <!-- claim:C5 --> No agent runs and nothing is sent. <!-- claim:C5 --> If you press Deny the replay stops. <!-- claim:C5 --> That branch is not in the recording. <!-- claim:C5 -->
 
+## Install
+
+From a source checkout with Node.js 22 or later, start the host directly. <!-- claim:C33 -->
+
+```sh
+node packages/host/src/cli.js serve
+```
+
+To build the packaged host locally, use Node.js 26 or later with `node --build-sea` and npm. <!-- claim:C160 --> The build writes a single executable for the build machine’s platform and architecture and an npm tarball to `dist/`. <!-- claim:C160 --> The executable includes the browser client, host guide and OpenAPI document. <!-- claim:C160 -->
+
+```sh
+node scripts/package.mjs
+# Example for a Linux x64 build
+sh scripts/install.sh ./dist/cortex-host-linux-x64
+cortex-host serve
+```
+
+The installer accepts a local file or an HTTP or HTTPS URL and uses curl for URLs. <!-- claim:C161 --> It installs to `$HOME/.local/bin` by default or `$CORTEX_PREFIX/bin` if a prefix is set. <!-- claim:C161 --> Set `CORTEX_SHA256` to the expected SHA-256 digest to verify the file before installing it. <!-- claim:C161 -->
+
 ## Paste this to your agent
 
 Give this block to a coding agent already open in this folder. <!-- claim:C40 -->
@@ -183,7 +202,7 @@ The default scopes let the device view sessions and answer approvals. <!-- claim
 
 ## Current limits
 
-The source checkout is the current distribution. <!-- claim:C17 --> There is no packaged install or desktop app, and the Android app is source that has not been built here yet. <!-- claim:C17 -->
+The source checkout is the current distribution. <!-- claim:C17 --> There is no published download or desktop app. <!-- claim:C17 --> A single host executable and an npm tarball can be built locally (see Install). <!-- claim:C160 --> The Android app is source that has not been built here yet. <!-- claim:C17 -->
 
 [Read the scorecard](docs/SUPERIORITY.md).
 
