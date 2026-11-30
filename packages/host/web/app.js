@@ -56,7 +56,7 @@ function savePairing(pairing) {
 function localPairing(token) {
   return { name: pairings.find(({ url }) => url === localOrigin)?.name || location.host || 'This host', url: localOrigin, token };
 }
-if (!demo && location.hash.startsWith('#token=')) {
+if (!demo && !('indexedDB' in window) && location.hash.startsWith('#token=')) {
   try {
     const token = decodeURIComponent(location.hash.slice(7));
     if (token) savePairing(localPairing(token));
@@ -64,6 +64,15 @@ if (!demo && location.hash.startsWith('#token=')) {
   history.replaceState(null, '', location.pathname);
 }
 const state = { token: demo ? 'recording' : active?.token || '', info: null, agents: [], sessions: [], permissions: [], online: true, timeline: null };
+let tabAlerts = store.get('cortex.alerts') === 'on';
+function rememberPairing(pairing) {
+  if (pairing.token !== state.token || pairing.url !== active?.url) {
+    tabAlerts = false;
+    store.set('cortex.alerts', '');
+  }
+  savePairing(pairing);
+  state.token = pairing.token;
+}
 const theme = store.get('cortex.theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
 document.documentElement.dataset.theme = theme;
 
@@ -353,9 +362,9 @@ function renderSide() {
     h('header', { class: 'bar' },
       h('h1', null, 'Cortex', h('span', { class: 'sub' }, state.online ? `${state.info?.machine || 'this host'} · ${state.info?.agents_ready?.length || 0} agents detected` : 'Reconnecting to the host…')),
       h('button', { class: 'btn quiet', 'aria-label': 'Switch between light and dark', onclick: () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; store.set('cortex.theme', t); } }, 'Theme'),
-      !window.CORTEX_DEMO && 'Notification' in window && window.Notification.permission === 'default' &&
+      !window.CORTEX_DEMO && 'Notification' in window && window.Notification.permission !== 'denied' &&
         h('button', { class: 'btn quiet', title: 'Tell me when an agent needs an answer and this tab is hidden',
-          onclick: () => window.Notification.requestPermission().then(renderSide).catch(toast) }, 'Alerts'),
+          'aria-pressed': String(tabAlerts), onclick: toggleTabAlerts }, 'Alerts'),
       h('button', { class: 'btn primary', title: 'New session (n)', onclick: () => { location.hash = '#/new'; } }, 'New')),
     h('div', { class: 'scroll' },
       notificationSettings,
@@ -1143,13 +1152,18 @@ async function addPairing(link, name) {
 }
 
 async function acceptPairing(pairing) {
-  const resetLocal = pairing.url === localOrigin && 'indexedDB' in window && store.get('cortex.token') !== pairing.token;
-  // Save the one-time result before accessing the worker's separate storage.
-  savePairing(pairing);
-  state.token = pairing.token;
-  if (resetLocal) {
-    const { resetPushSettings } = await import('./push-settings.js');
-    await resetPushSettings(pairing.token, () => (store.get('cortex.token') ?? state.token) === pairing.token);
+  const commit = () => rememberPairing(pairing);
+  if (pairing.url !== localOrigin || (store.get('cortex.token') ?? '') === pairing.token) {
+    commit();
+    return;
+  }
+  // Commit the one-time result inside notification cleanup, and keep it if cleanup throws.
+  try {
+    const issue = await cleanNotifications(pairing.token, commit);
+    if (issue) throw issue;
+  } catch (err) {
+    if ((store.get('cortex.token') ?? state.token) !== pairing.token) commit();
+    throw err;
   }
 }
 
@@ -1235,6 +1249,18 @@ function renderDevices(adminOnly = false) {
   main.replaceChildren(h('header', { class: 'bar' },
     adminOnly ? h('a', { class: 'btn quiet', href: '#/hosts' }, 'Hosts')
       : h('a', { class: 'btn quiet', href: '#/' }, 'Back'),
+    adminOnly && onThisHost() && h('button', { class: 'btn quiet', onclick: async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await cleanNotifications('', (failure) => {
+          if (failure) throw failure;
+          rememberPairing(localPairing(''));
+        });
+        location.reload();
+      } catch (err) { toast(err); }
+      finally { button.disabled = false; }
+    } }, 'Switch token'),
     h('h1', null, 'Devices'),
     adminOnly && limitedView?.terminal && h('a', { class: 'btn quiet terminal-link', href: '#/terminal' }, 'Terminal')),
   h('div', { class: 'scroll' }, form, result, items));
@@ -1300,33 +1326,56 @@ function refresh() {
   return refreshing;
 }
 
-function askToken(message) {
+function askToken(message, retryCleanup = false) {
   const input = h('input', { type: 'text', name: 'token', required: true, autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', 'aria-label': 'Host token' });
   $app.replaceChildren(h('form', { class: 'form scroll', onsubmit: async (e) => {
     e.preventDefault();
-    try { await acceptPairing(localPairing(input.value.trim())); switchHost(localOrigin); }
-    catch (err) { askToken(err.message); }
+    const next = input.value.trim();
+    try {
+      await acceptPairing(localPairing(next));
+      switchHost(localOrigin);
+    } catch (err) {
+      askToken(err.message === 'IndexedDB unavailable' ? 'Pairing saved. Open notification settings to reconnect notifications.' : err.message, err.message !== 'IndexedDB unavailable');
+    }
   } },
     h('div', { class: 'empty' }, h('h2', null, 'Connect to this host'), h('p', null, message || 'Paste the host token. From a checkout on the host machine, run `node packages/host/src/cli.js url` and open the address it prints. When the package bin is on PATH, that command is `cortex-host url`.')),
     h('label', null, 'Host token', input), h('button', { class: 'btn primary', type: 'submit' }, 'Connect'),
+    retryCleanup && h('button', { class: 'btn', type: 'button', onclick: async (event) => {
+      event.currentTarget.disabled = true;
+      try {
+        const issue = await cleanNotifications('');
+        askToken(issue?.message, Boolean(issue));
+      } catch (err) { askToken(err.message, true); }
+    } }, 'Retry notification cleanup'),
     h('a', { class: 'btn quiet', href: '#/hosts' }, 'Hosts')));
 }
 
+async function toggleTabAlerts() {
+  try {
+    tabAlerts = !tabAlerts && (window.Notification.permission === 'granted' ||
+      await window.Notification.requestPermission() === 'granted');
+    store.set('cortex.alerts', tabAlerts ? 'on' : '');
+    renderSide();
+  } catch (err) { toast(err); }
+}
+
 async function alertInHiddenTab(title) {
-  if (window.CORTEX_DEMO || !document.hidden || !('Notification' in window) || window.Notification.permission !== 'granted') return;
+  if (demo || !tabAlerts || !document.hidden || !('Notification' in window) || window.Notification.permission !== 'granted') return;
+  const token = state.token;
   if (onThisHost()) {
     try {
       const { pushActive } = await import('./push-settings.js');
-      if (await pushActive(state.token)) return;
-    } catch { /* Keep tab alerts working when the push settings are unavailable. */ }
+      if (await pushActive(token, (method, path) => api(method, path, undefined, token, { signal: globalThis.AbortSignal?.timeout?.(2000) }))) return;
+    } catch { /* Keep explicitly enabled tab alerts working when the push settings are unavailable. */ }
   }
-  if (!document.hidden) return;
+  if (!tabAlerts || !document.hidden || state.token !== token || (onThisHost() && (store.get('cortex.token') ?? token) !== token)) return;
   try { new window.Notification('An agent needs you', { body: title }); } catch { /* Some browsers permit only worker notifications. */ }
 }
 
-async function boot(message) {
-  if (!state.token) return route().name === 'hosts' ? renderHosts() : askToken(message);
-  try { state.info = await api('GET', '/v1', undefined, state.token); }
+async function boot(message, retryCleanup = false) {
+  if (!state.token) return route().name === 'hosts' ? renderHosts() : askToken(message, retryCleanup);
+  const options = onThisHost() ? { signal: globalThis.AbortSignal?.timeout(3000) } : undefined;
+  try { state.info = await api('GET', '/v1', undefined, state.token, options); }
   catch (err) {
     if (err.status === 403 && !demo) {
       const can = (path) => api('GET', path, undefined, state.token, { signal: globalThis.AbortSignal?.timeout(3000) }).then(() => true, () => false);
@@ -1340,7 +1389,7 @@ async function boot(message) {
       }
     }
     if (route().name === 'hosts') return renderHosts();
-    return askToken(err.status === 401 ? 'That token was not accepted. Ask for a new pairing link or paste the owner token from `cortex-host token`.' : `${err.message} ${err.fix || ''}`);
+    return askToken(err.status === 401 ? 'That token was not accepted. Ask for a new pairing link or paste the owner token from `cortex-host token`.' : `${err.message} ${err.fix || ''}`, retryCleanup);
   }
   if (!onThisHost() && !new URLSearchParams(location.search).has('host')) {
     history.replaceState(null, '', location.pathname + '?host=' + encodeURIComponent(active.url) + location.hash);
@@ -1372,25 +1421,55 @@ async function boot(message) {
     const token = state.token;
     import('./push-settings.js').then(({ pushSettings }) => {
       notificationSettings = pushSettings({
-        h, token, worker, api: (method, path, body) => api(method, path, body, token, { url: localOrigin }),
+        h, token, worker, api: (method, path, body, credential = token) => api(method, path, body, credential, { url: localOrigin }),
         isCurrent: () => onThisHost() && (store.get('cortex.token') ?? state.token) === token,
       });
       renderSide();
     }).catch(toast);
   }
 }
-async function open() {
-  if (!window.CORTEX_DEMO && location.hash.startsWith('#pair=')) {
-    const fragment = location.hash.slice(6);
-    history.replaceState(null, '', location.pathname + location.search);
-    try {
-      const { token } = await api('POST', '/v1/pair', { code: decodeURIComponent(fragment) }, '', { url: localOrigin });
-      try { await acceptPairing(localPairing(token)); }
-      catch { return boot('Pairing saved. Open notification settings to reconnect notifications.'); }
-      history.replaceState(null, '', location.pathname);
-    } catch (err) { return boot(`${err.message} ${err.fix || ''}`.trim()); }
+
+async function cleanNotifications(keepToken, commit) {
+  if (!('indexedDB' in window)) {
+    commit?.();
+    return;
   }
-  return boot();
+  const localToken = () => store.get('cortex.token') ?? (onThisHost() ? state.token : '');
+  const expected = localToken();
+  const isCurrent = () => localToken() === expected;
+  const { resetPushSettings } = await import('./push-settings.js');
+  let committed = false;
+  const issue = await resetPushSettings({
+    api: (method, path, body, credential) => api(method, path, body, credential, { url: localOrigin }),
+    keepToken, currentToken: expected, isCurrent, onClean: (failure) => {
+      commit?.(failure);
+      committed = Boolean(commit);
+    },
+  });
+  if (!committed && !isCurrent()) throw new Error('The host token changed in another window. Reload and try again.');
+  return issue;
+}
+
+async function open() {
+  if (demo) return boot();
+  let issue, message;
+  const fragment = location.hash;
+  try {
+    if (fragment.startsWith('#pair=') || fragment.startsWith('#token=')) {
+      history.replaceState(null, '', location.pathname + location.search);
+      const next = fragment.startsWith('#pair=')
+        ? (await api('POST', '/v1/pair', { code: decodeURIComponent(fragment.slice(6)) }, '', { url: localOrigin })).token
+        : decodeURIComponent(fragment.slice(7));
+      if (next) {
+        try { await acceptPairing(localPairing(next)); }
+        catch { return boot('Pairing saved. Open notification settings to reconnect notifications.', true); }
+        history.replaceState(null, '', location.pathname);
+      }
+    } else if (onThisHost()) {
+      issue = await cleanNotifications(state.token);
+    }
+  } catch (err) { message = [err.message, err.fix].filter(Boolean).join(' '); }
+  return boot(issue?.message || message, Boolean(issue));
 }
 
 addEventListener('hashchange', () => {
@@ -1401,12 +1480,16 @@ addEventListener('hashchange', () => {
 });
 addEventListener('storage', (event) => {
   if (demo) return;
+  if (event.key === 'cortex.alerts') {
+    tabAlerts = event.newValue === 'on';
+    renderSide();
+  }
   if (event.key === activeKey && event.newValue !== active?.url && route().name === 'home' && !location.search) location.reload();
   else if (event.key === pairingsKey && event.newValue !== JSON.stringify(pairings)) location.reload();
   else if (event.key === 'cortex.token' && onThisHost() && event.newValue !== state.token) location.reload();
 });
 // Register the installable shell even on the connect screen. The replay uses this script too.
-const worker = !window.CORTEX_DEMO && window.isSecureContext
+const worker = !demo && window.isSecureContext
   ? navigator.serviceWorker?.register('/sw.js', { type: 'module' })
   : undefined;
 worker?.catch(() => {});

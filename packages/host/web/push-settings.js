@@ -1,4 +1,4 @@
-import { pushEnabled, readPushState, writePushState } from './push-state.js';
+import { pushEnabled, readPushSettingsState, writePushState } from './push-state.js';
 
 function unavailable() {
   if (!window.isSecureContext) return 'Notifications need a secure connection. Open this host over HTTPS.';
@@ -18,31 +18,87 @@ const hex = (bytes) => Array.from(bytes, (byte) => byte.toString(16).padStart(2,
 const fingerprint = async (token) => hex(new Uint8Array(
   await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))));
 
-export async function pushActive(token) {
+const subscriptionsPath = '/v1/push/subscriptions';
+
+async function registered(api, id) {
+  const { subscriptions } = await api('GET', subscriptionsPath);
+  return subscriptions.some((sub) => sub.id === id);
+}
+
+export async function pushActive(token, api) {
   if (!window.isSecureContext || !('indexedDB' in window)) return false;
   try {
-    const state = await readPushState();
+    const state = await readPushSettingsState();
     if (!pushEnabled(state, token)) return false;
     const registration = await navigator.serviceWorker?.getRegistration('/');
     const subscription = await registration?.pushManager?.getSubscription();
-    return Boolean(subscription && (!state.endpoint || state.endpoint === subscription.endpoint));
+    return Boolean(subscription && (!state.endpoint || state.endpoint === subscription.endpoint)
+      && await registered(api, state.id));
   } catch { return false; }
 }
 
-export async function resetPushSettings(token, isCurrent) {
+async function removalState(saved, token) {
+  if (saved.phase === 'removing') {
+    // Older builds dropped the cleanup credential when turning off in the same login.
+    if (saved.id && token && (!('cleanupToken' in saved) || (saved.legacy && saved.cleanupToken !== token))) {
+      return { ...saved, cleanupToken: token, legacy: true };
+    }
+    return saved;
+  }
+  const cleanupToken = saved.token ?? saved.cleanupToken ??
+    (saved.phase === 'enabling' && token && saved.credential === await fingerprint(token) ? token : undefined);
+  return { phase: 'removing', id: saved.id, endpoint: saved.endpoint, cleanupToken };
+}
+
+async function finishRemoval(saved, getManager, save, api) {
+  let failure;
+  if (saved.id) {
+    try {
+      if (!saved.cleanupToken) throw new Error('The previous notification credential is unavailable.');
+      const oldApi = (method, path) => api(method, path, undefined, saved.cleanupToken);
+      const { removed } = await oldApi('DELETE', subscriptionPath(saved.id));
+      // A repeated DELETE may follow a lost success response or host-side expiration.
+      if (removed !== true && (removed !== false || saved.legacy || await registered(oldApi, saved.id))) {
+        throw new Error('The host did not confirm notification removal.');
+      }
+      await save({ phase: 'removing', endpoint: saved.endpoint });
+    } catch (err) { failure = err; }
+  }
+  try {
+    const manager = await getManager();
+    const subscription = await manager?.getSubscription();
+    if (subscription && (!saved.endpoint || subscription.endpoint === saved.endpoint)) {
+      if (await subscription.unsubscribe() === false &&
+          (await manager.getSubscription())?.endpoint === subscription.endpoint) {
+        throw new Error('The browser did not remove its notification subscription.');
+      }
+    }
+  } catch (err) { failure ??= err; }
+  if (failure) {
+    throw new Error('Could not finish turning off notifications. Reconnect to the host and try again.',
+      { cause: failure });
+  }
+  await save(null);
+}
+
+export async function resetPushSettings({ api, keepToken, currentToken, isCurrent, onClean = () => {} }) {
   const reset = async () => {
     if (!isCurrent()) return;
-    const saved = await readPushState();
-    if (!saved || saved.token === token) return;
-    if (saved.phase === 'enabling' && saved.credential === await fingerprint(token)) return;
-    await writePushState(null, isCurrent);
-    try {
-      const registration = await navigator.serviceWorker?.getRegistration('/');
-      const subscription = await registration?.pushManager.getSubscription();
-      if (isCurrent()) await subscription?.unsubscribe();
-    } catch { /* The worker credential is already cleared. */ }
+    let issue;
+    const saved = await readPushSettingsState();
+    if (saved && !(keepToken && (pushEnabled(saved, keepToken) ||
+        (saved.phase === 'enabling' && saved.credential === await fingerprint(keepToken))))) {
+      const removing = await removalState(saved, currentToken);
+      const save = (value) => writePushState(value, isCurrent);
+      await save(removing); // Disable worker actions before attempting either cleanup.
+      try {
+        await finishRemoval(removing, async () =>
+          (await navigator.serviceWorker?.getRegistration('/'))?.pushManager, save, api);
+      } catch (err) { issue = err; }
+    }
+    if (isCurrent()) onClean(issue); // Fence older settings windows before releasing the lock.
+    return issue;
   };
-  // Older browsers can still pair and clear state even if they cannot change push settings.
   return navigator.locks ? withSettingsLock(reset) : reset();
 }
 
@@ -61,7 +117,7 @@ export function pushSettings({ h, api, token, worker, isCurrent = () => true }) 
   const toggle = h('input', { type: 'checkbox', role: 'switch', onchange: change });
   const direct = h('input', { type: 'checkbox', onchange: changeApproval });
   const directLabel = h('label', null, direct, 'Allow from notifications without reviewing the action');
-  const retry = h('button', { class: 'btn', type: 'button', onclick: () => update(reconcile) }, 'Retry notification setup');
+  const retry = h('button', { class: 'btn', type: 'button', onclick: () => update(retrySetup) }, 'Retry notification setup');
   const cancel = h('button', { class: 'btn quiet', type: 'button', onclick: () => update(turnOff, true) }, 'Turn off notifications');
   box.append(h('label', null, toggle, 'Notify me when an approval is waiting'), status, directLabel, retry, cancel);
 
@@ -98,45 +154,36 @@ export function pushSettings({ h, api, token, worker, isCurrent = () => true }) 
   async function enable() {
     // Record the ID and consent before creating the browser subscription or contacting the host.
     const id = `push_${hex(crypto.getRandomValues(new Uint8Array(16)))}`;
-    await save({ phase: 'enabling', id, credential: await fingerprint(token) });
+    await save({ phase: 'enabling', id, credential: await fingerprint(token), cleanupToken: token });
     const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
+    await register(subscription);
+  }
+
+  async function register(subscription) {
     const { endpoint, keys } = subscription.toJSON();
+    const id = saved.id;
     await save({ ...saved, endpoint });
     try {
-      const registered = await api('POST', '/v1/push/subscriptions', { endpoint, keys, registration_id: id });
-      await save({ id: registered.id, endpoint, token });
+      const result = await api('POST', subscriptionsPath, { endpoint, keys, registration_id: id });
+      await save({ id: result.id, endpoint, token });
       verified = true;
     } catch (err) {
       if ([400, 401, 403, 409].includes(err.status) || err.code === 'bad_push_config') {
-        // The host refused before recording this enrollment.
         await save({ phase: 'removing', endpoint });
-        await finishRemoval(subscription);
+        await remove();
       }
       throw err;
     }
   }
 
-  async function finishRemoval(subscription) {
-    const { id, endpoint } = saved;
-    const operations = [];
-    if (id) operations.push(api('DELETE', subscriptionPath(id)));
-    if (subscription && (!endpoint || subscription.endpoint === endpoint)) {
-      operations.push(subscription.unsubscribe());
-    }
-    const results = await Promise.allSettled(operations);
-    const failure = results.find((result) => result.status === 'rejected');
-    if (failure) {
-      throw new Error('Could not finish turning off notifications. Reconnect to the host and try again.',
-        { cause: failure.reason });
-    }
-    await save(null);
+  async function remove() {
+    await finishRemoval(saved, () => registration.pushManager, save, api);
   }
 
   async function turnOff() {
-    const { id, endpoint } = saved;
-    await save({ phase: 'removing', id, endpoint });
+    await save(await removalState(saved, token));
     verified = false;
-    await finishRemoval(await registration.pushManager.getSubscription());
+    await remove();
     await prepareKey();
   }
 
@@ -145,19 +192,22 @@ export function pushSettings({ h, api, token, worker, isCurrent = () => true }) 
     verified = false;
     if ((saved?.token && saved.token !== token) ||
         (saved?.phase === 'enabling' && saved.credential !== await fingerprint(token))) {
-      // A different pairing cannot manage the previous credential's host row.
-      await save({ phase: 'removing', endpoint: subscription?.endpoint });
+      await save(await removalState(saved, token));
     }
 
     if (saved && !pushEnabled(saved, token) && saved.phase !== 'enabling') {
-      await finishRemoval(subscription);
+      const removing = await removalState(saved, token);
+      if (removing !== saved) await save(removing);
+      await remove();
       subscription = await registration.pushManager.getSubscription();
     }
 
     if (saved) {
-      const { subscriptions } = await api('GET', '/v1/push/subscriptions');
-      if (!subscriptions.some(({ id }) => id === saved.id) || !subscription ||
-          (saved.endpoint && saved.endpoint !== subscription.endpoint)) {
+      const browserMatches = subscription && (!saved.endpoint || saved.endpoint === subscription.endpoint);
+      const onHost = await registered(api, saved.id);
+      if (browserMatches && !onHost && saved.phase === 'enabling') {
+        problem = 'The host has not confirmed setup. Retry or turn off notifications.';
+      } else if (!browserMatches || !onHost) {
         await turnOff();
         problem = 'The browser or host subscription is gone. Turn notifications on to subscribe again.';
       } else {
@@ -169,11 +219,19 @@ export function pushSettings({ h, api, token, worker, isCurrent = () => true }) 
     }
 
     if (subscription) {
-      // There is no local consent to recover. Unsubscribe the browser without registering it.
       await save({ phase: 'removing', endpoint: subscription.endpoint });
-      await finishRemoval(subscription);
+      await remove();
     }
     await prepareKey();
+  }
+
+  async function retrySetup() {
+    await reconcile();
+    if (saved?.phase !== 'enabling') return;
+    const subscription = await registration.pushManager.getSubscription();
+    if (!subscription || (saved.endpoint && subscription.endpoint !== saved.endpoint)) return;
+    await register(subscription);
+    problem = '';
   }
 
   async function update(action, respectView = false) {
@@ -185,7 +243,7 @@ export function pushSettings({ h, api, token, worker, isCurrent = () => true }) 
     try {
       await withSettingsLock(async () => {
         if (!isCurrent()) return;
-        saved = await readPushState();
+        saved = await readPushSettingsState();
         if (respectView && JSON.stringify(expected) !== JSON.stringify(saved)) {
           await reconcile();
           return;

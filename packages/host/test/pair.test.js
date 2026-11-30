@@ -698,19 +698,21 @@ test('paired push uses the device token for worker approvals and stops at revoca
   const origin = `http://127.0.0.1:${pushService.address().port}`;
   const oldEndpoint = origin + '/previous';
   const endpoint = origin + '/paired';
-  const host = await setup(t, { extra_endpoints: [oldEndpoint, endpoint] });
+  const ownerEndpoint = origin + '/owner-current';
+  const host = await setup(t, { extra_endpoints: [oldEndpoint, endpoint, ownerEndpoint] });
   const ecdh = createECDH('prime256v1');
   const keys = { p256dh: ecdh.generateKeys().toString('base64url'), auth: randomBytes(16).toString('base64url') };
   const subscribe = (endpoint, auth) => host.ok('POST', '/v1/push/subscriptions', { endpoint, keys }, auth);
   const ownerRegistrationId = 'push_abcdef1234567890abcdef1234567890';
   const ownerSubscription = await host.ok('POST', '/v1/push/subscriptions', {
-    endpoint: oldEndpoint, keys, registration_id: ownerRegistrationId,
+    endpoint: ownerEndpoint, keys, registration_id: ownerRegistrationId,
   });
+  const previous = await subscribe(oldEndpoint);
   const owner = host.env.CORTEX_HOST_TOKEN;
 
   // Seed notification state from the owner app, then run the installed app and worker
   // with a shared IndexedDB stub and real requests to the host and loopback push service.
-  let workerState = { id: ownerSubscription.id, token: owner };
+  let workerState = { id: previous.id, token: owner };
   let unsubscribed = false;
   let current = { unsubscribe: async () => { current = undefined; unsubscribed = true; } };
   const registration = {
@@ -775,8 +777,12 @@ test('paired push uses the device token for worker approvals and stops at revoca
   assert.notEqual(token, owner);
   assert.equal(workerState, undefined);
   assert.ok(unsubscribed);
+  assert.deepEqual((await host.ok('GET', '/v1/push/subscriptions')).subscriptions, [ownerSubscription]);
+  const cleanup = view.requests.find(({ path }) => path === `/v1/push/subscriptions/${previous.id}`);
+  assert.equal(cleanup.request.method, 'DELETE');
+  assert.equal(cleanup.request.headers.authorization, `Bearer ${owner}`);
   const { writePushState } = await import('../web/push-state.js');
-  await assert.rejects(writePushState({ id: ownerSubscription.id, token: owner },
+  await assert.rejects(writePushState({ id: previous.id, token: owner },
     () => view.storage.get('cortex.token') === owner));
   assert.equal(workerState, undefined);
   await toggle.handlers.change();
@@ -792,7 +798,7 @@ test('paired push uses the device token for worker approvals and stops at revoca
   assert.deepEqual(pairedDevice.scopes, ['read', 'approve']);
   assert.deepEqual((await host.ok('GET', '/v1/push/subscriptions', undefined, paired)).subscriptions.map(({ id }) => id), [pairedSub]);
   assert.deepEqual(await host.ok('DELETE', `/v1/push/subscriptions/${ownerSubscription.id}`, undefined, paired), { removed: false });
-  assert.equal((await host.call('POST', '/v1/push/subscriptions', { endpoint: oldEndpoint, keys }, paired)).data.error.code, 'push_subscription_in_use');
+  assert.equal((await host.call('POST', '/v1/push/subscriptions', { endpoint: ownerEndpoint, keys }, paired)).data.error.code, 'push_subscription_in_use');
   const collision = await host.call('POST', '/v1/push/subscriptions', {
     endpoint, keys, registration_id: ownerRegistrationId,
   }, paired);
@@ -839,7 +845,7 @@ test('paired push uses the device token for worker approvals and stops at revoca
   assert.deepEqual((await host.ok('GET', '/v1/permissions')).permissions, []);
   // The positive approval notification must reach the paired endpoint before testing revocation.
   for (let i = 0; i < 100 && deliveries.length < 3; i++) await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.deepEqual(deliveries.slice(1).sort(), ['/paired', '/previous']);
+  assert.deepEqual(deliveries.slice(1).sort(), ['/owner-current', '/paired']);
 
   // The worker decision can return before the final session event reaches the live stream.
   assert.equal((await host.ok('GET', `/v1/sessions/${session.id}/wait?timeout_s=15`)).reason, 'turn_completed');
@@ -857,6 +863,6 @@ test('paired push uses the device token for worker approvals and stops at revoca
   const later = await host.ok('POST', '/v1/sessions', { agent: 'mock', cwd: host.project, prompt: 'edit again' });
   assert.equal((await host.ok('GET', `/v1/sessions/${later.id}/wait?timeout_s=15`)).reason, 'permission_requested');
   for (let i = 0; i < 100 && deliveries.length < 5; i++) await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.deepEqual(deliveries.slice(3), ['/previous', '/previous']);
+  assert.deepEqual(deliveries.slice(3), ['/owner-current', '/owner-current']);
   assert.deepEqual((await host.ok('GET', '/v1/push/subscriptions')).subscriptions.map(({ id }) => id), [ownerSubscription.id]);
 });

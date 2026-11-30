@@ -1,7 +1,7 @@
 import { ECDH } from 'node:crypto';
-import { closeSync, constants, fchmodSync, fstatSync, linkSync, mkdirSync, openSync,
-  readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, rmdirSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { pushDirectory, readPrivate, writePrivate } from './push-storage.js';
 import { ApiError, newId } from './util.js';
 import { encryptPush, generateVapidKey, loadVapidKey, vapidAuthorization } from './web-push.js';
 
@@ -13,10 +13,17 @@ const BROWSER_PUSH_HOSTS = [
   '*.notify.windows.com',
 ];
 
+const HOST_SUBSCRIPTIONS = 64;
+const CREDENTIAL_SUBSCRIPTIONS = 8;
+const CONCURRENT_SENDS = 4;
+const QUEUED_SENDS = 128;
+const TEST_INTERVAL_MS = 5000;
+
 function endpointUrl(value, extras) {
+  if (typeof value !== 'string' || value.length > 4096) return null;
   let url;
   try { url = new URL(value); } catch { return null; }
-  if (url.username || url.password || url.href.includes('#')) return null;
+  if (url.href.length > 4096 || url.username || url.password || url.href.includes('#')) return null;
   const extra = extras.has(url.href);
   if (extra && url.protocol === 'http:' && url.hostname === '127.0.0.1') return url;
   if (url.protocol !== 'https:') return null;
@@ -51,37 +58,9 @@ function subscriptionKeys(keys) {
   return { p256dh: keys.p256dh, auth: keys.auth };
 }
 
-function readPrivate(file, fallback) {
-  if (!constants.O_NOFOLLOW || !constants.O_NONBLOCK) throw new Error('Safe push state file opens are unavailable');
-  let fd;
-  try { fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
-  catch (err) {
-    if (err.code === 'ENOENT') return fallback;
-    throw err;
-  }
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile()) throw new Error('Expected a regular push state file');
-    if ((stat.mode & 0o7777) !== 0o600) fchmodSync(fd, 0o600);
-    return JSON.parse(readFileSync(fd, 'utf8'));
-  } finally { closeSync(fd); }
-}
-
-function writePrivate(file, value, publish = renameSync) {
-  const tmp = `${file}.${newId('tmp')}`;
-  const fd = openSync(tmp, 'wx', 0o600);
-  try {
-    try {
-      fchmodSync(fd, 0o600);
-      writeFileSync(fd, JSON.stringify(value) + '\n');
-    } finally { closeSync(fd); }
-    publish(tmp, file);
-  } finally { rmSync(tmp, { force: true }); }
-}
-
 function storageError() {
   return new ApiError(500, 'push_storage_error', 'The host could not read or write its push data.',
-    'Check the host folder and its push files, then restart the host.');
+    'Check that the host folder is private, its parents are trusted, and its push files are owned regular files, then restart the host.');
 }
 
 export function createPush({ home, config = {}, hub, deviceActive }) {
@@ -90,20 +69,27 @@ export function createPush({ home, config = {}, hub, deviceActive }) {
       try { return [new URL(value).href]; } catch { return []; }
     }));
   const subject = config?.subject ?? 'https://cortex.onl';
-  const file = join(home, 'push-subscriptions.json');
-  const keyFile = join(home, 'vapid.json');
-  const lock = join(home, 'push-subscriptions.lock');
   const shutdown = new AbortController();
-  let vapid;
+  const queue = [];
+  const lastTest = new Map();
+  let directory, vapid, running = 0;
+
+  function path(name) {
+    try {
+      directory ??= pushDirectory(home);
+      return directory(name);
+    } catch { throw storageError(); }
+  }
+
+  const subscriptionFile = () => path('push-subscriptions.json');
 
   function all() {
-    try { return new Map(readPrivate(file, []).map((sub) => [sub.id, sub])); }
+    try { return new Map(readPrivate(subscriptionFile(), []).map((sub) => [sub.id, sub])); }
     catch { throw storageError(); }
   }
 
-  // Reads use the last published snapshot. Only writers need to hold the directory lock.
-  function update(change) {
-    try { mkdirSync(lock, { mode: 0o700 }); }
+  function locked(action) {
+    try { mkdirSync(path('push-subscriptions.lock'), { mode: 0o700 }); }
     catch (err) {
       if (err.code === 'EEXIST') {
         throw new ApiError(503, 'push_storage_busy', 'The push subscription store is locked.',
@@ -111,38 +97,46 @@ export function createPush({ home, config = {}, hub, deviceActive }) {
       }
       throw storageError();
     }
-    try {
-      const next = all();
-      const result = change(next);
-      if (result) writePrivate(file, [...next.values()]);
-      return result;
-    } catch (err) {
-      throw err instanceof ApiError ? err : storageError();
-    } finally {
-      try { rmdirSync(lock); } catch { throw storageError(); }
+    try { return action(); }
+    catch (err) { throw err instanceof ApiError ? err : storageError(); }
+    finally {
+      try { rmdirSync(path('push-subscriptions.lock')); } catch { throw storageError(); }
     }
   }
 
-  function key() {
+  function update(change) {
+    return locked(() => {
+      const next = all();
+      const result = change(next);
+      if (result) writePrivate(subscriptionFile(), [...next.values()]);
+      return result;
+    });
+  }
+
+  function key(alreadyLocked = false) {
+    const keyFile = path('vapid.json');
     if (vapid) return vapid;
     try {
       let jwk = readPrivate(keyFile, null);
       if (!jwk) {
-        jwk = generateVapidKey();
-        // Publish a complete file without replacing a key made by another process.
-        try { writePrivate(keyFile, jwk, linkSync); }
-        catch (err) {
-          if (err.code !== 'EEXIST') throw err;
-          jwk = readPrivate(keyFile, null);
-        }
+        const loadOrCreate = () => {
+          const file = path('vapid.json');
+          const stored = readPrivate(file, null);
+          if (stored) return stored;
+          const generated = generateVapidKey();
+          writePrivate(file, generated);
+          return generated;
+        };
+        jwk = alreadyLocked ? loadOrCreate() : locked(loadOrCreate);
       }
       vapid = loadVapidKey(jwk);
       return vapid;
-    } catch { throw storageError(); }
+    } catch (err) { throw err instanceof ApiError ? err : storageError(); }
   }
 
   const ownedBy = (sub, deviceId) => deviceId === undefined || sub.device_id === deviceId;
-  const active = (sub) => sub.device_id === undefined || deviceActive(sub.device_id);
+  const active = (sub) => sub.device_id === undefined || deviceActive?.(sub.device_id);
+  const eligible = (sub) => active(sub) && endpointUrl(sub.endpoint, extras);
 
   function subscribe({ endpoint, keys, name, registration_id }, deviceId) {
     const url = endpointUrl(endpoint, extras);
@@ -150,6 +144,7 @@ export function createPush({ home, config = {}, hub, deviceActive }) {
       throw badField('endpoint', 'The push endpoint is not allowed.',
         'Use an HTTPS browser push service endpoint or an endpoint explicitly allowed in the host config.');
     }
+    if (name?.length > 128) throw badField('name', 'The push device name is too long.', 'Use at most 128 characters.');
     const checkedKeys = subscriptionKeys(keys);
     if (registration_id !== undefined && !/^push_[a-f0-9]{32}$/.test(registration_id)) {
       throw badField('registration_id', 'The push registration ID is invalid.', 'Use push_ followed by 32 lowercase hexadecimal digits.');
@@ -168,7 +163,17 @@ export function createPush({ home, config = {}, hub, deviceActive }) {
       }
       const sub = { id, endpoint: url.href, keys: checkedKeys, name: name ?? null, revision: newId('rev') };
       if (deviceId !== undefined) sub.device_id = deviceId;
-      key();
+      if (!existing || existing.device_id !== deviceId) {
+        const count = [...next.values()].filter((row) => row.device_id === deviceId && eligible(row)).length;
+        if (!existing && next.size >= HOST_SUBSCRIPTIONS) {
+          for (const row of next.values()) if (!eligible(row)) next.delete(row.id);
+        }
+        if (count >= CREDENTIAL_SUBSCRIPTIONS || (!existing && next.size >= HOST_SUBSCRIPTIONS)) {
+          throw new ApiError(409, 'push_subscription_limit', 'The push subscription limit has been reached.',
+            'Remove an unused subscription before registering a new one.');
+        }
+      }
+      key(true);
       if (existing && id !== existing.id) next.delete(existing.id);
       next.set(id, sub);
       return view(sub);
@@ -204,8 +209,16 @@ export function createPush({ home, config = {}, hub, deviceActive }) {
     } catch { return 'failed'; }
     if (status === 404 || status === 410) {
       // A response to an older registration must not delete a refresh by another host.
-      try { return remove(sub.id, (current) => current.revision === sub.revision) ? 'removed' : 'failed'; }
-      catch { return 'failed'; }
+      for (const delay of [0, 25, 100, 250]) {
+        if (shutdown.signal.aborted) break;
+        if (delay) {
+          try { await sleep(delay, undefined, { signal: shutdown.signal }); }
+          catch { break; }
+        }
+        try { return remove(sub.id, (current) => current.revision === sub.revision) ? 'removed' : 'failed'; }
+        catch (err) { if (err.code !== 'push_storage_busy') break; }
+      }
+      return 'failed';
     }
     return status >= 200 && status < 300 ? 'sent' : 'failed';
   }
@@ -213,34 +226,80 @@ export function createPush({ home, config = {}, hub, deviceActive }) {
   function contact() {
     try {
       const url = new URL(subject);
-      if (typeof subject === 'string' && !url.username && !url.password &&
-          (url.protocol === 'https:' || (url.protocol === 'mailto:' && url.pathname))) return subject;
+      if (typeof subject === 'string' && !/[\s\\]/.test(subject) && !url.username && !url.password) {
+        if (/^https:\/\/[^/?#]/i.test(subject) && url.protocol === 'https:' && url.hostname) return subject;
+        if (/^mailto:/i.test(subject) && !/[?#]/.test(subject)) {
+          const mailbox = decodeURIComponent(url.pathname);
+          const atom = "[a-z0-9!$&'*+/=^_`{|}~%#?-]+";
+          const label = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+          const address = new RegExp(`^${atom}(?:\\.${atom})*@${label}(?:\\.${label})*$`, 'i');
+          if (mailbox.length <= 254 && mailbox.split('@')[0].length <= 64 && address.test(mailbox)) return subject;
+        }
+      }
     } catch { /* A malformed value is reported without including its contents. */ }
     throw new ApiError(500, 'bad_push_config', 'The VAPID contact is invalid.',
-      'Set push.subject to an HTTPS or mailto URL in the host config, then restart the host.');
+      'Set push.subject to an absolute HTTPS URL or a mailto URL with one mailbox in the host config, then restart the host.');
   }
 
   function visible(deviceId) {
-    return [...all().values()].filter((sub) => ownedBy(sub, deviceId) && active(sub));
+    return [...all().values()].filter((sub) => ownedBy(sub, deviceId) && eligible(sub));
   }
 
-  async function deliver(payload, deviceId) {
+  function drain() {
+    while (running < CONCURRENT_SENDS && queue.length) {
+      const { run, resolve } = queue.shift();
+      running++;
+      void run().then(resolve, () => resolve('failed')).finally(() => {
+        running--;
+        drain();
+      });
+    }
+  }
+
+  function enqueue(run) {
+    if (shutdown.signal.aborted || queue.length >= QUEUED_SENDS) return undefined;
+    return new Promise((resolve) => {
+      queue.push({ run, resolve });
+      drain();
+    });
+  }
+
+  async function deliver(payload, targets) {
     const results = { sent: 0, removed: 0, failed: 0 };
-    const targets = visible(deviceId);
     if (!targets.length) return results;
     const vapidSubject = contact();
     const vapidKey = key();
-    await Promise.all(targets.map(async (sub) => {
-      const url = endpointUrl(sub.endpoint, extras);
-      const result = url ? await send(sub, url, payload, vapidKey, vapidSubject) : 'failed';
-      results[result]++;
-    }));
+    const sends = [];
+    for (const sub of targets) {
+      const result = enqueue(async () => {
+        const current = all().get(sub.id);
+        const url = current && current.revision === sub.revision && eligible(current);
+        return url ? send(sub, url, payload, vapidKey, vapidSubject) : 'failed';
+      });
+      if (result) sends.push(result.then((outcome) => { results[outcome]++; }));
+      else results.failed++;
+    }
+    await Promise.all(sends);
     return results;
   }
 
-  function notify(event) {
+  function test(deviceId) {
+    const now = performance.now();
+    for (const [id, at] of lastTest) if (now - at >= TEST_INTERVAL_MS) lastTest.delete(id);
+    if (lastTest.has(deviceId)) {
+      throw new ApiError(429, 'push_test_rate_limit', 'A test notification was requested recently.',
+        'Wait five seconds between push tests for this credential.');
+    }
+    const targets = visible(deviceId);
+    if (targets.length) lastTest.set(deviceId, now);
+    return deliver({ type: 'test' }, targets);
+  }
+
+  async function notify(event) {
     if (event.type !== 'permission.requested' || event.race_id) return;
-    deliver({ type: 'approval_waiting', session_id: event.session_id, permission_id: event.data.id }).catch(() => {});
+    try {
+      await deliver({ type: 'approval_waiting', session_id: event.session_id, permission_id: event.data.id }, visible());
+    } catch { /* An unavailable push store must not interrupt an approval. */ }
   }
   hub.on('event', notify);
   return {
@@ -249,9 +308,17 @@ export function createPush({ home, config = {}, hub, deviceActive }) {
       return { public_key: key().publicKey };
     },
     subscribe,
-    list: (deviceId) => ({ subscriptions: visible(deviceId).map(view) }),
+    list: (deviceId) => {
+      const subscriptions = visible(deviceId);
+      if (subscriptions.length) contact();
+      return { subscriptions: subscriptions.map(view) };
+    },
     unsubscribe: (id, deviceId) => ({ removed: remove(id, (sub) => ownedBy(sub, deviceId)) }),
-    test: (deviceId) => deliver({ type: 'test' }, deviceId),
-    close: () => { hub.off('event', notify); shutdown.abort(); },
+    test,
+    close: () => {
+      hub.off('event', notify);
+      shutdown.abort();
+      for (const { resolve } of queue.splice(0)) resolve('failed');
+    },
   };
 }

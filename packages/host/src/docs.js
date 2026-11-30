@@ -33,7 +33,7 @@ export const SITE_GUIDE = [
   ['C150', 'Chrome on Android can install the host page as a web app over HTTPS. Native Android source and tests are in the repository. A native build was not run here.'],
   ['C24', 'The host listens on 127.0.0.1 unless you set --listen. docs/REACH.md is the guide for a Tailscale or WireGuard address you already run. The host speaks plain HTTP. Do not bind a public address or forward a router port.'],
   ['C181', 'Pair a phone from Devices, or with the CLI. Each invitation expires and works once. The default scopes are read and approve.'],
-  ['C170', 'When a session approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription.'],
+  ['C170', 'When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription.'],
 ];
 
 export function siteLlmsTxt() {
@@ -121,9 +121,9 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p();
   p('Peer operations contact other Cortex hosts only after a person adds a peer. The calling host stores the peer device token in mode 0600 `peers.json` and sends it with operation arguments, which can include folder paths, prompts and approval notes. Delegated summaries copied back can retain observed prompt and message snippets. Plain HTTP does not encrypt this connection; use HTTPS or an encrypted private network for a nonloopback peer. Pair with the narrowest required scopes.');
   p();
-  p('When a session approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription.');
+  p('When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription.');
   p();
-  p('Agent programs handle their own login. Cortex does not read, store or forward that login. If an ACP session fails to open, the host may send `authenticate` with an advertised method whose id contains `cached`, `token` or `key`. That request carries the method id. Interactive sign-in stays in the agent program. The host starts the program with the host environment, configured overrides and any named session profile, in that order. A profile supplies configuration folder overrides. Inherited settings and configuration can still determine login and endpoint. The program may send work to its vendor under your account.');
+  p('Agent programs handle their own login. If an ACP session fails to open, the host may send `authenticate` with an advertised method whose id contains `cached`, `token` or `key`. That request carries the method id. Interactive sign-in stays in the agent program. The host starts the program with the host environment, configured overrides and any named session profile, in that order. A profile supplies configuration folder overrides. Inherited settings and configuration can still determine login and endpoint. The program may send work to its vendor under your account.');
   p();
   p('For a model server you add, `api_key_env` names an environment variable. If that variable is set and nonempty, the host sends its value as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.');
   p();

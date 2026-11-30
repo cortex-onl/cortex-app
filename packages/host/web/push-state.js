@@ -28,7 +28,13 @@ async function withPushState(mode, action, isCurrent) {
   } finally { db.close(); }
 }
 
-export const readPushState = () => withPushState('readonly', (store) => store.get('device'));
+export const readPushSettingsState = () => withPushState('readonly', (store) => store.get('device'));
+export async function readPushState() {
+  const state = await readPushSettingsState();
+  if (!state) return state;
+  const { cleanupToken, legacy, ...workerState } = state;
+  return workerState;
+}
 export const writePushState = (value, isCurrent) => withPushState('readwrite',
   (store) => value ? store.put(value, 'device') : store.delete('device'), isCurrent);
 

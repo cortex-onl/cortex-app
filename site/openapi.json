@@ -2302,7 +2302,7 @@
   "/v1/push/key": {
    "get": {
     "operationId": "push.key",
-    "summary": "Validate the VAPID contact and get the base64url public key for browser push.",
+    "summary": "Validate the HTTPS or single-mailbox mailto VAPID contact and get the base64url public key for browser push.",
     "parameters": [],
     "security": [
      {
@@ -2337,7 +2337,7 @@
   "/v1/push/subscriptions": {
    "post": {
     "operationId": "push.subscribe",
-    "summary": "Register a device for approval notifications.",
+    "summary": "Register a device for approval notifications within the host and credential limits.",
     "parameters": [],
     "security": [
      {
@@ -2396,7 +2396,7 @@
          },
          "name": {
           "type": "string",
-          "description": "An optional name for the device."
+          "description": "An optional name of up to 128 characters for the device."
          },
          "registration_id": {
           "type": "string",
@@ -2414,7 +2414,7 @@
    },
    "get": {
     "operationId": "push.list",
-    "summary": "List subscription IDs, endpoint origins and device names visible to this token.",
+    "summary": "List eligible subscription IDs, endpoint origins and device names visible to this token.",
     "parameters": [],
     "security": [
      {
@@ -2494,7 +2494,7 @@
   "/v1/push/test": {
    "post": {
     "operationId": "push.test",
-    "summary": "Attempt a test notification to this device, or to all active subscriptions with the owner token, and count push-service responses and request failures. The sent count records HTTP 2xx responses from the service.",
+    "summary": "Attempt a test notification for the eligible subscriptions of this device or across credentials with the owner token, and count push-service responses and request failures. The sent count records HTTP 2xx responses from the service. A credential can start one delivery batch every five seconds.",
     "parameters": [],
     "security": [
      {
@@ -3024,7 +3024,7 @@
   "/v1/devices/{id}": {
    "delete": {
     "operationId": "devices.revoke",
-    "summary": "Revoke a device token, disconnect its active event streams and stop future push deliveries.",
+    "summary": "Revoke a device token, disconnect its active event streams on this host and stop starting push deliveries for it.",
     "parameters": [
      {
       "name": "id",

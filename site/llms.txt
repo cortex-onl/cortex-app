@@ -52,6 +52,6 @@ The host listens on 127.0.0.1 unless you set --listen. docs/REACH.md is the guid
 
 Pair a phone from Devices, or with the CLI. Each invitation expires and works once. The default scopes are read and approve.
 
-When a session approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription.
+When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription.
 
 [Main page](/) · [Markdown](/index.md)

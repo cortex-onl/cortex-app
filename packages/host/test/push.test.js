@@ -3,7 +3,7 @@ import { createDecipheriv, createECDH, createHash, createHmac, createPublicKey, 
 import { channel } from 'node:diagnostics_channel';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { chmodSync, mkdtempSync, writeFileSync, existsSync, statSync, mkdirSync, rmSync, readFileSync, symlinkSync } from 'node:fs';
+import { chmodSync, chownSync, mkdtempSync, writeFileSync, existsSync, statSync, mkdirSync, rmSync, readFileSync, symlinkSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +15,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
 import { serveMcp } from '../src/mcp.js';
+import { Devices } from '../src/devices.js';
 import { createPush } from '../src/push.js';
 import { createHost } from '../src/server.js';
 
@@ -101,6 +102,7 @@ async function fixture(t, push = {}) {
   return {
     call, ok, approval, requests, codes, endpoint, path, origin, home,
     get base() { return base; },
+    get token() { return host.token; },
     async restart() { await stop(); await start(); },
     sub: (client, url = endpoint) => ok('POST', '/v1/push/subscriptions', { endpoint: url, keys: client.keys, name: 'Phone' }),
     list: () => ok('GET', '/v1/push/subscriptions'),
@@ -640,6 +642,7 @@ test('the installed web app subscribes by choice and clears the worker token whe
         return { id: registrationId };
       case 'DELETE':
         assert.deepEqual(await readPushState(), { id: registrationId, phase: 'removing', endpoint });
+        assert.equal(args[3], 'fixture-host-token');
         if (simulateOffline) throw new Error('Offline');
         return { removed: true };
     }
@@ -715,7 +718,7 @@ function settingsFixture(t, saved, initial, ids = []) {
     return { id };
   };
   globals(t, { window: { isSecureContext: true, PushManager: {}, Notification: {}, indexedDB: true },
-    navigator: { serviceWorker: { ready: worker }, locks: browserLocks() },
+    navigator: { serviceWorker: { ready: worker, getRegistration: () => worker }, locks: browserLocks() },
     matchMedia: () => ({ matches: true }), Notification: { permission: 'granted' }, indexedDB: fakeDatabase(saved) });
   return { api, calls, subscriptions, worker, current: () => current, token: 'fixture-host-token' };
 }
@@ -889,6 +892,14 @@ test('regular hidden tabs offer Alerts and fall back to the existing approval no
   fixture.deliver(event);
   await sleep(0);
   assert.equal(alerts.length, 1, 'a visible tab has no tab alert');
+  document.hidden = true;
+  const grantedHeader = app.children[0].children[0];
+  const grantedButton = grantedHeader.children.find((node) => node.children.some((child) => child.label === 'Alerts'));
+  assert.ok(grantedButton, 'the Alerts setting remains available with browser permission granted');
+  await grantedButton.handlers.click();
+  fixture.deliver(event);
+  await sleep(0);
+  assert.equal(alerts.length, 1, 'browser permission alone does not enable tab alerts');
 });
 
 test('the browser explains when notifications need HTTPS, installation or Web Push support', async (t) => {
@@ -901,4 +912,216 @@ test('the browser explains when notifications need HTTPS, installation or Web Pu
   assert.match(reason(), /Install Cortex/);
   globalThis.matchMedia = () => ({ matches: true });
   assert.match(reason(), /does not support Web Push/);
+});
+
+test('VAPID contact rejects a mailto without a mailbox and a non-absolute HTTPS form', async (t) => {
+  const f = await fixture(t);
+  const configFile = join(f.home, 'config.json');
+  const config = JSON.parse(readFileSync(configFile, 'utf8'));
+  for (const subject of ['mailto:notifications', 'mailto:user%40', 'https:/example.invalid']) {
+    config.push.subject = subject;
+    writeFileSync(configFile, JSON.stringify(config));
+    await f.restart();
+    for (const [method, route, body] of [
+      ['GET', '/v1/push/key'],
+      ['POST', '/v1/push/subscriptions', { endpoint: f.endpoint, keys: device().keys }],
+    ]) {
+      const result = await f.call(method, route, body);
+      assert.equal(result.status, 500, subject);
+      assert.equal(JSON.parse(result.body).error.code, 'bad_push_config');
+      assert.equal(result.body.includes(subject), false);
+    }
+  }
+  assert.equal(existsSync(join(f.home, 'vapid.json')), false);
+});
+
+test('expiration cleanup retries a briefly busy push store', async (t) => {
+  const f = await fixture(t);
+  const sub = await f.sub(device());
+  let respond;
+  f.codes.set(f.path, new Promise((resolve) => { respond = resolve; }));
+  const result = f.ping();
+  await expectRequests(f.requests, 1);
+  const lock = join(f.home, 'push-subscriptions.lock');
+  mkdirSync(lock);
+  try {
+    respond(410);
+    await sleep(65);
+    assert.deepEqual(await f.list(), { subscriptions: [sub] });
+  } finally { rmSync(lock, { recursive: true }); }
+  assert.deepEqual(await result, { sent: 0, removed: 1, failed: 0 });
+  assert.deepEqual(await f.list(), { subscriptions: [] });
+});
+
+test('push lists only subscriptions eligible under the current endpoint configuration', async (t) => {
+  const f = await fixture(t);
+  const { id } = await f.sub(device());
+  const configFile = join(f.home, 'config.json');
+  const config = JSON.parse(readFileSync(configFile, 'utf8'));
+  config.push.extra_endpoints = [];
+  writeFileSync(configFile, JSON.stringify(config));
+  await f.restart();
+  assert.deepEqual(await f.list(), { subscriptions: [] });
+  assert.deepEqual(await f.ping(), { sent: 0, removed: 0, failed: 0 });
+  assert.deepEqual(await f.unsub(id), { removed: true });
+  assert.equal(f.requests.length, 0);
+});
+
+test('a peer push store reflects the current paired-device lifecycle', async (t) => {
+  const f = await fixture(t);
+  const identity = { scopes: ['read', 'approve', 'control', 'admin'] };
+  const devices = new Devices(f.home, f.token, () => {});
+  const peerDevices = new Devices(f.home, f.token, () => {});
+  const peer = createPush({ home: f.home, config: { extra_endpoints: [f.endpoint] }, hub: new EventEmitter(),
+    deviceActive: (id) => peerDevices.active(id) });
+  t.after(() => peer.close());
+  const { code } = devices.pair({ scopes: ['read', 'approve'], ttl_s: 600 }, { base: f.base, identity });
+  const paired = devices.claim({ code });
+  const sub = peer.subscribe({ endpoint: f.endpoint, keys: device().keys }, paired.id);
+  assert.deepEqual(peer.list(), { subscriptions: [sub] });
+  const observer = new Devices(f.home, f.token, () => {});
+  const cached = observer.authenticate(paired.token);
+  assert.ok(cached);
+  devices.revoke(paired.id);
+  assert.equal(observer.active(paired.id), false);
+  assert.deepEqual(peer.list(), { subscriptions: [] });
+  // Activity from a previously authenticated request can finish after revocation.
+  cached.last_seen_at = new Date(0).toISOString();
+  observer.seen(cached);
+  assert.equal(peerDevices.active(paired.id), false);
+  assert.equal(observer.authenticate(paired.token), null);
+  assert.deepEqual(await peer.test(), { sent: 0, removed: 0, failed: 0 });
+  assert.equal(f.requests.length, 0);
+});
+
+test('push storage requires a private host directory', async (t) => {
+  const f = await fixture(t);
+  chmodSync(f.home, 0o750);
+  try {
+    const response = await f.call('GET', '/v1/push/key');
+    assert.equal(response.status, 500);
+    assert.equal(JSON.parse(response.body).error.code, 'push_storage_error');
+    assert.equal(existsSync(join(f.home, 'vapid.json')), false);
+  } finally { chmodSync(f.home, 0o700); }
+  await f.key();
+});
+
+test('push works in a private host directory beneath an owner-primary-group parent', (t) => {
+  const parent = mkdtempSync(join(tmpdir(), 'cortex-push-parent-'));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  chownSync(parent, process.geteuid(), process.getegid());
+  chmodSync(parent, 0o775);
+  const home = join(parent, 'host');
+  mkdirSync(home, { mode: 0o700 });
+  const push = createPush({ home, hub: new EventEmitter() });
+  t.after(() => push.close());
+  assert.ok(push.key().public_key);
+  assert.equal(statSync(home).mode & 0o777, 0o700);
+  assert.equal(statSync(join(home, 'vapid.json')).mode & 0o777, 0o600);
+
+  chmodSync(parent, 0o777);
+  assert.throws(() => push.key(), { code: 'push_storage_error' });
+});
+
+test('subscription limits reserve space across credentials and let existing registrations refresh', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'cortex-push-limits-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const endpoints = Array.from({ length: 65 }, (_, i) => `http://127.0.0.1:8000/browser-${i}`);
+  const push = createPush({ home, config: { extra_endpoints: endpoints }, hub: new EventEmitter(),
+    deviceActive: () => true });
+  t.after(() => push.close());
+  const { keys } = device();
+  const enroll = (i, credential) => push.subscribe({ endpoint: endpoints[i], keys }, credential);
+  const first = enroll(0, 'device-0');
+  for (let i = 1; i < 8; i++) enroll(i, 'device-0');
+  assert.throws(() => enroll(8, 'device-0'), { status: 409, code: 'push_subscription_limit' });
+  for (let i = 8; i < 64; i++) enroll(i, `device-${Math.floor(i / 8)}`);
+  assert.throws(() => enroll(64, 'device-new'), { status: 409, code: 'push_subscription_limit' });
+  assert.deepEqual(enroll(0, 'device-0'), first);
+  assert.deepEqual(push.unsubscribe(first.id, 'device-0'), { removed: true });
+  assert.ok(enroll(64, 'device-new').id);
+});
+
+test('push sends at most four requests at a time and throttles repeated tests', async (t) => {
+  const f = await fixture(t);
+  const endpoints = Array.from({ length: 6 }, (_, i) => `/browser-${i}`);
+  const configFile = join(f.home, 'config.json');
+  const config = JSON.parse(readFileSync(configFile, 'utf8'));
+  config.push.extra_endpoints = endpoints.map((path) => f.origin + path);
+  writeFileSync(configFile, JSON.stringify(config));
+  await f.restart();
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const client = device();
+  for (const path of endpoints) {
+    await f.sub(client, f.origin + path);
+    f.codes.set(path, held);
+  }
+  const result = f.ping();
+  try {
+    await expectRequests(f.requests, 4);
+    const repeat = await f.call('POST', '/v1/push/test');
+    assert.equal(repeat.status, 429);
+    assert.equal(JSON.parse(repeat.body).error.code, 'push_test_rate_limit');
+    assert.equal(f.requests.length, 4);
+  } finally { release(201); }
+  assert.deepEqual(await result, { sent: 6, removed: 0, failed: 0 });
+});
+
+test('browser alert suppression requires a current host registration', async (t) => {
+  const f = settingsFixture(t);
+  const { pushActive } = await import('../web/push-settings.js');
+  const page = await settingsView(f);
+  await page.toggle.attrs.onchange();
+  assert.equal(await pushActive(f.token, f.api), true);
+  f.subscriptions.clear();
+  assert.equal(await pushActive(f.token, f.api), false);
+});
+
+test('Retry notification setup reuses the same ID after a pre-registration connection failure', async (t) => {
+  const f = settingsFixture(t);
+  const attempts = [];
+  const page = await settingsView({ ...f, api: async (...args) => {
+    if (args[0] === 'POST') {
+      attempts.push(args[2].registration_id);
+      if (attempts.length === 1) throw new Error('Host unreachable');
+    }
+    return f.api(...args);
+  } });
+  await page.toggle.attrs.onchange();
+  const browser = f.current();
+  assert.equal(page.toggle.checked, false);
+  assert.equal(f.subscriptions.size, 0);
+  await page.section.children[3].attrs.onclick();
+  assert.equal(page.toggle.checked, true);
+  assert.equal(f.current(), browser);
+  assert.deepEqual(attempts, [attempts[0], attempts[0]]);
+  assert.deepEqual([...f.subscriptions.keys()], [attempts[0]]);
+});
+
+test('credential changes retire the worker enrollment and retry cleanup with the old token', async (t) => {
+  const endpoint = 'https://example.invalid/old-browser';
+  const id = 'push_0123456789abcdef0123456789abcdef';
+  let browserRemoved = false, offline = true;
+  const initial = { endpoint, async unsubscribe() { browserRemoved = true; return true; } };
+  const f = settingsFixture(t, { id, endpoint, token: 'previous-token', directAllow: true }, initial, [id]);
+  const { readPushSettingsState, readPushState, pushEnabled } = await import('../web/push-state.js');
+  const { resetPushSettings } = await import('../web/push-settings.js');
+  const api = async (...args) => {
+    if (args[0] === 'DELETE') {
+      assert.equal(args[3], 'previous-token');
+      assert.equal(pushEnabled(await readPushState()), false);
+      assert.equal((await readPushState()).cleanupToken, undefined);
+      if (offline) throw new Error('Host unreachable');
+    }
+    return f.api(...args);
+  };
+  const options = { api, currentToken: 'previous-token', keepToken: '', isCurrent: () => true };
+  assert.match((await resetPushSettings(options)).message, /turning off notifications/);
+  assert.ok(browserRemoved);
+  assert.deepEqual(await readPushSettingsState(), { id, endpoint, phase: 'removing', cleanupToken: 'previous-token' });
+  offline = false;
+  assert.equal(await resetPushSettings({ ...options, currentToken: 'new-token', keepToken: 'new-token' }), undefined);
+  assert.equal(f.subscriptions.size, 0);
+  assert.equal(await readPushState(), undefined);
 });

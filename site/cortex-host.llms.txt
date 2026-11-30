@@ -320,21 +320,21 @@ Required scope: `control`.
 
 ### push.key
 
-`GET /v1/push/key` Validate the VAPID contact and get the base64url public key for browser push.
+`GET /v1/push/key` Validate the HTTPS or single-mailbox mailto VAPID contact and get the base64url public key for browser push.
 Required scope: `read`.
 
 ### push.subscribe
 
-`POST /v1/push/subscriptions` Register a device for approval notifications.
+`POST /v1/push/subscriptions` Register a device for approval notifications within the host and credential limits.
 Required scope: `approve`.
 - `endpoint` (string, required): The browser push subscription endpoint.
 - `keys` (object, required): The browser subscription keys as an object with base64url p256dh and auth fields.
-- `name` (string, optional): An optional name for the device.
+- `name` (string, optional): An optional name of up to 128 characters for the device.
 - `registration_id` (string, optional): Optional browser enrollment ID, push_ followed by 32 lowercase hexadecimal digits. It becomes the subscription ID.
 
 ### push.list
 
-`GET /v1/push/subscriptions` List subscription IDs, endpoint origins and device names visible to this token.
+`GET /v1/push/subscriptions` List eligible subscription IDs, endpoint origins and device names visible to this token.
 Required scope: `read`.
 
 ### push.unsubscribe
@@ -345,7 +345,7 @@ Required scope: `approve`.
 
 ### push.test
 
-`POST /v1/push/test` Attempt a test notification to this device, or to all active subscriptions with the owner token, and count push-service responses and request failures. The sent count records HTTP 2xx responses from the service.
+`POST /v1/push/test` Attempt a test notification for the eligible subscriptions of this device or across credentials with the owner token, and count push-service responses and request failures. The sent count records HTTP 2xx responses from the service. A credential can start one delivery batch every five seconds.
 Required scope: `approve`.
 
 ### terminals.open
@@ -411,7 +411,7 @@ Required scope: `admin`.
 
 ### devices.revoke
 
-`DELETE /v1/devices/{id}` Revoke a device token, disconnect its active event streams and stop future push deliveries.
+`DELETE /v1/devices/{id}` Revoke a device token, disconnect its active event streams on this host and stop starting push deliveries for it.
 Required scope: `admin`.
 - `id` (string, required, in the path): The device id.
 
@@ -480,9 +480,9 @@ The host has no telemetry, analytics or update check. The host contacts configur
 
 Peer operations contact other Cortex hosts only after a person adds a peer. The calling host stores the peer device token in mode 0600 `peers.json` and sends it with operation arguments, which can include folder paths, prompts and approval notes. Delegated summaries copied back can retain observed prompt and message snippets. Plain HTTP does not encrypt this connection; use HTTPS or an encrypted private network for a nonloopback peer. Pair with the narrowest required scopes.
 
-When a session approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription.
+When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription.
 
-Agent programs handle their own login. Cortex does not read, store or forward that login. If an ACP session fails to open, the host may send `authenticate` with an advertised method whose id contains `cached`, `token` or `key`. That request carries the method id. Interactive sign-in stays in the agent program. The host starts the program with the host environment, configured overrides and any named session profile, in that order. A profile supplies configuration folder overrides. Inherited settings and configuration can still determine login and endpoint. The program may send work to its vendor under your account.
+Agent programs handle their own login. If an ACP session fails to open, the host may send `authenticate` with an advertised method whose id contains `cached`, `token` or `key`. That request carries the method id. Interactive sign-in stays in the agent program. The host starts the program with the host environment, configured overrides and any named session profile, in that order. A profile supplies configuration folder overrides. Inherited settings and configuration can still determine login and endpoint. The program may send work to its vendor under your account.
 
 For a model server you add, `api_key_env` names an environment variable. If that variable is set and nonempty, the host sends its value as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.
 

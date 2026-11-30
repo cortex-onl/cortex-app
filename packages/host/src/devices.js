@@ -12,6 +12,7 @@ const publicDevice = ({ token_sha256, ...device }) => device;
 
 export class Devices {
   #file;
+  #home;
   #owner;
   #list;
   #pending = [];
@@ -19,6 +20,7 @@ export class Devices {
   #onRevoke;
 
   constructor(home, owner, onRevoke) {
+    this.#home = home;
     this.#file = join(home, 'devices.json');
     this.#owner = hash(owner);
     this.#onRevoke = onRevoke;
@@ -31,12 +33,12 @@ export class Devices {
     }
   }
 
-  #save(list) {
-    const tmp = `${this.#file}.${newId('tmp')}`;
+  #save(list, file = this.#file) {
+    const tmp = `${file}.${newId('tmp')}`;
     try {
       writeFileSync(tmp, JSON.stringify(list, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
       chmodSync(tmp, 0o600);
-      renameSync(tmp, this.#file);
+      renameSync(tmp, file);
     } catch (err) {
       if (err.code !== 'EEXIST') {
         try { rmSync(tmp, { force: true }); } catch { /* Keep the original write error. */ }
@@ -57,7 +59,10 @@ export class Devices {
     const owner = timingSafeEqual(given, this.#owner);
     let found = null;
     for (const device of this.#list) {
-      if (timingSafeEqual(given, Buffer.from(device.token_sha256, 'hex')) && !device.revoked_at) found = device;
+      if (timingSafeEqual(given, Buffer.from(device.token_sha256, 'hex'))) {
+        try { if (!this.#revocation(device)) found = device; }
+        catch { /* Device authorization fails closed if revocation cannot be checked. */ }
+      }
     }
     return owner ? { scopes: DEVICE_SCOPES } : found;
   }
@@ -133,15 +138,46 @@ export class Devices {
     return { id: device.id, token, scopes: device.scopes };
   }
 
-  active(id) { return this.#list.some((device) => device.id === id && !device.revoked_at); }
+  #revocationFile(id) {
+    if (!/^dev_[a-f0-9]{12}$/.test(id)) throw new Error('Invalid device id');
+    return join(this.#home, `devices.revoked.${id}.json`);
+  }
 
-  list() { return { devices: this.#list.map(publicDevice) }; }
+  #revocation(device) {
+    if (device.revoked_at) return device.revoked_at;
+    try {
+      const stamp = JSON.parse(readFileSync(this.#revocationFile(device.id), 'utf8'));
+      if (typeof stamp === 'string' && Number.isFinite(Date.parse(stamp))) return stamp;
+    } catch (err) { if (err.code === 'ENOENT') return null; }
+    throw new ApiError(500, 'device_storage_error', 'The host could not read the device revocation.',
+      'Check the private device files and restart the host.');
+  }
+
+  active(id) {
+    // A durable revocation wins over a peer's stale write of an older device snapshot.
+    try {
+      const list = JSON.parse(readFileSync(this.#file, 'utf8'));
+      const device = list.find((entry) => entry.id === id);
+      return Boolean(device && !this.#revocation(device));
+    } catch { return false; }
+  }
+
+  list() {
+    return { devices: this.#list.map((device) => publicDevice({ ...device, revoked_at: this.#revocation(device) || null })) };
+  }
 
   revoke(id) {
     const device = this.#list.find((entry) => entry.id === id);
     if (!device) throw new ApiError(404, 'device_not_found', 'That device does not exist.', 'Call devices.list and use its id.', 'id');
     if (!device.revoked_at) {
-      this.#update(device, { revoked_at: now() });
+      const revokedAt = this.#revocation(device) || now();
+      const record = this.#revocationFile(id);
+      this.#save(revokedAt, record);
+      try { this.#update(device, { revoked_at: revokedAt }); }
+      catch (error) {
+        try { rmSync(record, { force: true }); } catch { /* The list update is the failure the caller sees. */ }
+        throw error;
+      }
       this.#pending = this.#pending.filter((entry) => entry.issuer !== id);
       this.#onRevoke(id);
     }
