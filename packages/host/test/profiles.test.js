@@ -372,15 +372,27 @@ test('the browser manages profiles and can select two accounts for the same race
   async function openNew(compare) {
     const view = await visit(h, '#/new');
     const match = (node) => node.tag === 'input' && node.attrs.name === 'agent' && node.value === 'mock';
-    let agent = await view.find(match);
-    if (compare) {
-      const toggle = await view.find((node) => node.attrs.name === 'race');
-      toggle.checked = true;
-      toggle.handlers.change(changed(toggle));
-      agent = await view.find(match);
+    // The form redraws its agent inputs when the race toggle changes, and redraws whole when the agent list
+    // arrives (app.js, the boot agents request), which on a busy machine can come after the first clicks.
+    // Set the toggle and choose the agent on the current nodes, and again if the profile control has not
+    // appeared, so the test never acts on a node the page dropped.
+    const type = compare ? 'checkbox' : 'radio';
+    const profileControl = labeled(compare ? 'Profile for Mock agent racer 1' : 'Profile', 'select');
+    for (let tries = 0; ; tries++) {
+      assert.ok(tries < 20, 'the profile control appears after choosing the agent');
+      await view.find(match);
+      if (compare) {
+        const toggle = await view.find((node) => node.attrs.name === 'race');
+        if (!toggle.checked) { toggle.checked = true; toggle.handlers.change(changed(toggle)); }
+      }
+      const agent = view.all((node) => match(node) && node.attrs.type === type)[0];
+      if (!agent) { await delay(100); continue; }
+      agent.checked = true;
+      (await view.find((node) => node.className === 'picks')).handlers.change(changed(agent));
+      let shown = false;
+      for (const end = Date.now() + 1000; !shown && Date.now() < end; await delay(10)) shown = view.all(profileControl).length > 0;
+      if (shown) break;
     }
-    agent.checked = true;
-    (await view.find((node) => node.className === 'picks')).handlers.change(changed(agent));
     (await view.find((node) => node.attrs.name === 'cwd')).value = h.cwd;
     (await view.find((node) => node.attrs.name === 'prompt')).value = echoEnv;
     return view;
