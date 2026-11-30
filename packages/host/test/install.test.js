@@ -101,6 +101,19 @@ test('the packager explains when Node lacks the built-in SEA builder', { skip: s
   assert.equal(existsSync(output), false);
 });
 
+test('the packager explains when this Node.js build has single executable applications turned off', (t) => {
+  const output = join(temporary(t), 'dist');
+  // Present this Node.js as a build with single executable applications turned off, whatever it really is.
+  const off = 'Object.defineProperty(process, "config", { value: { ...process.config, variables: '
+    + '{ ...process.config.variables, single_executable_application: false } } });';
+  const refused = spawnSync(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(off), packager, '--out-dir', output], { encoding: 'utf8' });
+  assert.equal(refused.status, 1, refused.stderr);
+  assert.ok(refused.stderr.includes('Node.js ' + process.version + ' lacks --build-sea support'));
+  assert.match(refused.stderr, /this build of Node\.js has single executable applications turned off/);
+  assert.match(refused.stderr, /Node\.js 26 or later build that has them, such as the one from nodejs\.org/);
+  assert.equal(existsSync(output), false);
+});
+
 test('the single executable serves the host and its embedded client and docs', { skip: seaSkip, timeout: 120000 }, async (t) => {
   const root = temporary(t);
   const output = join(root, 'dist');

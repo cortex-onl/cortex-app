@@ -180,6 +180,18 @@ test('closing a terminal ends its shell, foreground job and background job', asy
   assert.deepEqual(await h.ok('GET', root), { terminals: [] });
 });
 
+test('a terminal whose shell exits on its own closes and leaves no process behind', { timeout: 60000 }, async (t) => {
+  const h = await setup(t);
+  const { id, pid } = await h.open();
+  const out = await h.stream(id);
+  // On macOS the host relays input through cat into script; the relay must not outlive the shell.
+  await h.write(id, 'exit\n');
+  await Promise.all([out.ended(), gone(pid)]);
+  for (const end = Date.now() + 15000; Date.now() < end && (await h.ok('GET', root)).terminals.length;) await delay(20);
+  assert.deepEqual(await h.ok('GET', root), { terminals: [] });
+  await h.refuse(404, 'unknown_terminal', 'POST', `${root}/${id}/input`, { data: 'echo late\n' });
+});
+
 test('terminal requests refuse bad folders and oversized or invalid input', async (t) => {
   const h = await setup(t);
   const cwd = await h.refuse(422, 'terminal_bad_cwd', 'POST', root, { cwd: join(h.project, 'missing') });
