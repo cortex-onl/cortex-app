@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -11,6 +11,8 @@ import { runInNewContext } from 'node:vm';
 import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
 import { callOp } from '../src/client.js';
 import { serveMcp } from '../src/mcp.js';
+import { OPS } from '../src/ops.js';
+import { Peers } from '../src/peers.js';
 import { createHost } from '../src/server.js';
 
 process.env.CORTEX_HOST_MOCK = '1';
@@ -131,6 +133,34 @@ test('a delegated session runs on the peer and keeps its pointer across a restar
   assert.equal((await restarted.ok('GET', `/v1/sessions/${made.id}`)).remote_id, made.remote_id);
 });
 
+test('delegated creation retries one remote session after a local pointer write fails', async (t) => {
+  const { a, b, project } = await linked(t);
+  const save = a.hub.store.saveSession.bind(a.hub.store);
+  let writes = 0;
+  a.hub.store.saveSession = (session) => {
+    writes++;
+    if (writes === 2) throw new Error('injected pointer write failure');
+    return save(session);
+  };
+  const body = { agent: 'mock', cwd: project, peer: 'b', request_id: 'retry-one' };
+  assert.equal((await a.request('POST', '/v1/sessions', body)).status, 500);
+  a.hub.store.saveSession = save;
+  const made = await a.ok('POST', '/v1/sessions', body);
+  assert.equal(made.peer, 'b');
+  assert.equal((await b.ok('GET', '/v1/sessions')).sessions.length, 1);
+});
+
+test('delegated spawn records and returns an addressable local child pointer', async (t) => {
+  const { a, b, project } = await linked(t);
+  const parent = await a.ok('POST', '/v1/sessions', { agent: 'mock', cwd: project, peer: 'b' });
+  const child = await a.ok('POST', `/v1/sessions/${parent.id}/children`, { prompt: 'child task' });
+  assert.notEqual(child.id, child.remote_id);
+  assert.equal(child.peer, 'b');
+  assert.equal(child.parent.session, parent.id);
+  assert.equal((await a.ok('GET', `/v1/sessions/${child.id}`)).id, child.id);
+  assert.equal((await b.ok('GET', `/v1/sessions/${child.remote_id}`)).parent.session, parent.remote_id);
+});
+
 test('revoking the peer device returns the peer 401 and body verbatim', async (t) => {
   const { a, b, device } = await linked(t);
   await a.ok('POST', '/v1/peers/b/call', { op: 'host.info', input: {} });
@@ -181,6 +211,38 @@ test('peer tokens are private, omitted from the list and removable', async (t) =
   await refusal(await a.request('GET', `/v1/sessions/${id}`), 404, 'unknown_peer');
 });
 
+test('peer credentials reject links and replaced host directories and clean private temp files', () => {
+  const root = mkdtempSync(join(tmpdir(), 'cortex-peer-files-'));
+  try {
+    const home = join(root, 'home');
+    mkdirSync(home, { mode: 0o700 });
+    const target = join(root, 'target.json');
+    writeFileSync(target, '[]');
+    chmodSync(target, 0o644);
+    symlinkSync(target, join(home, 'peers.json'));
+    assert.throws(() => new Peers(home, OPS));
+    assert.equal(statSync(target).mode & 0o777, 0o644);
+    rmSync(join(home, 'peers.json'));
+
+    const linked = join(home, 'peers.json');
+    linkSync(target, linked);
+    assert.throws(() => new Peers(home, OPS));
+    rmSync(linked);
+
+    const abandoned = join(home, 'peers.json.abandoned.tmp');
+    writeFileSync(abandoned, 'secret', { mode: 0o600 });
+    const peers = new Peers(home, OPS);
+    assert.equal(existsSync(abandoned), false);
+
+    renameSync(home, join(root, 'old-home'));
+    mkdirSync(home, { mode: 0o700 });
+    assert.throws(() => peers.add({ name: 'b', url: 'http://127.0.0.1:7718', token: 'x'.repeat(43) }));
+    assert.deepEqual(readdirSync(home), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('a stalled peer refuses within the discovery timeout', async (t) => {
   const { root } = workspace(t);
   const a = await start(t, join(root, 'a'));
@@ -191,6 +253,49 @@ test('a stalled peer refuses within the discovery timeout', async (t) => {
   assert.ok(performance.now() - startTime < 4500);
   const { peers: [peer] } = await a.ok('GET', '/v1/peers');
   assert.equal(peer.last_reach.reachable, false);
+});
+
+test('peer discovery and replies are size bounded and forwarding concurrency is capped', async (t) => {
+  const { root } = workspace(t);
+  const a = await start(t, join(root, 'a'));
+  let oversized = 'spec';
+  let active = 0;
+  let discoveries = 0;
+  const releases = [];
+  const peer = await listen(t, createServer((req, res) => {
+    if (req.url === '/openapi.json') {
+      discoveries++;
+      if (oversized === 'spec') return res.end(JSON.stringify({ padding: 'x'.repeat(2_100_000), paths: {} }));
+      return res.end(JSON.stringify({ paths: {
+        '/v1/slow': { get: { operationId: 'extra.slow', 'x-cortex-scope': 'read' } },
+      } }));
+    }
+    if (oversized === 'reply') return res.end('x'.repeat(2_100_000));
+    active++;
+    new Promise((resolve) => releases.push(resolve)).then(() => {
+      active--;
+      res.end(JSON.stringify({ ok: true }));
+    });
+  }));
+  await a.ok('PUT', '/v1/peers/bounded', { url: peer, token: 'x'.repeat(43) });
+  await refusal(await a.request('POST', '/v1/peers/bounded/call', { op: 'extra.slow', input: {} }), 502, 'peer_bad_response');
+
+  oversized = 'reply';
+  await refusal(await a.request('POST', '/v1/peers/bounded/call', { op: 'extra.slow', input: {} }), 502, 'peer_bad_response');
+  oversized = false;
+  const before = discoveries;
+  const calls = Array.from({ length: 8 }, () => a.request('POST', '/v1/peers/bounded/call', { op: 'extra.slow', input: {} }));
+  try {
+    const deadline = Date.now() + 15_000;
+    while (discoveries < before + 8 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(discoveries, before + 8);
+    const releaseAll = setTimeout(() => releases.splice(0).forEach((release) => release()), 100);
+    await refusal(await a.request('POST', '/v1/peers/bounded/call', { op: 'extra.slow', input: {} }), 429, 'peer_busy');
+    clearTimeout(releaseAll);
+  } finally {
+    releases.splice(0).forEach((release) => release());
+  }
+  for (const reply of await Promise.all(calls)) assert.equal(reply.status, 200);
 });
 
 test('peer operations enforce local and remote scopes', async (t) => {
@@ -348,6 +453,50 @@ test('delegated approvals and live events retain the local session ID and bind t
   assert.equal(finished.reason, 'turn_completed');
 });
 
+test('delegated approval IDs reject path injection and SSE data without a space is rewritten', async (t) => {
+  const { root, project } = workspace(t);
+  const a = await start(t, join(root, 'a'));
+  const remoteId = 'ses_111111111111';
+  const permissionId = 'perm_222222222222';
+  const summary = (seq = 1) => ({
+    id: remoteId, agent: 'mock', agent_label: 'Mock', cwd: project, mode: 'ask', title: 'Remote',
+    state: 'waiting', seq, turns: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+    usage: { input_tokens: 0, output_tokens: 0, cost_usd: 0 }, last_prompt: null, last_message: null,
+    last_turn: null, last_error: null, pending_permissions: 1,
+  });
+  let malicious = true;
+  const peer = await listen(t, createServer((req, res) => {
+    if (req.url === '/openapi.json') return res.end(JSON.stringify({ paths: {
+      '/v1/sessions': { post: { operationId: 'sessions.create', 'x-cortex-scope': 'control' } },
+      '/v1/sessions/{id}/wait': { get: { operationId: 'sessions.wait', 'x-cortex-scope': 'read' } },
+      '/v1/sessions/{id}/events': { get: { operationId: 'sessions.events', 'x-cortex-scope': 'read',
+        responses: { 200: { content: { 'application/json': {} } } } } },
+    } }));
+    if (req.url === '/v1/sessions') return res.end(JSON.stringify(summary()));
+    if (req.url.includes('/wait')) {
+      const id = malicious ? 'x/../../devices/pairings' : permissionId;
+      return res.end(JSON.stringify({
+        reason: 'permission_requested', session: summary(2), events: [], next_after: 2,
+        pending_permissions: [{ id, session_id: remoteId, state: 'pending' }],
+      }));
+    }
+    if (req.url.includes('/events')) {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      return res.end(`data:${JSON.stringify({ session_id: remoteId, seq: 2, type: 'permission.requested',
+        data: { id: permissionId, session_id: remoteId } })}\n\n`);
+    }
+    res.writeHead(404).end();
+  }));
+  await a.ok('PUT', '/v1/peers/hostile', { url: peer, token: 'x'.repeat(43) });
+  const made = await a.ok('POST', '/v1/sessions', { agent: 'mock', cwd: project, peer: 'hostile' });
+  await refusal(await a.request('GET', `/v1/sessions/${made.id}/wait`), 502, 'peer_bad_response');
+  malicious = false;
+  const stream = await a.request('GET', `/v1/sessions/${made.id}/events`, undefined, { headers: { accept: 'text/event-stream' } });
+  const text = await stream.text();
+  assert.match(text, new RegExp(`${made.id}:${permissionId}`));
+  assert.doesNotMatch(text, new RegExp(`data:\\{.*"id":"${permissionId}"`));
+});
+
 test('peer discovery stays at the configured origin and accepts only safe advertised routes', async (t) => {
   const { root } = workspace(t);
   const a = await start(t, join(root, 'a'));
@@ -408,9 +557,19 @@ test('the peer operations appear in OpenAPI, the host guide, MCP and the HTTP cl
     assert.ok(guide.includes('### ' + name));
     assert.ok(tools.some((tool) => tool.name === 'cortex_' + name.replace('.', '_')));
   }
+  assert.match(api.paths['/v1/peers/{name}/call'].post.summary, /non-streaming Cortex operation/);
+  assert.match(guide, /non-JSON bodies use application\/octet-stream/);
   const options = { base: a.base, token: a.token };
   await callOp('peers.add', { name: 'here', url: a.base, token: 'x'.repeat(43) }, options);
   assert.equal((await callOp('peers.list', {}, options)).peers[0].name, 'here');
+});
+
+test('peer data and transport documentation matches the relay', () => {
+  const readme = readFileSync(new URL('../../../README.md', import.meta.url), 'utf8');
+  for (const text of ['folder paths, prompts and approval notes', 'observed prompt and message snippets',
+    'Plain HTTP does not encrypt this connection', 'host-wide approval count, inbox, event feed and notifications cover local sessions only']) {
+    assert.ok(readme.includes(text), text);
+  }
 });
 
 test('cross-origin browser requests require explicit origins and the same Host and token checks', async (t) => {
@@ -433,6 +592,39 @@ test('cross-origin browser requests require explicit origins and the same Host a
   badHost.resume();
   assert.equal(badHost.statusCode, 421);
   assert.equal(badHost.headers['access-control-allow-origin'], undefined);
+});
+
+test('pairing links use the configured public HTTPS origin across browser origins', async (t) => {
+  const { root } = workspace(t);
+  const publicOrigin = 'https://cortex.example.test';
+  const a = await start(t, join(root, 'a'), { public_origin: publicOrigin });
+  const made = await a.ok('POST', '/v1/devices/pairings', { name: 'Phone' }, {
+    headers: { origin: 'https://controller.example.test' },
+  });
+  assert.equal(new URL(made.browser_url).origin, publicOrigin);
+  assert.equal(new URL(made.phone_url).searchParams.get('url'), publicOrigin);
+});
+
+test('revoking a local caller aborts its in-flight peer request before the reply', async (t) => {
+  const { root } = workspace(t);
+  const a = await start(t, join(root, 'a'));
+  let release;
+  const arrived = new Promise((resolve) => { release = resolve; });
+  let answer;
+  const peer = await listen(t, createServer((req, res) => {
+    if (req.url === '/openapi.json') return res.end(JSON.stringify({ paths: {
+      '/v1/info': { get: { operationId: 'extra.info', 'x-cortex-scope': 'read' } },
+    } }));
+    answer = () => res.end(JSON.stringify({ secret: true }));
+    release();
+  }));
+  await a.ok('PUT', '/v1/peers/slow', { url: peer, token: 'x'.repeat(43) });
+  const caller = await a.pair(['read', 'control']);
+  const pending = a.request('POST', '/v1/peers/slow/call', { op: 'extra.info', input: {} }, { token: caller.token });
+  await arrived;
+  await a.ok('DELETE', `/v1/devices/${caller.id}`);
+  answer();
+  await refusal(await pending, 401, 'unauthorized');
 });
 
 test('the browser migrates the legacy credential and adds a fragment pairing beside another host', () => {
@@ -461,6 +653,37 @@ test('the browser migrates the legacy credential and adds a fragment pairing bes
   run('/#token=new-token');
   assert.equal(storage.get('cortex.activeHost'), here);
   assert.deepEqual(JSON.parse(storage.get(key)), [other, { ...original, token: 'new-token' }]);
+});
+
+test('browser pairing writes merge the latest storage from another tab', () => {
+  const source = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8').split('async function api(')[0];
+  const here = 'http://localhost:7717';
+  const storage = new Map([['cortex.hosts', JSON.stringify([{ name: 'A', url: here, token: 'a' }])]]);
+  const context = () => ({
+    window: {}, document: { getElementById() {}, documentElement: { dataset: {} } }, location: new URL(here),
+    URLSearchParams, history: { replaceState() {} },
+    localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
+    matchMedia: () => ({ matches: true }),
+  });
+  const first = runInNewContext(source + '\nsavePairing;', context());
+  const second = runInNewContext(source + '\nsavePairing;', context());
+  first({ name: 'B', url: 'https://b.invalid', token: 'b' });
+  second({ name: 'C', url: 'https://c.invalid', token: 'c' });
+  assert.deepEqual(JSON.parse(storage.get('cortex.hosts')).map(({ name }) => name), ['A', 'B', 'C']);
+});
+
+test('clients keep delegated folders out of local defaults and mark peer approvals as remote', () => {
+  const browser = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../../../apps/ios/Cortex/AppModel.swift', import.meta.url), 'utf8');
+  const models = readFileSync(new URL('../../../apps/ios/Cortex/Models.swift', import.meta.url), 'utf8');
+  const swift = readFileSync(new URL('../../../apps/ios/Cortex/AppModel.swift', import.meta.url), 'utf8');
+  assert.match(browser, /sessions\.filter\(\(s\) => !s\.peer\).*worktree/);
+  assert.match(browser, /sessions\.filter\(\(session\) => !session\.peer\).*session\.cwd/);
+  assert.match(browser, /Needs you.*s\.peer/);
+  assert.match(app, /sessions\.filter \{ \$0\.peer == nil \}/);
+  assert.match(models, /Needs you on/);
+  assert.match(browser, /permissions\/\$\{encodeURIComponent\(id\)\}/);
+  assert.match(swift, /addingPercentEncoding\(withAllowedCharacters: \.alphanumerics\)/);
 });
 
 test('the browser adds a code pairing for a second host and probes both saved hosts', async () => {
@@ -534,11 +757,11 @@ test('the browser adds a code pairing for a second host and probes both saved ho
   timeouts.length = 0;
   requests.length = 0;
   const second = await page();
-  assert.deepEqual(timeouts, [3000, 3000, 3000]);
+  assert.deepEqual(timeouts, [3000, 3000]);
   assert.equal(requests.find(({ path }) => path === '/v1').options.headers.authorization, 'Bearer local-token');
   assert.equal(requests.find(({ path }) => path === other + '/v1').options.headers.authorization, 'Bearer remote-token');
-  assert.ok(find(second, (node) => node.textContent === 'Reachable · 1 pending approvals'));
-  assert.ok(find(second, (node) => node.textContent === 'Reachable · 2 pending approvals'));
+  assert.ok(find(second, (node) => node.textContent === 'Reachable · 1 local pending approvals'));
+  assert.ok(find(second, (node) => node.textContent === 'Reachable · 2 local pending approvals'));
   find(second, (node) => node.tag === 'button' && node.children.some((child) => child.text === 'Switch')).handlers.click();
   assert.equal(storage.get('cortex.activeHost'), here);
   assert.equal(reloads, 2);

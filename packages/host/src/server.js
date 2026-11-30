@@ -50,9 +50,12 @@ function buildHost({ home, port, listen, allowHosts }, release) {
     ...SECURITY, 'content-security-policy': SECURITY['content-security-policy'].replace("connect-src 'self';", `connect-src 'self' ${[...origins].join(' ')};`),
   } : SECURITY;
   const streams = new Map();
+  const inFlight = new Map();
   const devices = new Devices(home, token, (id) => {
     for (const response of streams.get(id) || []) response.end();
     streams.delete(id);
+    for (const controller of inFlight.get(id) || []) controller.abort();
+    inFlight.delete(id);
   });
   const store = new Store(home);
   const adapters = buildAdapters(config);
@@ -259,14 +262,27 @@ function buildHost({ home, port, listen, allowHosts }, release) {
       const pointer = input.id && /^(sessions|git)\./.test(op.name) ? delegated.pointer(input.id) : null;
       if (pointer || op.name.startsWith('peers.') || input.peer || (op.name === 'permissions.decide' && input.id.includes(':'))) {
         const abort = new AbortController();
+        if (identity.id) {
+          if (!inFlight.has(identity.id)) inFlight.set(identity.id, new Set());
+          inFlight.get(identity.id).add(abort);
+          const untrack = () => {
+            const active = inFlight.get(identity.id);
+            active?.delete(abort);
+            if (!active?.size) inFlight.delete(identity.id);
+          };
+          res.once('finish', untrack);
+          res.once('close', untrack);
+        }
         res.once('close', () => abort.abort());
         context.signal = abort.signal;
         context.recheck = () => requireToken(identity);
       }
       if (op.name === 'devices.pair') {
-        // Origin can indicate HTTPS behind a proxy. The authority must match the checked Host.
+        // A configured public origin is authoritative. Otherwise only a matching HTTPS Origin can
+        // upgrade links, because an unrelated browser origin says nothing about this request's transport.
         const httpsBase = new URL(`https://${host}`).origin;
-        context.base = req.headers.origin === httpsBase ? httpsBase : new URL(base).origin;
+        context.base = httpOrigin(config.public_origin) ||
+          (req.headers.origin === httpsBase ? httpsBase : new URL(base).origin);
       }
       if (wantsStream && !pointer) {
         if (op.name === 'terminals.output') return terminalStream(res, run[op.name](input), identity.id);
@@ -277,6 +293,7 @@ function buildHost({ home, port, listen, allowHosts }, release) {
       const result = pointer
         ? await delegated.call(pointer, op.name, input, context, { stream: wantsStream })
         : await run[op.name](input, context);
+      context.recheck?.();
       if (needsToken && (req.method === 'GET' || memoryReply)) requireToken(identity);
       if (result instanceof PeerReply) return sendPeer(res, result, identity.id);
       json(res, 200, result);

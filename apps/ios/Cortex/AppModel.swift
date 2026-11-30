@@ -81,7 +81,8 @@ final class AppModel {
     var resting: [Session] { openSessions.filter { !$0.isBusy } }
     var recentFolders: [String] {
         var seen = Set<String>()
-        return sessions.map { $0.sourceCwd ?? $0.worktree?.repo ?? $0.cwd }.filter { seen.insert($0).inserted }.prefix(12).map { $0 }
+        return sessions.filter { $0.peer == nil }.map { $0.sourceCwd ?? $0.worktree?.repo ?? $0.cwd }
+            .filter { seen.insert($0).inserted }.prefix(12).map { $0 }
     }
 
     func start() {
@@ -143,7 +144,7 @@ final class AppModel {
                     let client = HostClient(base: host.url, token: host.token)
                     do {
                         let info: HostInfo = try await client.send("GET", "/v1", timeout: 3)
-                        let status = info.counts.map { "Reachable · \($0.pendingPermissions) pending approvals" } ?? "Approvals unavailable"
+                        let status = info.counts.map { "Reachable · \($0.pendingPermissions) local pending approvals" } ?? "Approvals unavailable"
                         return (host.id, status)
                     } catch let error as ApiFailure where error.code != "host_unreachable" {
                         return (host.id, "Approvals unavailable")
@@ -241,7 +242,8 @@ final class AppModel {
 
     func decide(_ permission: Permission, _ decision: String) async {
         await attempt { client in
-            let _: JSONValue = try await client.send("POST", "/v1/permissions/\(permission.id)", body: ["decision": decision])
+            let safe = permission.id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+            let _: JSONValue = try await client.send("POST", "/v1/permissions/\(safe)", body: ["decision": decision])
         }
         await refresh()
     }

@@ -32,7 +32,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p(`- Base URL: \`${base}\` (the person may give you another).`);
   p('- Send `Authorization: Bearer <token>` for `/v1` calls. For `devices.claim`, omit that header and send the pairing code in a JSON body. The owner token, printed by `cortex-host token`, grants every scope. Device tokens grant the scopes returned at claim.');
   p('- Device pairing defaults to read and approve. Request git explicitly for Git writes and terminal explicitly for interactive shells and their live output.');
-  p('- API refusals are JSON with error.code, error.message and error.fix. A field error can also name the field. JSON request bodies over 2 MB get a 413 refusal.');
+  p('- Refusals produced by this host are JSON with error.code, error.message and error.fix. A field error can also name the field. A relayed peer response can be non-JSON. JSON request bodies over 2 MB get a 413 refusal.');
   p('- On the host machine use `cortex-host call <operation> --field value` or MCP via `cortex-host mcp` for request-and-reply operations. Live event feeds are HTTP only.');
   p();
   p('## The loop');
@@ -85,7 +85,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p();
   p('The host has no telemetry, analytics or update check. The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected model server.');
   p();
-  p('Peer operations contact other Cortex hosts only after a person adds a peer. The calling host stores the peer device token in mode 0600 `peers.json` and sends it to the configured peer. Pair with the narrowest required scopes.');
+  p('Peer operations contact other Cortex hosts only after a person adds a peer. The calling host stores the peer device token in mode 0600 `peers.json` and sends it with operation arguments, which can include folder paths, prompts and approval notes. Delegated summaries copied back can retain observed prompt and message snippets. Plain HTTP does not encrypt this connection; use HTTPS or an encrypted private network for a nonloopback peer. Pair with the narrowest required scopes.');
   p();
   p('When a session approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription.');
   p();

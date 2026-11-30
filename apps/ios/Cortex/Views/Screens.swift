@@ -215,7 +215,9 @@ struct SessionView: View {
                     } else if timeline.busy {
                         HStack(spacing: Theme.Space.xs) {
                             StateDot(mark: session?.state == "waiting" ? .waiting : .running)
-                            Text(session?.state == "waiting" ? "Waiting for your answer" : "Working").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+                            Text(session?.state == "waiting"
+                                 ? session?.peer.map { "Waiting for your answer on \($0)" } ?? "Waiting for your answer"
+                                 : "Working").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
                         }
                     }
                     if let session, model.info?.scopes?.contains("control") == true, session.peer == nil,

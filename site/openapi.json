@@ -12,7 +12,7 @@
   "/v1": {
    "get": {
     "operationId": "host.info",
-    "summary": "What this host is, which agents passed detection, and what needs attention right now.",
+    "summary": "What this host is, which agents passed detection, and local sessions and approvals that need attention.",
     "parameters": [],
     "security": [
      {
@@ -341,6 +341,14 @@
          "peer": {
           "type": "string",
           "description": "Create the session on this configured peer. The folder must exist there."
+         },
+         "request_id": {
+          "type": "string",
+          "description": "Idempotency key for delegated creation. Reuse it to reconcile an incomplete attempt."
+         },
+         "_delegation_id": {
+          "type": "string",
+          "description": "Host-to-host idempotency key. Direct clients should not send it."
          }
         },
         "required": [
@@ -1779,7 +1787,7 @@
   "/v1/permissions": {
    "get": {
     "operationId": "permissions.list",
-    "summary": "Approval requests waiting for an answer, across all sessions.",
+    "summary": "Approval requests waiting on this host. For a delegated session, switch to its peer or use sessions.wait.",
     "parameters": [],
     "security": [
      {
@@ -3255,7 +3263,7 @@
   "/v1/peers/{name}/call": {
    "post": {
     "operationId": "peers.call",
-    "summary": "Forward a request-and-reply operation advertised by the peer. Also requires that operation’s scope.",
+    "summary": "Forward a non-streaming Cortex operation on a safe /v1 route advertised with recognized scope metadata by the peer. Peer, device, terminal, event, chained delegation and delegated-memory operations are excluded. The peer status and body pass through; non-JSON bodies use application/octet-stream.",
     "parameters": [
      {
       "name": "name",
@@ -3304,7 +3312,7 @@
         "properties": {
          "op": {
           "type": "string",
-          "description": "An operation ID from the peer’s OpenAPI document."
+          "description": "An eligible operation ID from the peer’s OpenAPI document."
          },
          "input": {
           "type": "object",
@@ -3324,7 +3332,7 @@
   "/v1/events": {
    "get": {
     "operationId": "events.feed",
-    "summary": "An HTTP-only live stream (text/event-stream) of new stored events across sessions.",
+    "summary": "An HTTP-only live stream (text/event-stream) of new stored events from sessions owned by this host.",
     "parameters": [],
     "security": [
      {

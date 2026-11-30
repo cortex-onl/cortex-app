@@ -1,10 +1,13 @@
 // A local session ID names a persisted pointer. The peer owns the actual session and log.
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
-import { ApiError, newId } from './util.js';
+import { ApiError, newId, now } from './util.js';
 import { PeerReply, badReply, forbidden } from './peers.js';
 
-const permissionId = (id, remoteId) => `${id}:${remoteId}`;
+const permissionId = (id, remoteId) => {
+  if (typeof remoteId !== 'string' || !/^perm_[a-f0-9]{12}$/.test(remoteId)) throw badReply();
+  return `${id}:${remoteId}`;
+};
 const permission = (pointer, p) => ({ ...p, id: permissionId(pointer.id, p.id), session_id: pointer.id });
 
 function event(pointer, ev) {
@@ -23,11 +26,14 @@ async function* events(body, pointer) {
   const lines = createInterface({ input, crlfDelay: Infinity });
   try {
     for await (const line of lines) {
-      if (!line.startsWith('data: ')) {
+      const field = /^data:\s?(.*)$/.exec(line);
+      if (!field) {
         yield line + '\n';
         continue;
       }
-      yield 'data: ' + JSON.stringify(event(pointer, JSON.parse(line.slice(6)))) + '\n';
+      let parsed;
+      try { parsed = JSON.parse(field[1]); } catch { throw badReply(); }
+      yield 'data: ' + JSON.stringify(event(pointer, parsed)) + '\n';
     }
   } finally {
     lines.close();
@@ -41,10 +47,11 @@ export class DelegatedSessions {
     this.peers = peers;
   }
 
-  save(pointer, session) {
+  save(pointer, session, overrides = {}) {
     if (!session || session.id !== pointer.remote_id || typeof session.updated_at !== 'string' || !Number.isSafeInteger(session.seq)) throw badReply();
     const { id, remote_id, peer, _peer_id } = pointer;
-    const summary = { ...session, id, remote_id, peer, _peer_id };
+    const summary = { ...session, ...overrides, id, remote_id, peer, _peer_id,
+      _delegation_key: pointer._delegation_key, _delegation_request_id: pointer._delegation_request_id };
     const current = this.hub.sessions.get(id);
     if (!current || current.seq <= summary.seq) {
       this.hub.store.saveSession(summary);
@@ -56,11 +63,35 @@ export class DelegatedSessions {
   async create({ peer: name, ...input }, context) {
     if (context.fromPeer) throw forbidden();
     const peer = this.peers.must(name);
-    const reply = await this.peers.call(peer, 'sessions.create', input, context);
+    const requestId = input.request_id;
+    if (requestId !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(requestId)) {
+      throw new ApiError(400, 'bad_field', 'The delegation request ID is invalid.',
+        'Use up to 128 letters, digits, underscores or hyphens, starting with a letter or digit.', 'request_id');
+    }
+    let pointer = requestId && [...this.hub.sessions.values()].find((session) =>
+      session._delegation_request_id === requestId && session.peer === name && session._peer_id === peer.id);
+    if (pointer?.remote_id) return this.hub.view(pointer);
+    if (!pointer) {
+      const stamp = now();
+      pointer = {
+        id: newId('ses'), peer: name, remote_id: null, _peer_id: peer.id,
+        _delegation_key: newId('delegate'), _delegation_request_id: requestId,
+        creation_incomplete: true, agent: input.agent, agent_label: input.agent, cwd: input.cwd,
+        model: input.model || null, mode: input.mode || 'ask', title: input.title || 'Delegated session',
+        state: 'creating', seq: 0, turns: 0, created_at: stamp, updated_at: stamp,
+        usage: { input_tokens: 0, output_tokens: 0, cost_usd: 0 },
+        last_prompt: null, last_message: null, last_turn: null, last_error: null,
+      };
+      this.hub.store.saveSession(pointer);
+      this.hub.sessions.set(pointer.id, pointer);
+    }
+    const { request_id: _requestId, ...remoteInput } = input;
+    const reply = await this.peers.call(peer, 'sessions.create',
+      { ...remoteInput, _delegation_id: pointer._delegation_key }, context);
     if (reply.status !== 200) return reply;
     const session = json(reply);
     if (typeof session?.id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(session.id)) throw badReply();
-    return this.save({ id: newId('ses'), peer: name, remote_id: session.id, _peer_id: peer.id }, session);
+    return this.save({ ...pointer, remote_id: session.id }, session);
   }
 
   pointer(id) {
@@ -70,6 +101,10 @@ export class DelegatedSessions {
 
   async call(pointer, op, input, context, { stream = false } = {}) {
     if (context.fromPeer) throw forbidden();
+    if (!pointer.remote_id) {
+      throw new ApiError(409, 'delegation_incomplete', 'The delegated session may not have finished being created.',
+        'Retry sessions.create with the same peer and request_id to reconcile it.');
+    }
     const peer = this.peers.must(pointer.peer, pointer._peer_id);
     const reply = await this.peers.call(peer, op, { ...input, id: pointer.remote_id },
       { ...context, delegatedSession: pointer.id }, { stream });
@@ -89,6 +124,11 @@ export class DelegatedSessions {
       return { ...answer, events: answer.events.map((ev) => event(pointer, ev)) };
     }
     if (op === 'git.status') this.peers.resolveActions(pointer.id);
+    if (op === 'sessions.spawn') {
+      if (typeof answer?.id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(answer.id)) throw badReply();
+      const child = { id: newId('ses'), peer: pointer.peer, remote_id: answer.id, _peer_id: pointer._peer_id };
+      return this.save(child, answer, { parent: { session: pointer.id } });
+    }
     if (op === 'sessions.prompt' || op === 'sessions.interrupt') return { ...answer, session_id: pointer.id };
     return answer;
   }
@@ -101,6 +141,7 @@ export class DelegatedSessions {
       throw new ApiError(404, 'unknown_permission', 'This delegated approval is unavailable.',
         'Use the approval ID returned by the session wait or event log.', 'id');
     }
+    permissionId(pointer.id, remoteId);
     const peer = this.peers.must(pointer.peer, pointer._peer_id);
     const reply = await this.peers.call(peer, 'permissions.decide', { ...input, id: remoteId, session: pointer.remote_id }, context, { bindSession: true });
     return reply.status === 200 ? permission(pointer, json(reply)) : reply;

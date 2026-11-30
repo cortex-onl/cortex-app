@@ -42,7 +42,7 @@ const TERMINAL_SIZE = {
 };
 
 export const OPS = [
-  { name: 'host.info', method: 'GET', scope: 'read', path: '/v1', summary: 'What this host is, which agents passed detection, and what needs attention right now.', input: {} },
+  { name: 'host.info', method: 'GET', scope: 'read', path: '/v1', summary: 'What this host is, which agents passed detection, and local sessions and approvals that need attention.', input: {} },
   { name: 'agents.list', method: 'GET', scope: 'read', path: '/v1/agents', summary: 'Known adapters and model lists. A CLI must pass detection to be available. A turn can still fail if it is signed out or the account cannot run it. Unavailable registry entries are omitted.',
     input: { fresh: { type: 'boolean', description: 'Detect again instead of using the result from the last 30 seconds.' } } },
   { name: 'profiles.list', method: 'GET', scope: 'read', path: '/v1/profiles', summary: 'List profile names, agents, environment keys and folder paths.', input: {} },
@@ -63,6 +63,8 @@ export const OPS = [
       worktree: { type: 'boolean', default: false, description: 'Create a worktree from HEAD when Git identifies the primary checkout and the host worktree directory is outside every checkout and Git metadata.' },
       branch: { type: 'string', description: 'New branch name for the worktree. Defaults to cortex/<session-id>.' },
       peer: { type: 'string', description: 'Create the session on this configured peer. The folder must exist there.' },
+      request_id: { type: 'string', description: 'Idempotency key for delegated creation. Reuse it to reconcile an incomplete attempt.' },
+      _delegation_id: { type: 'string', description: 'Host-to-host idempotency key. Direct clients should not send it.' },
     } },
   { name: 'folders.inspect', method: 'GET', scope: 'read', path: '/v1/folders/inspect', summary: 'Check whether a folder is in a git working tree.', input: { cwd: { type: 'string', required: true, description: 'Folder to inspect.' } } },
   { name: 'sessions.list', method: 'GET', scope: 'read', path: '/v1/sessions', summary: 'Local sessions and last observed delegated sessions, most recently active first. Peer callers see local sessions.',
@@ -127,7 +129,7 @@ export const OPS = [
   { name: 'plans.list', method: 'GET', scope: 'read', path: '/v1/plans', summary: 'List saved plans and their step states, newest first.', input: {} },
   { name: 'plans.cancel', method: 'POST', scope: 'control', path: '/v1/plans/{id}/cancel', summary: 'Cancel a plan, request interruption of its active steps and keep completed steps. Without read scope, return only the plan id and status.',
     input: { id: ID('plan') } },
-  { name: 'permissions.list', method: 'GET', scope: 'read', path: '/v1/permissions', summary: 'Approval requests waiting for an answer, across all sessions.', input: {} },
+  { name: 'permissions.list', method: 'GET', scope: 'read', path: '/v1/permissions', summary: 'Approval requests waiting on this host. For a delegated session, switch to its peer or use sessions.wait.', input: {} },
   { name: 'permissions.decide', method: 'POST', scope: 'approve', path: '/v1/permissions/{id}', summary: 'Answer an approval request.',
     input: { id: ID('approval request'), decision: { type: 'string', required: true, enum: ['allow', 'allow_session', 'deny'], description: 'Use a choice from the pending request’s decisions when present. For Codex and ACP, allow_session uses the agent’s offered session or persistent choice. For other agents, allow_session allows the tool for the rest of the session. Allow approves this once. ACP deny cancels the request when the agent offers no one-time refusal.' }, note: { type: 'string', description: 'A denial note sent to Claude Code or the built-in model loop.' },
       session: { type: 'string', description: 'Require this approval to belong to the given session ID.' } } },
@@ -194,10 +196,10 @@ export const OPS = [
       token: { type: 'string', required: true, description: 'The peer device token. Send it in the JSON body.' } } },
   { name: 'peers.list', method: 'GET', scope: 'read', path: '/v1/peers', summary: 'List peer names, URLs and last reach results.', input: {} },
   { name: 'peers.remove', method: 'DELETE', scope: 'admin', path: '/v1/peers/{name}', summary: 'Remove a configured peer.', input: { name: PEER_NAME } },
-  { name: 'peers.call', method: 'POST', scope: 'control', path: '/v1/peers/{name}/call', summary: 'Forward a request-and-reply operation advertised by the peer. Also requires that operation’s scope.',
-    input: { name: PEER_NAME, op: { type: 'string', required: true, description: 'An operation ID from the peer’s OpenAPI document.' },
+  { name: 'peers.call', method: 'POST', scope: 'control', path: '/v1/peers/{name}/call', summary: 'Forward a non-streaming Cortex operation on a safe /v1 route advertised with recognized scope metadata by the peer. Peer, device, terminal, event, chained delegation and delegated-memory operations are excluded. The peer status and body pass through; non-JSON bodies use application/octet-stream.',
+    input: { name: PEER_NAME, op: { type: 'string', required: true, description: 'An eligible operation ID from the peer’s OpenAPI document.' },
       input: { type: 'object', required: true, description: 'The peer operation’s input, including any path parameters.' } } },
-  { name: 'events.feed', method: 'GET', scope: 'read', path: '/v1/events', stream: true, streamOnly: true, summary: 'An HTTP-only live stream (text/event-stream) of new stored events across sessions.', input: {} },
+  { name: 'events.feed', method: 'GET', scope: 'read', path: '/v1/events', stream: true, streamOnly: true, summary: 'An HTTP-only live stream (text/event-stream) of new stored events from sessions owned by this host.', input: {} },
 ];
 
 // A claim is authorized by its invitation code.
@@ -222,7 +224,19 @@ export function bindOps({ hub, adapters, config, push, devices, peers, delegated
     return model;
   }
 
-  const createSession = async (input, parent) => {
+  const delegatedCreates = new Map();
+  const createSession = async (input, parent, context = {}) => {
+    const key = input._delegation_id;
+    if (key) {
+      if (!context.fromPeer || !/^delegate_[a-f0-9]{12}$/.test(key)) throw forbidden();
+      const scoped = `${context.identity.id}:${key}`;
+      const existing = [...hub.sessions.values()].find((session) => session.delegation_id === scoped);
+      if (existing) return hub.view(existing);
+      if (delegatedCreates.has(scoped)) return delegatedCreates.get(scoped);
+      const pending = createSession({ ...input, _delegation_id: undefined, delegation_id: scoped }, parent, context);
+      delegatedCreates.set(scoped, pending);
+      try { return await pending; } finally { delegatedCreates.delete(scoped); }
+    }
     hub.profiles.envFor(input.profile, input.agent);
     return hub.createSession({ ...input, model: input.model || await defaultModel(input.agent) }, parent);
   };
@@ -246,7 +260,7 @@ export function bindOps({ hub, adapters, config, push, devices, peers, delegated
     'profiles.list': (_input, { identity }) => ({ ...hub.profiles.list(), can_manage: identity.scopes.includes('admin') }),
     'profiles.set': (input) => hub.profiles.set(input),
     'profiles.delete': ({ name }) => hub.profiles.delete(name),
-    'sessions.create': (input, context) => input.peer ? delegated.create(input, context) : createSession(input),
+    'sessions.create': (input, context) => input.peer ? delegated.create(input, context) : createSession(input, undefined, context),
     'folders.inspect': async ({ cwd }) => inspect(cwd),
     'sessions.list': async (input, { fromPeer } = {}) => ({ sessions: hub.list({ ...input, localOnly: fromPeer }) }),
     'sessions.get': async ({ id }) => hub.view(hub.must(id)),

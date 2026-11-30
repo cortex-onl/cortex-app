@@ -9,7 +9,7 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 - Base URL: `http://127.0.0.1:7717` (the person may give you another).
 - Send `Authorization: Bearer <token>` for `/v1` calls. For `devices.claim`, omit that header and send the pairing code in a JSON body. The owner token, printed by `cortex-host token`, grants every scope. Device tokens grant the scopes returned at claim.
 - Device pairing defaults to read and approve. Request git explicitly for Git writes and terminal explicitly for interactive shells and their live output.
-- API refusals are JSON with error.code, error.message and error.fix. A field error can also name the field. JSON request bodies over 2 MB get a 413 refusal.
+- Refusals produced by this host are JSON with error.code, error.message and error.fix. A field error can also name the field. A relayed peer response can be non-JSON. JSON request bodies over 2 MB get a 413 refusal.
 - On the host machine use `cortex-host call <operation> --field value` or MCP via `cortex-host mcp` for request-and-reply operations. Live event feeds are HTTP only.
 
 ## The loop
@@ -33,7 +33,7 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 
 ### host.info
 
-`GET /v1` What this host is, which agents passed detection, and what needs attention right now.
+`GET /v1` What this host is, which agents passed detection, and local sessions and approvals that need attention.
 Required scope: `read`.
 
 ### agents.list
@@ -75,6 +75,8 @@ Required scope: `control`.
 - `worktree` (boolean, optional, default false): Create a worktree from HEAD when Git identifies the primary checkout and the host worktree directory is outside every checkout and Git metadata.
 - `branch` (string, optional): New branch name for the worktree. Defaults to cortex/<session-id>.
 - `peer` (string, optional): Create the session on this configured peer. The folder must exist there.
+- `request_id` (string, optional): Idempotency key for delegated creation. Reuse it to reconcile an incomplete attempt.
+- `_delegation_id` (string, optional): Host-to-host idempotency key. Direct clients should not send it.
 
 ### folders.inspect
 
@@ -251,7 +253,7 @@ Required scope: `control`.
 
 ### permissions.list
 
-`GET /v1/permissions` Approval requests waiting for an answer, across all sessions.
+`GET /v1/permissions` Approval requests waiting on this host. For a delegated session, switch to its peer or use sessions.wait.
 Required scope: `read`.
 
 ### permissions.decide
@@ -433,15 +435,15 @@ Required scope: `admin`.
 
 ### peers.call
 
-`POST /v1/peers/{name}/call` Forward a request-and-reply operation advertised by the peer. Also requires that operation’s scope.
+`POST /v1/peers/{name}/call` Forward a non-streaming Cortex operation on a safe /v1 route advertised with recognized scope metadata by the peer. Peer, device, terminal, event, chained delegation and delegated-memory operations are excluded. The peer status and body pass through; non-JSON bodies use application/octet-stream.
 Required scope: `control`.
 - `name` (string, required, in the path): The configured peer name.
-- `op` (string, required): An operation ID from the peer’s OpenAPI document.
+- `op` (string, required): An eligible operation ID from the peer’s OpenAPI document.
 - `input` (object, required): The peer operation’s input, including any path parameters.
 
 ### events.feed
 
-`GET /v1/events` An HTTP-only live stream (text/event-stream) of new stored events across sessions.
+`GET /v1/events` An HTTP-only live stream (text/event-stream) of new stored events from sessions owned by this host.
 Required scope: `read`.
 
 ## Example
@@ -464,7 +466,7 @@ By default, sessions are plain text files under `~/.cortex/host/sessions/<id>/`,
 
 The host has no telemetry, analytics or update check. The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected model server.
 
-Peer operations contact other Cortex hosts only after a person adds a peer. The calling host stores the peer device token in mode 0600 `peers.json` and sends it to the configured peer. Pair with the narrowest required scopes.
+Peer operations contact other Cortex hosts only after a person adds a peer. The calling host stores the peer device token in mode 0600 `peers.json` and sends it with operation arguments, which can include folder paths, prompts and approval notes. Delegated summaries copied back can retain observed prompt and message snippets. Plain HTTP does not encrypt this connection; use HTTPS or an encrypted private network for a nonloopback peer. Pair with the narrowest required scopes.
 
 When a session approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription.
 

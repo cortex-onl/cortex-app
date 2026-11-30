@@ -1,7 +1,10 @@
 // Peer credentials stay in the host directory. Every request uses the configured origin,
 // the peer's advertised route, and a device token scoped by both hosts.
-import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync, readSync,
+  readdirSync, renameSync, rmSync, writeFileSync,
+} from 'node:fs';
+import { basename, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { requireScope } from './devices.js';
 import { ApiError, newId, now } from './util.js';
@@ -34,6 +37,131 @@ const blockedName = /^(peers|devices|terminals)(\.|$)/;
 const routePattern = /^\/v1(?:\/(?:[a-zA-Z0-9_-]+|\{\w+\}))*$/;
 const blockedPath = /^\/v1\/(peers|devices|terminals|pair|events)(\/|$)/;
 const methods = ['get', 'post', 'put', 'patch', 'delete'];
+const MAX_REPLY_BYTES = 2_000_000;
+const MAX_CALLS_PER_PEER = 8;
+const fileIdentity = (stat) => `${stat.dev}:${stat.ino}`;
+
+function privateDirectory(path) {
+  const stat = lstatSync(path, { bigint: true });
+  if (!stat.isDirectory() || resolve(path) !== path || stat.uid !== BigInt(process.geteuid?.() ?? stat.uid)) {
+    throw new Error('The peer credential directory is not a private local directory.');
+  }
+  return fileIdentity(stat);
+}
+
+function readCredentials(file) {
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const first = fstatSync(fd, { bigint: true });
+    if (!first.isFile() || first.nlink !== 1n || first.uid !== BigInt(process.geteuid?.() ?? first.uid) ||
+        first.size > BigInt(MAX_REPLY_BYTES)) throw new Error('The peer credential file is not a private regular file.');
+    fchmodSync(fd, 0o600);
+    const current = fstatSync(fd, { bigint: true });
+    const bytes = Buffer.alloc(Number(current.size) + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const count = readSync(fd, bytes, offset, bytes.length - offset, offset);
+      if (!count) break;
+      offset += count;
+    }
+    const after = fstatSync(fd, { bigint: true });
+    if (offset !== Number(current.size) || fileIdentity(after) !== fileIdentity(current) ||
+        after.size !== current.size || after.mtimeNs !== current.mtimeNs) {
+      throw new Error('The peer credential file changed while it was read.');
+    }
+    return JSON.parse(bytes.subarray(0, offset).toString('utf8'));
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function withStoreLock(home, use) {
+  const file = join(home, 'peers.lock');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let fd;
+    try {
+      fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+      writeFileSync(fd, String(process.pid));
+      fsyncSync(fd);
+    } catch (error) {
+      if (fd !== undefined) closeSync(fd);
+      if (error.code !== 'EEXIST' || attempt) throw error;
+      const stale = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+      let pid;
+      try {
+        const stat = fstatSync(stale, { bigint: true });
+        if (!stat.isFile() || stat.nlink !== 1n || stat.uid !== BigInt(process.geteuid?.() ?? stat.uid) || stat.size > 20n) {
+          throw new Error('The peer credential lock is unsafe.');
+        }
+        const bytes = Buffer.alloc(Number(stat.size));
+        readSync(stale, bytes, 0, bytes.length, 0);
+        pid = Number(bytes.toString('utf8'));
+      } finally { closeSync(stale); }
+      try {
+        process.kill(pid, 0);
+        throw new Error('The peer credential store is busy.');
+      } catch (check) {
+        if (check.code !== 'ESRCH') throw check;
+      }
+      rmSync(file);
+      continue;
+    }
+    try { return use(); }
+    finally {
+      closeSync(fd);
+      rmSync(file, { force: true });
+    }
+  }
+}
+
+async function readLimited(body) {
+  if (!body) return Buffer.alloc(0);
+  const reader = body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return Buffer.concat(chunks, size);
+      size += value.byteLength;
+      if (size > MAX_REPLY_BYTES) {
+        await reader.cancel();
+        throw badReply();
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function leasedStream(body, release) {
+  const reader = body.getReader();
+  let released = false;
+  const finish = () => {
+    if (released) return;
+    released = true;
+    release();
+  };
+  return new ReadableStream({
+    async pull(controller) {
+      try {
+        const { value, done } = await reader.read();
+        if (done) {
+          finish();
+          controller.close();
+        } else controller.enqueue(value);
+      } catch (error) {
+        finish();
+        controller.error(error);
+      }
+    },
+    async cancel(reason) {
+      finish();
+      await reader.cancel(reason);
+    },
+  });
+}
 
 function operation(paths, name) {
   for (const [path, entries] of Object.entries(paths)) {
@@ -73,13 +201,24 @@ function requestFor(peer, { path, method, entry }, input) {
 
 export class Peers {
   constructor(home, ops) {
+    this.home = resolve(home);
+    this.homeIdentity = privateDirectory(this.home);
     this.file = join(home, 'peers.json');
     this.actionFile = join(home, 'peer-actions.json');
     this.scopes = new Map(ops.map(({ name, scope }) => [name, scope]));
+    this.active = new Map();
+    withStoreLock(this.home, () => {
+      const prefix = basename(this.file) + '.';
+      for (const name of readdirSync(this.home)) {
+        if (!name.startsWith(prefix) || !name.endsWith('.tmp')) continue;
+        const path = join(this.home, name);
+        const stat = lstatSync(path, { bigint: true });
+        if (stat.isFile() && stat.nlink === 1n && stat.uid === BigInt(process.geteuid?.() ?? stat.uid)) rmSync(path);
+      }
+    });
     let entries = [];
     try {
-      chmodSync(this.file, 0o600);
-      entries = JSON.parse(readFileSync(this.file, 'utf8'));
+      entries = readCredentials(this.file);
     } catch (err) {
       if (err.code !== 'ENOENT') throw err;
     }
@@ -105,15 +244,28 @@ export class Peers {
   }
 
   save(entries) {
-    const tmp = this.file + '.' + randomUUID() + '.tmp';
-    try {
-      const credentials = [...entries.values()].map(({ name, url, id, token }) => ({ name, url, id, token }));
-      writeFileSync(tmp, JSON.stringify(credentials, null, 2), { flag: 'wx', mode: 0o600 });
-      renameSync(tmp, this.file);
-    } finally {
-      rmSync(tmp, { force: true });
-    }
-    this.entries = entries;
+    if (privateDirectory(this.home) !== this.homeIdentity) throw new Error('The peer credential directory was replaced.');
+    return withStoreLock(this.home, () => {
+      const tmp = this.file + '.' + randomUUID() + '.tmp';
+      try {
+        const credentials = [...entries.values()].map(({ name, url, id, token }) => ({ name, url, id, token }));
+        writeFileSync(tmp, JSON.stringify(credentials, null, 2), { flag: 'wx', mode: 0o600 });
+        const fd = openSync(tmp, constants.O_RDONLY | constants.O_NOFOLLOW);
+        try {
+          const stat = fstatSync(fd, { bigint: true });
+          if (!stat.isFile() || stat.nlink !== 1n) throw new Error('The temporary peer credential file is unsafe.');
+          fchmodSync(fd, 0o600);
+          fsyncSync(fd);
+        } finally { closeSync(fd); }
+        if (privateDirectory(this.home) !== this.homeIdentity) throw new Error('The peer credential directory was replaced.');
+        renameSync(tmp, this.file);
+        const directory = openSync(this.home, constants.O_RDONLY);
+        try { fsyncSync(directory); } finally { closeSync(directory); }
+      } finally {
+        rmSync(tmp, { force: true });
+      }
+      this.entries = entries;
+    });
   }
 
   add({ name, url, token }) {
@@ -163,51 +315,64 @@ export class Peers {
   async call(peer, name, input, { identity, signal, recheck, delegatedSession }, { stream = false, bindSession = false } = {}) {
     if (blockedName.test(name) || name === 'events.feed' || (name === 'sessions.create' && Object.hasOwn(input, 'peer'))) throw forbidden();
     if (this.scopes.has(name)) requireScope(identity, this.scopes.get(name));
+    const count = this.active.get(peer.name) || 0;
+    if (count >= MAX_CALLS_PER_PEER) {
+      throw new ApiError(429, 'peer_busy', 'This peer already has too many forwarded calls.',
+        'Wait for an earlier peer call to finish, then try again.');
+    }
+    this.active.set(peer.name, count + 1);
+    let released = false;
+    let transferLease = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      const remaining = (this.active.get(peer.name) || 1) - 1;
+      if (remaining) this.active.set(peer.name, remaining);
+      else this.active.delete(peer.name);
+    };
     const signals = [this.connections.get(peer.name).signal];
     if (signal) signals.push(signal);
     const discoverySignal = AbortSignal.any([...signals, AbortSignal.timeout(3000)]);
-    let spec;
+    let spec, result, timer, action = null;
     try {
       spec = await fetch(peer.url + '/openapi.json', { redirect: 'manual', signal: discoverySignal });
-    } catch {
-      this.record(peer, null);
-      throw unreachable();
-    }
-    this.record(peer, spec.status);
-    if (!spec.ok) {
-      await spec.body?.cancel();
-      throw badReply();
-    }
-    let paths;
-    try { ({ paths } = await spec.json()); }
-    catch { if (discoverySignal.aborted) throw unreachable(); throw badReply(); }
-    if (!paths || typeof paths !== 'object' || Array.isArray(paths)) throw badReply();
-    const route = operation(paths, name);
-    if (bindSession && !route.entry.requestBody?.content?.['application/json']?.schema?.properties?.session) throw forbidden();
-    const { url, body } = requestFor(peer, route, input);
-    requireScope(identity, route.entry['x-cortex-scope']);
-    if (this.must(peer.name, peer.id) !== peer) throw unreachable();
-    recheck?.();
+      this.record(peer, spec.status);
+      if (!spec.ok) {
+        await spec.body?.cancel();
+        throw badReply();
+      }
+      let paths;
+      try { ({ paths } = JSON.parse((await readLimited(spec.body)).toString('utf8'))); }
+      catch (error) {
+        if (error instanceof ApiError) throw error;
+        if (discoverySignal.aborted) throw unreachable();
+        throw badReply();
+      }
+      if (!paths || typeof paths !== 'object' || Array.isArray(paths)) throw badReply();
+      const route = operation(paths, name);
+      if (bindSession && !route.entry.requestBody?.content?.['application/json']?.schema?.properties?.session) throw forbidden();
+      const { url, body } = requestFor(peer, route, input);
+      requireScope(identity, route.entry['x-cortex-scope']);
+      if (this.must(peer.name, peer.id) !== peer) throw unreachable();
+      recheck?.();
 
-    const write = ['git.commit', 'git.push', 'git.pr'].includes(name);
-    const time = name === 'sessions.wait' ? 3000 + 1000 * Math.max(1, Math.min(Number(input.timeout_s ?? 60) || 60, 600))
-      : name === 'git.commit' ? 90_000
-        : name === 'git.push' ? 100_000
-          : name === 'git.pr' ? 130_000 : 3000;
-    const controller = new AbortController();
-    const requestSignal = AbortSignal.any([...signals, controller.signal]);
-    const timer = setTimeout(() => controller.abort(), time);
-    const action = write ? {
-      id: newId('action'), peer: peer.name, session: delegatedSession || null,
-      operation: name, started_at: now(),
-    } : null;
-    if (action) {
-      this.actions.push(action);
-      this.saveActions();
-    }
-    const planReceiptOnly = (name === 'plans.run' || name === 'plans.cancel') && !identity.scopes.includes('read');
-    let result;
-    try {
+      const write = ['git.commit', 'git.push', 'git.pr'].includes(name);
+      const time = name === 'sessions.wait' ? 3000 + 1000 * Math.max(1, Math.min(Number(input.timeout_s ?? 60) || 60, 600))
+        : name === 'git.commit' ? 90_000
+          : name === 'git.push' ? 100_000
+            : name === 'git.pr' ? 130_000 : 3000;
+      const controller = new AbortController();
+      const requestSignal = AbortSignal.any([...signals, controller.signal]);
+      timer = setTimeout(() => controller.abort(), time);
+      action = write ? {
+        id: newId('action'), peer: peer.name, session: delegatedSession || null,
+        operation: name, started_at: now(),
+      } : null;
+      if (action) {
+        this.actions.push(action);
+        this.saveActions();
+      }
+      const planReceiptOnly = (name === 'plans.run' || name === 'plans.cancel') && !identity.scopes.includes('read');
       result = await fetch(url, {
         method: route.method.toUpperCase(), body, redirect: 'manual', signal: requestSignal,
         headers: {
@@ -222,26 +387,32 @@ export class Peers {
       }
       this.record(peer, result.status);
       if (stream && result.ok && result.headers.get('content-type')?.startsWith('text/event-stream')) {
-        return new PeerReply(result.status, result.body, 'text/event-stream; charset=utf-8');
+        transferLease = true;
+        const body = leasedStream(result.body, release);
+        return new PeerReply(result.status, body, 'text/event-stream; charset=utf-8');
       }
       const type = result.headers.get('content-type')?.split(';')[0].trim();
+      const reply = await readLimited(result.body);
       if (planReceiptOnly && result.ok) {
-        const data = type === 'application/json' ? await result.json().catch(() => null) : null;
+        let data = null;
+        try { if (type === 'application/json') data = JSON.parse(reply.toString('utf8')); } catch { /* checked below */ }
         if (data?.id !== input.id || !['ready', 'running', 'done', 'cancelled'].includes(data?.status)) throw badReply();
         return new PeerReply(result.status, Buffer.from(JSON.stringify({ id: data.id, status: data.status })), 'application/json; charset=utf-8');
       }
-      return new PeerReply(result.status, Buffer.from(await result.arrayBuffer()),
+      return new PeerReply(result.status, reply,
         type === 'application/json' ? 'application/json; charset=utf-8' : 'application/octet-stream');
-    } catch (err) {
-      if (err instanceof ApiError) throw err;
+    } catch (error) {
       this.record(peer, result?.status ?? null);
       if (action) {
         throw new ApiError(409, 'peer_outcome_unknown', 'The peer connection ended before the Git action’s outcome was known.',
           `Inspect session ${delegatedSession || input.id} on peer ${peer.name} before retrying. The uncertain action is ${action.id}.`);
       }
+      if (error instanceof ApiError) throw error;
+      recheck?.();
       throw unreachable();
     } finally {
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
+      if (!transferLease) release();
     }
   }
 }

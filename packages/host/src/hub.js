@@ -94,7 +94,8 @@ export class Hub extends EventEmitter {
     return s;
   }
   view(s) {
-    const { native, allow_tools, checkpoint_workspace, worktree_identity, worktree_intent, worktree_kept_branch, ...pub } = s;
+    const { native, allow_tools, checkpoint_workspace, worktree_identity, worktree_intent, worktree_kept_branch,
+      delegation_id, ...pub } = s;
     if (s.race_id) delete pub.worktree;
     for (const k of Object.keys(pub)) if (k.startsWith('_')) delete pub[k];
     pub.pending_permissions = s._peer_id ? s.pending_permissions : this.pending(s.id).length;
@@ -224,6 +225,7 @@ export class Hub extends EventEmitter {
       last_prompt: null, last_message: null, last_turn: null, last_error: null,
       race_id: input.race_id || null, allow_tools: [], native: {},
       ...(input.race_id && { source_cwd: cwd }),
+      ...(input.delegation_id === undefined ? {} : { delegation_id: input.delegation_id }),
       ...(input.profile === undefined ? {} : { profile: input.profile }),
       ...(parent && { parent }),
     };

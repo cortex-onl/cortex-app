@@ -160,7 +160,7 @@ struct Session: Codable, Identifiable, Hashable {
     var stateWord: String {
         switch state {
         case "running": return "Working"
-        case "waiting": return "Needs you"
+        case "waiting": return peer.map { "Needs you on \($0)" } ?? "Needs you"
         case "closed": return "Closed"
         default: return lastTurn == "failed" ? "Stopped with an error" : "Ready"
         }

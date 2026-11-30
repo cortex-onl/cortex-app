@@ -42,7 +42,12 @@ function pagePairing() {
 }
 let active = demo || pairings.length === 0 ? undefined : pagePairing();
 function savePairing(pairing) {
-  pairings = [...pairings.filter(({ url }) => url !== pairing.url), pairing];
+  let latest = pairings;
+  try {
+    const saved = JSON.parse(store.get(pairingsKey));
+    if (Array.isArray(saved)) latest = saved;
+  } catch { /* Merge with the in-memory list when storage cannot be read. */ }
+  pairings = [...latest.filter(({ url }) => url !== pairing.url), pairing];
   store.set(pairingsKey, JSON.stringify(pairings));
   store.set(activeKey, pairing.url);
   if (pairing.url === localOrigin) store.set('cortex.token', pairing.token);
@@ -117,7 +122,7 @@ function setOnline(v) { if (state.online !== v) { state.online = v; renderSide()
 const ago = (iso) => { const s = Math.max(0, (Date.now() - new Date(iso)) / 1000); return s < 60 ? 'now' : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`; };
 const folder = (p) => (p || '').split('/').filter(Boolean).pop() || '/';
 const dotClass = (s) => (s.state === 'running' ? 'running' : s.state === 'waiting' ? 'waiting' : s.last_turn === 'failed' ? 'failed' : s.last_turn === 'completed' ? 'ok' : '');
-const stateWord = (s) => (s.state === 'running' ? 'Working' : s.state === 'waiting' ? 'Needs you' : s.state === 'closed' ? 'Closed' : s.last_turn === 'failed' ? 'Stopped with an error' : 'Ready');
+const stateWord = (s) => (s.state === 'running' ? 'Working' : s.state === 'waiting' ? `Needs you${s.peer ? ` on ${s.peer}` : ''}` : s.state === 'closed' ? 'Closed' : s.last_turn === 'failed' ? 'Stopped with an error' : 'Ready');
 const modeWord = (s) => s.agent === 'codex' || s.agent === 'codex-local' ? `${s.mode} mode`
   : s.mode === 'full' ? 'nothing waits for you' : s.mode === 'edits' ? 'commands wait for you' : 'edits and commands wait for you';
 const usageWord = (u) => { const n = (u?.input_tokens || 0) + (u?.output_tokens || 0); return n ? ` · ${n >= 1000 ? `${(n / 1000).toFixed(1)}k` : n} tokens${u.cost_usd ? ` · $${u.cost_usd.toFixed(2)}` : ''}` : ''; };
@@ -145,7 +150,7 @@ function toast(err) {
 }
 async function decide(id, decision, btn, isMerge) {
   if (btn) btn.disabled = true;
-  try { await api('POST', `/v1/permissions/${id}`, { decision }); await refresh(); }
+  try { await api('POST', `/v1/permissions/${encodeURIComponent(id)}`, { decision }); await refresh(); }
   catch (e) { toast(e); if (btn) btn.disabled = false; if (isMerge) await refresh().catch(toast); }
 }
 /** What the agent is asking to do, shown the way a person checks it: a command as a command, an edit as a diff. */
@@ -579,7 +584,7 @@ async function closeSession(id, session) {
 }
 
 function renderNew() {
-  const recent = [...new Set(state.sessions.map((s) => s.source_cwd || s.worktree?.repo || s.cwd))].slice(0, 12);
+  const recent = [...new Set(state.sessions.filter((s) => !s.peer).map((s) => s.source_cwd || s.worktree?.repo || s.cwd))].slice(0, 12);
   const ready = state.agents.filter((a) => a.runs !== 'test' || a.available);
   const agentNotes = { local: 'Local option', hosted: 'Configured model server', test: 'Scripted test agent' };
   const pick = (a, type) => h('label', { class: 'pick' }, h('input', { type, name: 'agent', value: a.id, disabled: !a.available }), h('b', null, a.label), h('span', null, a.available ? (agentNotes[a.runs] || 'Uses the agent’s own login') : 'Unavailable on this host'));
@@ -1035,7 +1040,7 @@ function renderPlanEditor() {
     for (const step of steps) fillAgents(step.agent);
   }).catch(toast);
 
-  const recent = [...new Set(state.sessions.map((session) => session.cwd))].slice(0, 12);
+  const recent = [...new Set(state.sessions.filter((session) => !session.peer).map((session) => session.cwd))].slice(0, 12);
   const form = h('form', { class: 'form', onsubmit: async (event) => {
     event.preventDefault();
     save.disabled = true;
@@ -1094,7 +1099,7 @@ function renderHosts() {
   const rows = pairings.map((pairing) => {
     const status = h('p', { class: 'note', role: 'status' }, 'Checking…');
     api('GET', '/v1', undefined, pairing.token, { url: pairing.url, signal: AbortSignal.timeout(3000) })
-      .then((info) => { status.textContent = `Reachable · ${info.counts.pending_permissions} pending approvals`; })
+      .then((info) => { status.textContent = `Reachable · ${info.counts.pending_permissions} local pending approvals`; })
       .catch((error) => {
         status.textContent = error.status
           ? `Reachable · ${error.status === 401 ? 'Pairing refused' : 'Approvals unavailable'}`
@@ -1259,7 +1264,7 @@ async function alertInHiddenTab(title) {
 
 async function boot(message) {
   if (!state.token) return route().name === 'hosts' ? renderHosts() : askToken(message);
-  try { state.info = await api('GET', '/v1', undefined, state.token, { signal: globalThis.AbortSignal?.timeout(3000) }); }
+  try { state.info = await api('GET', '/v1', undefined, state.token); }
   catch (err) {
     if (err.status === 403 && !demo) {
       const can = (path) => api('GET', path, undefined, state.token, { signal: globalThis.AbortSignal?.timeout(3000) }).then(() => true, () => false);
