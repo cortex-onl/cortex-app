@@ -12,9 +12,11 @@ const flags = {}; const words = [];
 for (let i = 1; i < argv.length; i++) {
   const a = argv[i];
   if (a.startsWith('--')) {
-    const key = a.slice(2).replace(/-/g, '_');
+    const equals = a.indexOf('=');
+    const key = a.slice(2, equals < 0 ? undefined : equals).replace(/-/g, '_');
     const next = argv[i + 1];
-    const value = next === undefined || next.startsWith('--') ? true : (i++, next);
+    const value = equals >= 0 ? a.slice(equals + 1)
+      : next === undefined || next.startsWith('--') ? true : (i++, next);
     flags[key] = key in flags ? [].concat(flags[key], value) : value;
   } else words.push(a);
 }
@@ -73,15 +75,15 @@ try {
         if (listen !== '127.0.0.1') console.log('note:   this address is reachable from other machines. Anyone with the owner token can run agents here.');
       });
       let stopping = false;
-      const stop = () => {
+      const stop = async () => {
         if (stopping) return;
         stopping = true;
         host.server.close();
         host.server.closeAllConnections();
-        host.hub.shutdown();
+        const gitStopped = host.hub.shutdown();
         // Let child close handlers and their kill timers run before the final shutdown deadline.
         const terminalsStopped = host.terminals.shutdown();
-        setTimeout(async () => { await terminalsStopped; process.exit(0); }, 3000).unref();
+        setTimeout(async () => { await Promise.all([terminalsStopped, gitStopped]); process.exit(0); }, 3000).unref();
       };
       process.on('SIGINT', stop); process.on('SIGTERM', stop);
       break;

@@ -276,9 +276,9 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
   // Start terminal teardown before waiting for HTTP streams to finish.
   const closeServer = server.close.bind(server);
   server.close = (callback) => {
-    const stopped = terminals.shutdown();
+    const stopped = Promise.all([terminals.shutdown(), hub.shutdown()]);
     return closeServer(callback && ((error) => { stopped.then(() => callback.call(server, error)); }));
   };
-  server.on('close', () => { push.close(); hub.shutdown(); });
+  server.on('close', () => { push.close(); });
   return { server, hub, terminals, token, config, adapters, port, listen, home };
 }

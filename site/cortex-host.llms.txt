@@ -128,13 +128,13 @@ Required scope: `read`.
 
 ### git.status
 
-`GET /v1/sessions/{id}/git` Read the branch, upstream, ahead and behind counts, staged and unstaged files, five recent commits, and GitHub CLI sign-in status.
+`GET /v1/sessions/{id}/git` Read the branch, upstream, available ahead and behind counts, staged and unstaged files, five recent commits, and GitHub CLI sign-in status.
 Required scope: `read`.
 - `id` (string, required, in the path): The session id.
 
 ### git.commit
 
-`POST /v1/sessions/{id}/git/commits` Stage and commit the named files in the session folder.
+`POST /v1/sessions/{id}/git/commits` Commit named files in the session folder with staged versions taking precedence, without running repository hooks or filters.
 Required scope: `git`.
 - `id` (string, required, in the path): The session id.
 - `message` (string, required): Commit message, 1 to 5000 characters.
@@ -142,7 +142,7 @@ Required scope: `git`.
 
 ### git.push
 
-`POST /v1/sessions/{id}/git/push` Push one local branch to a configured Git remote.
+`POST /v1/sessions/{id}/git/push` Push one fixed local ref to one unrewritten URL of a configured Git remote without repository hooks or transport commands.
 Required scope: `git`.
 - `id` (string, required, in the path): The session id.
 - `remote` (string, optional): Configured remote name. Defaults to the upstream remote or origin.
@@ -150,7 +150,7 @@ Required scope: `git`.
 
 ### git.pr
 
-`POST /v1/sessions/{id}/git/pulls` Use the signed-in GitHub CLI to open a pull request from the published branch.
+`POST /v1/sessions/{id}/git/pulls` Use the signed-in GitHub CLI to open a pull request after the configured remote confirms the local commit as the published branch head.
 Required scope: `git`.
 - `id` (string, required, in the path): The session id.
 - `title` (string, required): Pull request title.
@@ -160,7 +160,7 @@ Required scope: `git`.
 
 ### git.review
 
-`GET /v1/sessions/{id}/git/review` Read the branch’s commits and a bounded patch against a locally available base.
+`GET /v1/sessions/{id}/git/review` Read the repository branch’s commits and repository-wide bounded patch against a locally available base.
 Required scope: `read`.
 - `id` (string, required, in the path): The session id.
 - `base` (string, optional): Base branch name. Defaults to the local remote-tracking HEAD.

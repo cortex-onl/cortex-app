@@ -71,7 +71,8 @@ export class DelegatedSessions {
   async call(pointer, op, input, context, { stream = false } = {}) {
     if (context.fromPeer) throw forbidden();
     const peer = this.peers.must(pointer.peer, pointer._peer_id);
-    const reply = await this.peers.call(peer, op, { ...input, id: pointer.remote_id }, context, { stream });
+    const reply = await this.peers.call(peer, op, { ...input, id: pointer.remote_id },
+      { ...context, delegatedSession: pointer.id }, { stream });
     if (reply.status !== 200) return reply;
     if (stream) {
       if (!reply.contentType.startsWith('text/event-stream')) throw badReply();
@@ -83,7 +84,11 @@ export class DelegatedSessions {
       ...answer, session: this.save(pointer, answer.session), events: answer.events.map((ev) => event(pointer, ev)),
       pending_permissions: answer.pending_permissions.map((p) => permission(pointer, p)),
     };
-    if (op === 'sessions.events') return { ...answer, events: answer.events.map((ev) => event(pointer, ev)) };
+    if (op === 'sessions.events') {
+      if (!input.after) this.peers.resolveActions(pointer.id);
+      return { ...answer, events: answer.events.map((ev) => event(pointer, ev)) };
+    }
+    if (op === 'git.status') this.peers.resolveActions(pointer.id);
     if (op === 'sessions.prompt' || op === 'sessions.interrupt') return { ...answer, session_id: pointer.id };
     return answer;
   }

@@ -111,7 +111,8 @@ function patchAnswer({ files, patch, maxBytes, branch, since, context, omitted, 
   if (omitted) reasons.push(`${omitted} new ${omitted === 1 ? 'file was' : 'files were'} left out of the patch (limit: ${NEW_FILE_LIMIT} new files).`);
   if (incomplete) reasons.push('Git could not read all changes.');
   if (patch.length > limit) {
-    patch = patch.slice(0, patch.lastIndexOf('\n', limit) + 1);
+    const line = patch.lastIndexOf('\n', limit);
+    patch = patch.slice(0, line >= limit / 2 ? line + 1 : limit);
     reasons.push(`The patch reached the ${limit}-character limit.`);
   }
   const summary = list.length

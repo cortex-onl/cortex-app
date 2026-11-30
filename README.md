@@ -88,9 +88,9 @@ Use `sessions.spawn` over HTTP, MCP or `cortex-host call` to start a child with 
 
 ## Commit, push and open a pull request
 
-In the browser or iPhone session’s **Changes** screen, select the files to commit and enter a commit message. <!-- claim:C250 --> **Push** sends one branch to a configured Git remote. <!-- claim:C251 --> **Open pull request** uses the host’s signed-in GitHub CLI and starts with **Draft** selected. <!-- claim:C252 --> If the client reports that GitHub CLI is signed out, run `gh auth login` on the host. <!-- claim:C252 -->
+In the browser or iPhone session’s **Changes** screen, select named files and enter a commit message. <!-- claim:C250 --> A selected staged version takes precedence over its worktree version, and Cortex does not run repository hooks or filters. <!-- claim:C250 --> **Push** sends one fixed branch ref to one unrewritten URL of a configured Git remote, without repository hooks or configured transport commands. <!-- claim:C251 --> **Open pull request** first confirms that the local commit is the published remote branch head, then uses the host’s signed-in GitHub CLI and starts with **Draft** selected. <!-- claim:C252 --> If the client reports that GitHub CLI is signed out, run `gh auth login` on the host. <!-- claim:C252 -->
 
-In the browser, **Review branch** shows the branch’s commits and a bounded diff against a base available in the local checkout. <!-- claim:C253 --> Enter a base branch or use the local remote-tracking default. <!-- claim:C253 --> Git writes require the owner token or a device granted `git`, and refuse while the session has an active turn or pending approval. <!-- claim:C254 -->
+In the browser, **Review branch** shows the repository branch’s commits and a repository-wide bounded diff against a base available in the local checkout, including files outside a nested session folder. <!-- claim:C253 --> Enter a base branch or use the local remote-tracking default. <!-- claim:C253 --> Git writes require the owner token or a device granted `git`, and refuse while the session has an active turn or pending approval. <!-- claim:C254 -->
 
 `git.status`, `git.commit`, `git.push`, `git.pr` and `git.review` are available through HTTP, OpenAPI, the host guide, MCP and `cortex-host call`. <!-- claim:C255 -->
 

@@ -77,6 +77,7 @@ export class Hub extends EventEmitter {
           message: 'The host restarted while this turn was running.', fix: 'Send the message again.',
         });
       } else if (s.seq !== saved) this.#saveSummary(s);
+      this.git.reconcile(s);
     }
     this.worktreesReady = Promise.all(recovery);
   }
@@ -182,6 +183,7 @@ export class Hub extends EventEmitter {
     return this.profiles.duringCreate([input], async () => {
       const session = await this.#prepareSession(input, undefined, parent);
       this.#folderAvailable(session.cwd);
+      this.#assertNoGitWrite(session);
       this.#publishSession(session);
       if (input.prompt) this.prompt(session.id, input.prompt);
       return this.view(session);
@@ -207,6 +209,7 @@ export class Hub extends EventEmitter {
     try { cwd = worktrees.folder(input.cwd); }
     catch { throw new ApiError(400, 'bad_cwd', `"${input.cwd}" is not a folder on this machine.`, 'Send "cwd" as an absolute path to an existing folder.', 'cwd'); }
     this.#folderAvailable(cwd);
+    this.#assertNoGitWrite({ cwd });
     const session = {
       id: newId('ses'), agent: adapter.id, agent_label: adapter.label, cwd,
       model: input.model || null, mode: input.mode || 'ask',
@@ -471,8 +474,9 @@ export class Hub extends EventEmitter {
     }
   }
 
-  shutdown() {
+  async shutdown() {
     this.emit('shutdown');
+    await this.git.shutdown();
     for (const run of this.runs.values()) {
       try { Promise.resolve(run.close()).catch(() => {}); } catch { /* already gone */ }
     }
@@ -665,6 +669,7 @@ export class Hub extends EventEmitter {
         catch { /* The folder disappeared during setup. */ }
         throw new ApiError(409, 'worktree_changed', 'A race folder moved during setup.', 'Choose the folder again.', 'cwd');
       }
+      for (const session of members) this.#assertNoGitWrite(session);
       this.saveRaces({ ...Object.fromEntries(this.races), [race.id]: race });
     } catch (err) {
       for (const session of members) {

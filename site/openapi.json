@@ -830,7 +830,7 @@
   "/v1/sessions/{id}/git": {
    "get": {
     "operationId": "git.status",
-    "summary": "Read the branch, upstream, ahead and behind counts, staged and unstaged files, five recent commits, and GitHub CLI sign-in status.",
+    "summary": "Read the branch, upstream, available ahead and behind counts, staged and unstaged files, five recent commits, and GitHub CLI sign-in status.",
     "parameters": [
      {
       "name": "id",
@@ -875,7 +875,7 @@
   "/v1/sessions/{id}/git/commits": {
    "post": {
     "operationId": "git.commit",
-    "summary": "Stage and commit the named files in the session folder.",
+    "summary": "Commit named files in the session folder with staged versions taking precedence, without running repository hooks or filters.",
     "parameters": [
      {
       "name": "id",
@@ -950,7 +950,7 @@
   "/v1/sessions/{id}/git/push": {
    "post": {
     "operationId": "git.push",
-    "summary": "Push one local branch to a configured Git remote.",
+    "summary": "Push one fixed local ref to one unrewritten URL of a configured Git remote without repository hooks or transport commands.",
     "parameters": [
      {
       "name": "id",
@@ -1016,7 +1016,7 @@
   "/v1/sessions/{id}/git/pulls": {
    "post": {
     "operationId": "git.pr",
-    "summary": "Use the signed-in GitHub CLI to open a pull request from the published branch.",
+    "summary": "Use the signed-in GitHub CLI to open a pull request after the configured remote confirms the local commit as the published branch head.",
     "parameters": [
      {
       "name": "id",
@@ -1094,7 +1094,7 @@
   "/v1/sessions/{id}/git/review": {
    "get": {
     "operationId": "git.review",
-    "summary": "Read the branch’s commits and a bounded patch against a locally available base.",
+    "summary": "Read the repository branch’s commits and repository-wide bounded patch against a locally available base.",
     "parameters": [
      {
       "name": "id",

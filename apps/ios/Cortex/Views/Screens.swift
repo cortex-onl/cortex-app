@@ -903,8 +903,17 @@ private struct GitActions: View {
     @State private var response: String?
     @State private var url: URL?
     @State private var problem: ApiFailure?
+    @State private var status: GitStatus?
 
     private enum Action: String { case commit = "commits", push, pull = "pulls" }
+    private struct GitStatus: Decodable {
+        let branch: String?
+        let upstream: String?
+        let ahead: Int?
+        let behind: Int?
+        let staged: [String]
+        let unstaged: [String]
+    }
     private struct Answer: Decodable {
         let sha: String
         let branch: String?
@@ -912,16 +921,33 @@ private struct GitActions: View {
         let url: URL?
     }
 
-    private var paths: [String] { files.map(\.path).filter { selected.contains($0) } }
+    private var available: [String] {
+        guard let status else { return files.map(\.path) }
+        return Array(Set(status.staged + status.unstaged)).sorted()
+    }
+    private var paths: [String] { available.filter { selected.contains($0) } }
+    private func state(_ path: String) -> String {
+        guard let status else { return files.first(where: { $0.path == path })?.change ?? "changed" }
+        if status.staged.contains(path) {
+            return status.unstaged.contains(path) ? "staged version; worktree also changed" : "staged"
+        }
+        return "worktree"
+    }
 
     var body: some View {
         Card {
             Group {
                 Text("Commit").font(.headline)
-                ForEach(files) { file in
-                    Toggle(isOn: Binding(get: { selected.contains(file.path) }, set: { checked in
-                        if checked { selected.insert(file.path) } else { selected.remove(file.path) }
-                    })) { ChangeFileLabel(file: file) }
+                ForEach(available, id: \.self) { path in
+                    Toggle(isOn: Binding(get: { selected.contains(path) }, set: { checked in
+                        if checked { selected.insert(path) } else { selected.remove(path) }
+                    })) {
+                        HStack {
+                            Text(path).font(.footnote.monospaced()).lineLimit(1).truncationMode(.middle)
+                            Spacer(minLength: 0)
+                            Text(state(path)).font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+                        }
+                    }
                 }
                 TextField("Commit message", text: $message, axis: .vertical).textFieldStyle(.roundedBorder)
                 Button("Commit") { run(.commit, ["message": message, "paths": paths]) }
@@ -948,6 +974,11 @@ private struct GitActions: View {
             }
         }
         .disabled(working)
+        .task { await loadStatus() }
+    }
+
+    private func loadStatus() async {
+        status = await model.attempt { try await $0.send("GET", "/v1/sessions/\(id)/git") }
     }
 
     private func run(_ action: Action, _ body: [String: Any]) {
@@ -966,6 +997,7 @@ private struct GitActions: View {
                     message = ""
                     response = "Committed \(answer.sha.prefix(12))."
                     await refresh()
+                    await loadStatus()
                 case .push:
                     response = "Pushed \(answer.branch ?? "branch") to \(answer.remote ?? "remote")."
                 case .pull:

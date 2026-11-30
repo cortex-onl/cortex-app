@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, get } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
@@ -250,6 +250,38 @@ test('delegated Git writes require Git scope on both hosts and run in the remote
     op: 'git.review', input: { id: session.remote_id, base: 'main' },
   });
   assert.deepEqual(direct, review);
+});
+
+test('a delegated Git write uses its operation deadline instead of the discovery timeout', async (t) => {
+  const { root, project } = workspace(t);
+  const a = await start(t, join(root, 'a'));
+  const b = await start(t, join(root, 'b'));
+  const device = await b.pair(['read', 'control', 'git']);
+  await a.ok('PUT', '/v1/peers/b', { url: b.base, token: device.token });
+  const realGit = process.env.PATH.split(delimiter).map((dir) => join(dir, 'git')).find(existsSync);
+  const git = (...args) => execFileSync(realGit, args, { cwd: project, encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Integration fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
+  writeFileSync(join(project, 'chosen.txt'), 'one');
+  const session = await a.ok('POST', '/v1/sessions', { agent: 'mock', cwd: project, peer: 'b' });
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'git'), `#!${process.execPath}
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+if (args.includes('commit')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3500);
+const result = spawnSync(${JSON.stringify(realGit)}, args, { stdio: 'inherit' });
+process.exit(result.status ?? 1);
+`, { mode: 0o755 });
+  const previous = process.env.PATH;
+  process.env.PATH = [bin, previous].join(delimiter);
+  t.after(() => { process.env.PATH = previous; });
+  const started = performance.now();
+  const answer = await a.ok('POST', `/v1/sessions/${session.id}/git/commits`,
+    { message: 'slow delegated commit', paths: ['chosen.txt'] });
+  assert.ok(performance.now() - started >= 3000);
+  assert.equal(answer.sha, git('rev-parse', 'HEAD'));
 });
 
 test('terminal operations stay local even when a peer token holds terminal scope', async (t) => {

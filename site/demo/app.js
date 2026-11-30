@@ -385,8 +385,14 @@ function gitPanel(path, initial, refreshChanges, showBranchReview) {
   }
   function listFiles(paths) {
     const picked = new Set(files.filter((file) => file.checked).map((file) => file.value));
-    files = paths.map((value) => h('input', { type: 'checkbox', value, checked: picked.has(value), onchange: updateButtons }));
-    selection.replaceChildren(...(files.length ? files.map((input) => h('label', { class: 'check' }, input, h('code', null, input.value)))
+    files = paths.map((entry) => {
+      const value = typeof entry === 'string' ? entry : entry.path;
+      const input = h('input', { type: 'checkbox', value, checked: picked.has(value), onchange: updateButtons });
+      input.gitState = typeof entry === 'string' ? '' : entry.state;
+      return input;
+    });
+    selection.replaceChildren(...(files.length ? files.map((input) => h('label', { class: 'check' }, input,
+      h('code', null, input.value), input.gitState && h('span', { class: 'note' }, input.gitState)))
       : [h('p', { class: 'note' }, 'No changed files to select.')]));
     updateButtons();
   }
@@ -394,8 +400,14 @@ function gitPanel(path, initial, refreshChanges, showBranchReview) {
   async function loadStatus() {
     try {
       const status = await api('GET', path);
-      context.textContent = [status.branch || 'Detached HEAD', status.upstream && `${status.ahead} ahead, ${status.behind} behind ${status.upstream}`].filter(Boolean).join(' · ');
-      listFiles([...new Set([...status.staged, ...status.unstaged])]);
+      context.textContent = [status.branch || 'Detached HEAD',
+        status.upstream && (status.ahead == null ? `comparison with ${status.upstream} unavailable`
+          : `${status.ahead} ahead, ${status.behind} behind ${status.upstream}`),
+        'Push and branch review cover the whole repository'].filter(Boolean).join(' · ');
+      const names = [...new Set([...status.staged, ...status.unstaged])];
+      listFiles(names.map((path) => ({ path, state: status.staged.includes(path)
+        ? status.unstaged.includes(path) ? 'staged version; worktree also changed' : 'staged'
+        : 'worktree' })));
     } catch (error) {
       context.textContent = [error.message, error.fix].filter(Boolean).join(' ');
     }

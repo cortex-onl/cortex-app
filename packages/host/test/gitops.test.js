@@ -37,7 +37,8 @@ if (args[0] === '--version') console.log('gh version 0.0.0-fixture');
 else if (args.join(' ') === 'auth status') {
   console.error('fixture-auth-output');
   process.exitCode = existsSync(${JSON.stringify(signedOut)}) ? 1 : 0;
-} else if (args[0] === 'repo' && args[1] === 'view') console.log('main');
+} else if (args[0] === 'repo' && args[1] === 'view' && args.includes('nameWithOwner')) console.log('fictional/project');
+else if (args[0] === 'repo' && args[1] === 'view') console.log('main');
 else if (args[0] === 'pr' && args[1] === 'create') console.log(${JSON.stringify(fakeUrl)});
 else process.exitCode = 2;
 `, { mode: 0o755 });
@@ -104,7 +105,7 @@ else process.exitCode = 2;
   async function session(cwd = repo) {
     return '/v1/sessions/' + (await ok('POST', '/v1/sessions', { cwd, agent: 'mock' })).id;
   }
-  return { root, home, repo, remote, gh, signedOut, ghCalls, call, ok, device, session,
+  return { root, home, repo, remote, gh, signedOut, ghCalls, call, ok, device, session, host,
     cliEnv: { ...process.env, CORTEX_HOST_URL: base, CORTEX_HOST_TOKEN: host.token } };
 }
 
@@ -180,6 +181,80 @@ test('Git commit requires individual file paths and reports nothing to commit', 
   assert.equal(git(repo, 'diff', '--cached', '--name-only'), '');
 });
 
+test('Git commit suppresses repository hooks and clean filters and omits the host environment', async (t) => {
+  const { root, home, repo, ok, session } = await setup(t);
+  const hookRan = join(root, 'hook-ran');
+  const filterRan = join(root, 'filter-ran');
+  writeFileSync(join(repo, '.git', 'hooks', 'pre-commit'), `#!${process.execPath}
+require('node:fs').writeFileSync(${JSON.stringify(hookRan)}, process.env.CORTEX_HOST_HOME || 'missing');
+`, { mode: 0o755 });
+  const filter = join(root, 'filter');
+  writeFileSync(filter, `#!${process.execPath}
+require('node:fs').writeFileSync(${JSON.stringify(filterRan)}, process.env.CORTEX_HOST_HOME || 'missing');
+process.stdin.pipe(process.stdout);
+`, { mode: 0o755 });
+  git(repo, 'config', 'filter.fixture.clean', filter);
+  write(repo, '.gitattributes', 'chosen.txt filter=fixture\n');
+  write(repo, 'chosen.txt', 'filtered attempt\n');
+  const answer = await ok('POST', (await session()) + '/git/commits', { message: 'safe commit', paths: ['chosen.txt'] });
+  assert.equal(answer.sha, git(repo, 'rev-parse', 'HEAD'));
+  assert.equal(existsSync(hookRan), false);
+  assert.equal(existsSync(filterRan), false);
+  assert.notEqual(home, 'missing');
+});
+
+test('a refused commit preserves the real index and staged content wins over the worktree', async (t) => {
+  const { repo, call, ok, session } = await setup(t);
+  const path = await session();
+  write(repo, 'staged.txt', 'unrelated staged\n');
+  git(repo, 'add', '--', 'staged.txt');
+  write(repo, 'chosen.txt', 'selected staged\n');
+  git(repo, 'add', '--', 'chosen.txt');
+  write(repo, 'chosen.txt', 'before\n');
+  const before = git(repo, 'diff', '--cached', '--raw');
+  writeFileSync(join(repo, '.git', 'refs', 'heads', 'main.lock'), '');
+  refusal(await call('POST', path + '/git/commits', { message: 'must fail', paths: ['chosen.txt'] }), 409, 'commit_failed');
+  rmSync(join(repo, '.git', 'refs', 'heads', 'main.lock'));
+  assert.equal(git(repo, 'diff', '--cached', '--raw'), before);
+  const committed = await ok('POST', path + '/git/commits', { message: 'staged selection', paths: ['chosen.txt'] });
+  assert.equal(git(repo, 'show', `${committed.sha}:chosen.txt`), 'selected staged');
+  assert.equal(git(repo, 'diff', '--cached', '--name-only'), 'staged.txt');
+  assert.equal(git(repo, 'diff', '--name-only'), 'chosen.txt');
+});
+
+test('replacing the session path between Git children cannot redirect a commit', async (t) => {
+  const { root, repo, call, session } = await setup(t);
+  const path = await session();
+  const original = join(root, 'original-repo');
+  const decoy = join(root, 'decoy');
+  mkdirSync(decoy);
+  git(decoy, 'init', '-q', '-b', 'main');
+  git(decoy, 'config', 'user.name', 'Decoy');
+  git(decoy, 'config', 'user.email', 'decoy@example.invalid');
+  write(decoy, 'chosen.txt', 'decoy\n');
+  git(decoy, 'add', '--', 'chosen.txt');
+  git(decoy, 'commit', '-qm', 'decoy initial');
+  const originalHead = git(repo, 'rev-parse', 'HEAD');
+  const decoyHead = git(decoy, 'rev-parse', 'HEAD');
+  write(repo, 'chosen.txt', 'original change\n');
+  const realGit = process.env.PATH.split(delimiter).map((dir) => join(dir, 'git')).find(existsSync);
+  writeFileSync(join(root, 'bin', 'git'), `#!${process.execPath}
+const { existsSync, renameSync, symlinkSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+if (args.includes('add') && !existsSync(${JSON.stringify(original)})) {
+  renameSync(${JSON.stringify(repo)}, ${JSON.stringify(original)});
+  symlinkSync(${JSON.stringify(decoy)}, ${JSON.stringify(repo)}, 'dir');
+}
+const result = spawnSync(${JSON.stringify(realGit)}, args, { stdio: 'inherit' });
+process.exit(result.status ?? 1);
+`, { mode: 0o755 });
+  refusal(await call('POST', path + '/git/commits', { message: 'do not redirect', paths: ['chosen.txt'] }),
+    409, 'git_checkout_changed');
+  assert.equal(git(original, 'rev-parse', 'HEAD'), originalHead);
+  assert.equal(git(decoy, 'rev-parse', 'HEAD'), decoyHead);
+});
+
 test('Git push sends a branch and rejects divergence, force and deletion', async (t) => {
   const { root, repo, remote, call, ok, session } = await setup(t, { bare: true });
   const path = await session();
@@ -213,15 +288,22 @@ test('Git push sends a branch and rejects divergence, force and deletion', async
   assert.equal(git(remote, 'for-each-ref', '--format=%(refname)'), 'refs/heads/main');
   assert.equal(readRemote(), remoteHead);
   git(repo, 'branch', 'hook-check');
+  const hookRan = join(root, 'push-hook-ran');
   writeFileSync(join(repo, '.git', 'hooks', 'pre-push'), `#!${process.execPath}
-console.error('fatal: fixture-credential-output'); process.exitCode = 1;
+require('node:fs').writeFileSync(${JSON.stringify(hookRan)}, 'fixture-credential-output');
+process.exitCode = 1;
 `, { mode: 0o755 });
-  const safeFailure = refusal(await call('POST', path + '/git/push', { branch: 'hook-check' }), 409, 'push_rejected');
-  assert.equal(safeFailure.message, 'Git refused the push.');
-  assert.doesNotMatch(JSON.stringify(safeFailure), /fixture-credential-output/);
-  assert.equal(git(remote, 'for-each-ref', '--format=%(refname)'), 'refs/heads/main');
+  const safePush = await ok('POST', path + '/git/push', { branch: 'hook-check' });
+  assert.equal(safePush.branch, 'hook-check');
+  assert.equal(existsSync(hookRan), false);
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/hook-check'), safePush.sha);
+  git(repo, 'remote', 'set-url', 'origin', join(root, 'missing-remote.git'));
+  const missingRemote = refusal(await call('POST', path + '/git/push', { branch: 'hook-check' }), 409, 'push_rejected');
+  assert.equal(missingRemote.message, 'fatal: remote is not a Git repository');
+  assert.doesNotMatch(JSON.stringify(missingRemote), /missing-remote/);
   const { events } = await ok('GET', path + '/events');
-  assert.deepEqual(events.filter((event) => event.type === 'git.pushed').map((event) => event.data), [{ sha, branch: 'main', remote: 'origin' }]);
+  assert.deepEqual(events.filter((event) => event.type === 'git.pushed').map((event) => event.data),
+    [{ sha, branch: 'main', remote: 'origin' }, safePush]);
 });
 
 test('Git push defaults to the tracking remote and current branch', async (t) => {
@@ -259,9 +341,43 @@ test('Git status reports divergence, file lists and only five commit subjects', 
   assert.doesNotMatch(JSON.stringify(answer), /fixture-auth-output/);
 });
 
+test('Git status represents a missing tracking ref with unavailable divergence', async (t) => {
+  const { repo, ok, session } = await setup(t, { bare: true });
+  git(repo, 'config', 'branch.main.remote', 'origin');
+  git(repo, 'config', 'branch.main.merge', 'refs/heads/main');
+  const answer = await ok('GET', (await session()) + '/git');
+  assert.equal(answer.upstream, 'origin/main');
+  assert.equal(answer.ahead, null);
+  assert.equal(answer.behind, null);
+});
+
+test('Git push suppresses configured transport commands and refuses pushurl and insteadOf rewrites', async (t) => {
+  const { root, repo, remote, call, ok, session } = await setup(t, { bare: true });
+  const path = await session();
+  const other = join(root, 'other.git');
+  const helperRan = join(root, 'receivepack-ran');
+  const helper = join(root, 'receivepack');
+  writeFileSync(helper, `#!${process.execPath}
+require('node:fs').writeFileSync(${JSON.stringify(helperRan)}, '');
+process.exitCode = 1;
+`, { mode: 0o755 });
+  git(repo, 'config', 'remote.origin.receivepack', helper);
+  await ok('POST', path + '/git/push', {});
+  assert.equal(existsSync(helperRan), false);
+  git(root, 'init', '-q', '--bare', '-b', 'main', other);
+  git(repo, 'config', 'remote.origin.pushurl', other);
+  refusal(await call('POST', path + '/git/push', {}), 409, 'push_rejected');
+  assert.throws(() => git(other, 'rev-parse', 'refs/heads/main'));
+  git(repo, 'config', '--unset', 'remote.origin.pushurl');
+  git(repo, 'config', `url.${other}.insteadOf`, remote);
+  refusal(await call('POST', path + '/git/push', {}), 409, 'push_rejected');
+  assert.throws(() => git(other, 'rev-parse', 'refs/heads/main'));
+});
+
 test('Git pull request uses literal GitHub CLI arguments and the signed-in account', async (t) => {
-  const { repo, gh, ghCalls, signedOut, call, ok, session } = await setup(t);
+  const { repo, gh, ghCalls, signedOut, call, ok, session } = await setup(t, { bare: true });
   git(repo, 'checkout', '-qb', 'feature');
+  git(repo, 'push', '-u', 'origin', 'feature');
   const path = await session();
   const title = '--title literal $(fixture)';
   const body = 'line one\n--draft';
@@ -271,15 +387,16 @@ test('Git pull request uses literal GitHub CLI arguments and the signed-in accou
   assert.equal(sha, git(repo, 'rev-parse', 'HEAD'));
   const commands = () => readFileSync(ghCalls, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   const created = commands().find(({ args }) => args[0] === 'pr');
-  assert.deepEqual(created.args, ['pr', 'create', '--head=feature', `--title=${title}`, `--body=${body}`, '--base=release/test', '--draft']);
+  assert.deepEqual(created.args, ['pr', 'create', '--repo=fictional/project', '--head=feature', `--title=${title}`, `--body=${body}`, '--base=release/test', '--draft']);
   assert.equal(created.cwd, git(repo, 'rev-parse', '--show-toplevel'));
   assert.equal(created.gitPrompt, '0');
   assert.equal(created.ghPrompt, '1');
 
   refusal(await call('POST', path + '/git/pulls', { title: 'bad draft flag', draft: 'unknown' }), 400, 'bad_field', 'draft');
   await ok('POST', path + '/git/pulls', { title: 'ready', draft: false });
-  assert.ok(commands().some(({ args }) => args.join(' ') === 'repo view --json defaultBranchRef --jq .defaultBranchRef.name'));
-  assert.deepEqual(commands().at(-1).args, ['pr', 'create', '--head=feature', '--title=ready', '--body=', '--base=main']);
+  assert.ok(commands().some(({ args }) => args.join(' ') ===
+    'repo view --repo=fictional/project --json defaultBranchRef --jq .defaultBranchRef.name'));
+  assert.deepEqual(commands().at(-1).args, ['pr', 'create', '--repo=fictional/project', '--head=feature', '--title=ready', '--body=', '--base=main']);
   writeFileSync(signedOut, '');
   const error = refusal(await call('POST', path + '/git/pulls', { title }), 409, 'gh_signed_out');
   assert.match(error.fix, /gh auth login/);
@@ -297,7 +414,16 @@ test('Git pull request uses literal GitHub CLI arguments and the signed-in accou
   const missing = refusal(await call('POST', path + '/git/pulls', { title }), 409, 'gh_missing');
   assert.match(missing.fix, /gh auth login/);
   const { events } = await ok('GET', path + '/events');
-  assert.deepEqual(events.filter((event) => event.type === 'git.pr_opened').map((event) => event.data), [{ sha, branch, url }, { sha, branch, url }]);
+  assert.deepEqual(events.filter((event) => event.type === 'git.pr_opened').map((event) => event.data),
+    [{ sha, branch, remote: 'origin', url }, { sha, branch, remote: 'origin', url }]);
+});
+
+test('Git pull request refuses a local head that is not published', async (t) => {
+  const { repo, call, session } = await setup(t, { bare: true });
+  git(repo, 'checkout', '-qb', 'feature');
+  git(repo, 'push', '-u', 'origin', 'feature');
+  git(repo, 'commit', '--allow-empty', '-qm', 'not pushed');
+  refusal(await call('POST', (await session()) + '/git/pulls', { title: 'stale remote' }), 409, 'pr_unpublished');
 });
 
 test('Git writes require the explicit device scope and obey scope-limited delegation', async (t) => {
@@ -346,28 +472,82 @@ test('Git commit keeps overlapping turns, restores and writes out until it finis
   const other = await session();
   const started = join(root, 'hook-started');
   const release = join(root, 'hook-release');
-  const hook = `#!${process.execPath}
+  const realGit = process.env.PATH.split(delimiter).map((dir) => join(dir, 'git')).find(existsSync);
+  const wrapper = join(root, 'bin', 'git');
+  writeFileSync(wrapper, `#!${process.execPath}
 const { existsSync, writeFileSync } = require('node:fs');
-writeFileSync(${JSON.stringify(started)}, '');
-const timer = setInterval(() => { if (existsSync(${JSON.stringify(release)})) clearInterval(timer); }, 10);
-`;
-  writeFileSync(join(repo, '.git', 'hooks', 'pre-commit'), hook, { mode: 0o755 });
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+if (args.includes('commit')) {
+  writeFileSync(${JSON.stringify(started)}, '');
+  while (!existsSync(${JSON.stringify(release)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+}
+const result = spawnSync(${JSON.stringify(realGit)}, args, { stdio: 'inherit' });
+process.exit(result.status ?? 1);
+`, { mode: 0o755 });
   write(repo, 'chosen.txt', 'changed\n');
   const input = { message: 'commit first', paths: ['chosen.txt'] };
   const committing = call('POST', path + '/git/commits', input);
   try {
-    for (let tries = 0; tries < 200 && !existsSync(started); tries++) await new Promise((resolve) => setTimeout(resolve, 10));
+    for (let tries = 0; tries < 1500 && !existsSync(started); tries++) await new Promise((resolve) => setTimeout(resolve, 10));
     assert.ok(existsSync(started), 'the commit reached the pre-commit hook');
     for (const [operation, body] of [['turns', { text: 'try a turn' }], ['restore', { turn: 1 }]]) {
       const error = refusal(await call('POST', other + '/' + operation, body), 409, 'turn_in_progress');
       assert.match(error.fix, /Wait for the Git action to finish/);
     }
+    refusal(await call('POST', '/v1/sessions', { cwd: repo, agent: 'mock', prompt: 'must not publish' }),
+      409, 'turn_in_progress');
+    refusal(await call('POST', '/v1/races', { cwd: repo, prompt: 'must not publish',
+      agents: ['mock', 'mock'], mode: 'ask' }), 409, 'turn_in_progress');
     refusal(await call('POST', other + '/git/commits', input), 409, 'session_busy');
   } finally {
     writeFileSync(release, '');
   }
   assert.equal((await committing).status, 200);
   assert.equal(git(repo, 'log', '-1', '--format=%s'), input.message);
+});
+
+test('Git writes serialize sibling session folders that share repository metadata', async (t) => {
+  const { root, repo, call, session } = await setup(t);
+  const left = join(repo, 'left'), right = join(repo, 'right');
+  mkdirSync(left); mkdirSync(right);
+  write(left, 'file.txt', 'left\n'); write(right, 'file.txt', 'right\n');
+  const first = await session(left), second = await session(right);
+  const started = join(root, 'sibling-started'), release = join(root, 'sibling-release');
+  const realGit = process.env.PATH.split(delimiter).map((dir) => join(dir, 'git')).find(existsSync);
+  writeFileSync(join(root, 'bin', 'git'), `#!${process.execPath}
+const { existsSync, writeFileSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+if (args.includes('commit')) {
+  writeFileSync(${JSON.stringify(started)}, '');
+  while (!existsSync(${JSON.stringify(release)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+}
+const result = spawnSync(${JSON.stringify(realGit)}, args, { stdio: 'inherit' });
+process.exit(result.status ?? 1);
+`, { mode: 0o755 });
+  const committing = call('POST', first + '/git/commits', { message: 'left', paths: ['file.txt'] });
+  try {
+    for (let tries = 0; tries < 1500 && !existsSync(started); tries++) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.ok(existsSync(started));
+    refusal(await call('POST', second + '/git/commits', { message: 'right', paths: ['file.txt'] }), 409, 'session_busy');
+  } finally { writeFileSync(release, ''); }
+  assert.equal((await committing).status, 200);
+});
+
+test('a restart records an interrupted Git action as an uncertain durable outcome', async (t) => {
+  const { home, host, session } = await setup(t);
+  const id = (await session()).split('/').at(-1);
+  writeFileSync(join(home, 'sessions', id, 'git-action.json'),
+    JSON.stringify({ operation: 'git.pushed', started_at: new Date().toISOString() }));
+  host.server.closeAllConnections();
+  await new Promise((resolve) => host.server.close(resolve));
+  const reopened = createHost({ home });
+  t.after(() => reopened.hub.shutdown());
+  const events = reopened.hub.store.readEvents(id, 0, 1000);
+  assert.ok(events.some((event) => event.type === 'git.outcome_unknown' &&
+    event.data.operation === 'git.pushed'));
+  assert.equal(existsSync(join(home, 'sessions', id, 'git-action.json')), false);
 });
 
 test('Git review lists branch-only commits and renders a bounded merge-base patch', async (t) => {
@@ -402,6 +582,26 @@ test('Git review lists branch-only commits and renders a bounded merge-base patc
   const bounded = await ok('GET', path + '/git/review?max_bytes=1000');
   assert.ok(bounded.truncated);
   assert.ok(bounded.patch.length <= 1000);
+});
+
+test('Git review from a nested session covers the repository publication and keeps a large patch prefix', async (t) => {
+  const { repo, ok, session } = await setup(t, { bare: true });
+  git(repo, 'push', '-u', 'origin', 'main');
+  git(repo, 'remote', 'set-head', 'origin', 'main');
+  git(repo, 'checkout', '-qb', 'feature');
+  const child = join(repo, 'child');
+  mkdirSync(child);
+  write(repo, 'chosen.txt', 'repository-level change\n');
+  write(child, 'nested.txt', 'nested change\n');
+  write(repo, 'large.txt', 'x'.repeat(5_000_000));
+  git(repo, 'add', '--', 'chosen.txt', 'child/nested.txt', 'large.txt');
+  git(repo, 'commit', '-qm', 'whole repository publication');
+  const answer = await ok('GET', (await session(child)) + '/git/review?max_bytes=2000000');
+  assert.match(answer.patch, /repository-level change/);
+  assert.match(answer.patch, /nested change/);
+  assert.ok(answer.patch.length > 1_000_000);
+  assert.equal(answer.truncated, true);
+  assert.match(answer.summary, /whole repository/);
 });
 
 test('Git operations are generated for OpenAPI, the host guide and MCP', async (t) => {
@@ -442,6 +642,19 @@ test('cortex-host call sends a single Git commit path as a literal array item', 
     '--message', 'one file', '--paths', 'comma,file'], { env: cliEnv });
   assert.equal(JSON.parse(stdout).sha, git(repo, 'rev-parse', 'HEAD'));
   assert.equal(git(repo, 'diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD'), 'comma,file');
+});
+
+test('cortex-host call preserves pull request text beginning with two hyphens through equals syntax', async (t) => {
+  const { repo, session, cliEnv, ghCalls } = await setup(t, { bare: true });
+  git(repo, 'checkout', '-qb', 'feature');
+  git(repo, 'push', '-u', 'origin', 'feature');
+  const id = (await session()).split('/').at(-1);
+  const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+  const { stdout } = await exec(process.execPath, [cli, 'call', 'git.pr', '--id', id,
+    '--title=-- release notes'], { env: cliEnv });
+  assert.equal(JSON.parse(stdout).url, fakeUrl);
+  const calls = readFileSync(ghCalls, 'utf8').trim().split('\n').map(JSON.parse);
+  assert.ok(calls.some(({ args }) => args.includes('--title=-- release notes')));
 });
 
 test('the browser Git panel sends selected paths and shows push, draft and review results', async (t) => {
