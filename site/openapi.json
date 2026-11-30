@@ -19,6 +19,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "read",
     "responses": {
      "200": {
       "description": "OK",
@@ -63,6 +64,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "read",
     "responses": {
      "200": {
       "description": "OK",
@@ -97,6 +99,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "control",
     "responses": {
      "200": {
       "description": "OK",
@@ -150,7 +153,7 @@
            "full"
           ],
           "default": "ask",
-          "description": "For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code and ACP agents submit actions when they would ask for permission. The host skips prompts in full or for tools allowed for the session. Codex uses its sandbox for the whole mode."
+          "description": "For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code and ACP agents submit actions when they would ask for permission. The host skips prompts in full or for tools allowed for the session. Cortex relays approval requests from the Codex app server."
          },
          "title": {
           "type": "string",
@@ -210,6 +213,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "read",
     "responses": {
      "200": {
       "description": "OK",
@@ -254,6 +258,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "read",
     "responses": {
      "200": {
       "description": "OK",
@@ -298,6 +303,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "read",
     "responses": {
      "200": {
       "description": "OK",
@@ -364,6 +370,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "control",
     "responses": {
      "200": {
       "description": "OK",
@@ -408,6 +415,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "control",
     "responses": {
      "200": {
       "description": "OK",
@@ -491,6 +499,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "read",
     "responses": {
      "200": {
       "description": "OK",
@@ -555,6 +564,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "read",
     "responses": {
      "200": {
       "description": "OK",
@@ -618,6 +628,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "read",
     "responses": {
      "200": {
       "description": "OK",
@@ -662,6 +673,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "read",
     "responses": {
      "200": {
       "description": "OK",
@@ -706,6 +718,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "control",
     "responses": {
      "200": {
       "description": "OK",
@@ -778,6 +791,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "control",
     "responses": {
      "200": {
       "description": "OK",
@@ -812,6 +826,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "read",
     "responses": {
      "200": {
       "description": "OK",
@@ -856,6 +871,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "approve",
     "responses": {
      "200": {
       "description": "OK",
@@ -918,6 +934,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "control",
     "responses": {
      "200": {
       "description": "OK",
@@ -992,6 +1009,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "read",
     "responses": {
      "200": {
       "description": "OK",
@@ -1036,6 +1054,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "read",
     "responses": {
      "200": {
       "description": "OK",
@@ -1070,6 +1089,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "read",
     "responses": {
      "200": {
       "description": "OK",
@@ -1104,6 +1124,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "approve",
     "responses": {
      "200": {
       "description": "OK",
@@ -1169,13 +1190,14 @@
    },
    "get": {
     "operationId": "push.list",
-    "summary": "List subscription IDs, endpoint origins and device names.",
+    "summary": "List subscription IDs, endpoint origins and device names visible to this token.",
     "parameters": [],
     "security": [
      {
       "bearer": []
      }
     ],
+    "x-cortex-scope": "read",
     "responses": {
      "200": {
       "description": "OK",
@@ -1220,6 +1242,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "approve",
     "responses": {
      "200": {
       "description": "OK",
@@ -1247,13 +1270,224 @@
   "/v1/push/test": {
    "post": {
     "operationId": "push.test",
-    "summary": "Send a test notification to registered devices and count delivery outcomes.",
+    "summary": "Send a test notification to this device, or to all active subscriptions with the owner token, and count delivery outcomes.",
     "parameters": [],
     "security": [
      {
       "bearer": []
      }
     ],
+    "x-cortex-scope": "approve",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/devices/pairings": {
+   "post": {
+    "operationId": "devices.pair",
+    "summary": "Create an expiring, single-use pairing code, phone and browser links, and a QR for the phone link.",
+    "parameters": [],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "name": {
+          "type": "string",
+          "description": "A label for the device."
+         },
+         "scopes": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "enum": [
+            "read",
+            "approve",
+            "control",
+            "admin"
+           ]
+          },
+          "default": [
+           "read",
+           "approve"
+          ],
+          "description": "Scopes to grant. A device can grant only scopes it holds."
+         },
+         "ttl_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600,
+          "default": 600,
+          "description": "How many seconds the pairing code is valid."
+         }
+        },
+        "required": []
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/pair": {
+   "post": {
+    "operationId": "devices.claim",
+    "summary": "Exchange a pairing code for its device token and scopes once.",
+    "parameters": [],
+    "security": [],
+    "x-cortex-scope": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "code": {
+          "type": "string",
+          "description": "The single-use pairing code."
+         },
+         "name": {
+          "type": "string",
+          "description": "A label for the device that is claiming the code."
+         }
+        },
+        "required": [
+         "code"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/devices": {
+   "get": {
+    "operationId": "devices.list",
+    "summary": "List paired devices and their scopes, activity and revocation dates.",
+    "parameters": [],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/devices/{id}": {
+   "delete": {
+    "operationId": "devices.revoke",
+    "summary": "Revoke a device token and close its active event streams and stop its push deliveries.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The device id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "admin",
     "responses": {
      "200": {
       "description": "OK",
@@ -1288,6 +1522,7 @@
       "bearer": []
      }
     ],
+    "x-cortex-scope": "read",
     "responses": {
      "200": {
       "description": "OK",
@@ -1337,7 +1572,10 @@
         "type": "string"
        },
        "field": {
-        "type": "string"
+        "type": [
+         "string",
+         "null"
+        ]
        }
       },
       "required": [

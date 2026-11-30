@@ -12,9 +12,12 @@ struct CortexApp: App {
                 .tint(HouseTheme.Palette.accent)
                 .onAppear { model.start() }
                 .onOpenURL { url in
-                    // cortex://pair?url=...&token=...   cortex://session/<id>[/changes]   cortex://race/<id>   cortex://new
-                    if let pairing = Pairing.parse(url.absoluteString) {
-                        Task { try? await model.pair(pairing) }
+                    if (url.scheme?.lowercased() == "cortex" && url.host?.lowercased() == "pair") || Pairing.parse(url.absoluteString) != nil {
+                        Task {
+                            do { try await model.pair(link: url.absoluteString); model.failure = nil }
+                            catch let error as ApiFailure { model.failure = error }
+                            catch { model.failure = ApiFailure.unreachable(error) }
+                        }
                     } else if let route = Route(link: url) {
                         model.path = route.stack
                     }

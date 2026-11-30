@@ -17,7 +17,7 @@ export class ApiError extends Error {
   toJSON() {
     const error = { code: this.code, message: this.message };
     if (this.fix) error.fix = this.fix;
-    if (this.field) error.field = this.field;
+    if (this.field !== undefined) error.field = this.field;
     return { error };
   }
 }
@@ -90,6 +90,10 @@ export function validate(schema, input, opName) {
           `Send "${field}" as a number.`, field);
       }
       v = rule.type === 'integer' ? Math.trunc(n) : n;
+      if (v < (rule.minimum ?? -Infinity) || v > (rule.maximum ?? Infinity)) {
+        throw new ApiError(400, 'bad_field', `"${field}" is outside the allowed range.`,
+          `Send "${field}" between ${rule.minimum} and ${rule.maximum}.`, field);
+      }
     } else if (rule.type === 'boolean') {
       v = v === true || v === 'true' || v === '1';
     } else if (rule.type === 'array') {
@@ -102,6 +106,10 @@ export function validate(schema, input, opName) {
       throw new ApiError(400, 'bad_field', `"${field}" must be an object.`, `Send "${field}" as a JSON object.`, field);
     } else if (rule.type === 'string' && typeof v !== 'string') {
       v = String(v);
+    }
+    if (rule.items?.enum && !v.every((item) => rule.items.enum.includes(item))) {
+      throw new ApiError(400, 'bad_field', `"${field}" contains an unsupported value.`,
+        `Use values from: ${rule.items.enum.join(', ')}.`, field);
     }
     if (rule.enum && !rule.enum.includes(v)) {
       throw new ApiError(400, 'bad_field', `"${field}" was ${JSON.stringify(v)}.`,

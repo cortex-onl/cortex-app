@@ -33,6 +33,26 @@ struct Pairing: Equatable {
     }
 }
 
+struct PairingInvite {
+    let url: URL
+    let code: String
+
+    init?(_ text: String) {
+        guard let link = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              link.scheme?.lowercased() == "cortex", link.host?.lowercased() == "pair",
+              let items = link.queryItems,
+              let code = items.first(where: { $0.name == "code" })?.value, !code.isEmpty,
+              let raw = items.first(where: { $0.name == "url" })?.value,
+              let host = URLComponents(string: raw),
+              let scheme = host.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let name = host.host, !name.isEmpty, host.user == nil, host.password == nil,
+              host.query == nil, host.fragment == nil, host.path.isEmpty || host.path == "/",
+              let url = host.url else { return nil }
+        self.url = Pairing.clean(url)
+        self.code = code
+    }
+}
+
 enum PairingStore {
     private static let urlKey = "cortex.host.url"
     private static let service = "onl.cortex.app.host-token"
@@ -108,6 +128,20 @@ struct HostClient {
     let base: URL
     let token: String
 
+    private final class ClaimRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    static func claim(_ invite: PairingInvite) async throws -> Pairing {
+        struct Claim: Decodable { let token: String }
+        let client = HostClient(base: invite.url, token: "")
+        let reply: Claim = try await client.send("POST", "/v1/pair", body: ["code": invite.code])
+        return Pairing(url: invite.url, token: reply.token)
+    }
+
     private static let session: URLSession = {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 90
@@ -123,7 +157,7 @@ struct HostClient {
         guard let url = comps.url else { throw URLError(.badURL) }
         var req = URLRequest(url: url)
         req.httpMethod = method
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if !token.isEmpty { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -139,7 +173,7 @@ struct HostClient {
     func send<T: Decodable>(_ method: String, _ path: String, query: [String: String] = [:], body: [String: Any]? = nil, as type: T.Type = T.self) async throws -> T {
         let req = try request(method, path, query: query, body: body)
         let data: Data, response: URLResponse
-        do { (data, response) = try await Self.session.data(for: req) }
+        do { (data, response) = try await Self.session.data(for: req, delegate: path == "/v1/pair" ? ClaimRedirects() : nil) }
         catch let error as CancellationError { throw error }
         catch { throw ApiFailure.unreachable(error) }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0

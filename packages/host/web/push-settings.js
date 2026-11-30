@@ -12,7 +12,17 @@ function unavailable() {
   return '';
 }
 
-export function pushSettings({ h, api, token, worker }) {
+export async function resetPushSettings(isCurrent) {
+  if (!await readPushState()) return;
+  await writePushState(null, isCurrent);
+  try {
+    const registration = await navigator.serviceWorker?.getRegistration('/');
+    const subscription = await registration?.pushManager.getSubscription();
+    await subscription?.unsubscribe();
+  } catch { /* The worker credential is already cleared. */ }
+}
+
+export function pushSettings({ h, api, token, worker, isCurrent = () => true }) {
   const box = h('section', { class: 'push-settings', 'aria-label': 'Notifications' });
   const reason = unavailable();
   if (reason) {
@@ -47,9 +57,11 @@ export function pushSettings({ h, api, token, worker }) {
     let id;
     try {
       const { endpoint, keys } = subscription.toJSON();
+      if (!isCurrent()) throw new Error('Reload this app to use the current pairing.');
       ({ id } = await api('POST', '/v1/push/subscriptions', { endpoint, keys }));
+      if (!isCurrent()) throw new Error('Reload this app to use the current pairing.');
       const device = { id, token };
-      await writePushState(device);
+      await writePushState(device, isCurrent);
       saved = device;
     } catch (err) {
       const undo = [subscription.unsubscribe()];
@@ -62,7 +74,7 @@ export function pushSettings({ h, api, token, worker }) {
   async function disable() {
     const { id } = saved;
     // Revoke the worker's local credential before making requests that may fail offline.
-    await writePushState({ id });
+    await writePushState({ id }, isCurrent);
     saved = { id };
     const results = await Promise.allSettled([
       api('DELETE', `/v1/push/subscriptions/${encodeURIComponent(id)}`),
@@ -71,12 +83,13 @@ export function pushSettings({ h, api, token, worker }) {
     if (results.some((result) => result.status === 'rejected')) {
       throw new Error('Could not finish turning off notifications. Reconnect to the host and try again.');
     }
-    await writePushState(null);
+    await writePushState(null, isCurrent);
     saved = null;
     if (!applicationServerKey && Notification.permission !== 'denied') await prepareKey();
   }
 
   async function change() {
+    if (!isCurrent()) return;
     busy = true;
     problem = '';
     draw();
@@ -91,6 +104,10 @@ export function pushSettings({ h, api, token, worker }) {
       await worker;
       registration = await navigator.serviceWorker.ready;
       saved = await readPushState();
+      if (saved?.token && saved.token !== token && isCurrent()) {
+        await resetPushSettings(isCurrent);
+        saved = null;
+      }
       if (!saved && Notification.permission !== 'denied') await prepareKey();
       if (saved && !saved.token) problem = 'Turn off notifications again to finish removing this device.';
       if (saved?.token && !await registration.pushManager.getSubscription()) {

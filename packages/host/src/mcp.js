@@ -9,7 +9,10 @@ const TOOLS = OPS.filter((op) => !op.streamOnly).map((op) => {
   const properties = {}, required = [];
   for (const [name, rule] of Object.entries(op.input || {})) {
     properties[name] = { type: rule.type, description: rule.description, ...rule.schema };
-    if (rule.type === 'array') properties[name].items = { type: 'string' };
+    if (rule.type === 'array') properties[name].items = rule.items || { type: 'string' };
+    if (rule.minimum !== undefined) properties[name].minimum = rule.minimum;
+    if (rule.maximum !== undefined) properties[name].maximum = rule.maximum;
+    if (rule.default !== undefined) properties[name].default = rule.default;
     if (rule.enum) properties[name].enum = rule.enum;
     if (rule.required) required.push(name);
   }

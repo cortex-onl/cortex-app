@@ -1,5 +1,5 @@
 // Generated documents: llms.txt for agents and openapi.json for tools. Both are built from OPS.
-import { OPS } from './ops.js';
+import { OPS, isPairingClaim } from './ops.js';
 import { VERSION } from './util.js';
 
 const fields = (op) => Object.entries(op.input || {});
@@ -30,7 +30,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p('## Connect');
   p();
   p(`- Base URL: \`${base}\` (the person may give you another).`);
-  p('- Every `/v1` call needs the header `Authorization: Bearer <token>`. On the host machine the token is printed by `cortex-host token`. Ask the person for it; do not look for it elsewhere.');
+  p('- Send `Authorization: Bearer <token>` for `/v1` calls. For `devices.claim`, omit that header and send the pairing code in a JSON body. The owner token, printed by `cortex-host token`, grants every scope. Device tokens grant the scopes returned at claim.');
   p('- API refusals are JSON with error.code, error.message and error.fix. A field error can also name the field. POST bodies over 2 MB get a 413 refusal.');
   p('- On the host machine use `cortex-host call <operation> --field value` or MCP via `cortex-host mcp` for request-and-reply operations. Live event feeds are HTTP only.');
   p();
@@ -46,7 +46,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p('## Rules for agents');
   p();
   p('- The person decides approvals. Do not call `permissions.decide` with `allow` or `allow_session` unless the person told you to approve that action or that kind of action.');
-  p('- Start in `ask` unless the person requested `edits` or `full`. The built-in model loop asks about edits and commands in `ask`. Claude Code asks about actions it would prompt for itself. The host skips prompts in `full` and for tools allowed for the session. Codex uses its own sandbox for the whole mode.');
+  p('- Start in `ask` unless the person requested `edits` or `full`. The built-in model loop asks about edits and commands in `ask`. Claude Code asks about actions it would prompt for itself. The host skips prompts in `full` and for tools allowed for the session. Cortex relays approval requests from the Codex app server.');
   p('- Use an agent the person named. If they named none, list the available ones and ask.');
   p('- Do not point a session at a folder the person did not mention.');
   p('- Tell the person which model server or vendor CLI you will use. Check the configured model server address before treating it as local.');
@@ -57,8 +57,9 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
     p(`### ${op.name}`);
     p();
     p(`\`${op.method} ${op.path}\` ${op.summary}`);
+    p(isPairingClaim(op) ? 'Authentication: pairing code in the JSON body.' : `Required scope: \`${op.scope}\`.`);
     for (const [name, rule] of fields(op)) {
-      const tags = [rule.type, rule.required ? 'required' : 'optional', rule.in === 'path' ? 'in the path' : null, rule.enum ? `one of ${rule.enum.join(' | ')}` : null, rule.default !== undefined ? `default ${rule.default}` : null].filter(Boolean).join(', ');
+      const tags = [rule.type, rule.required ? 'required' : 'optional', rule.in === 'path' ? 'in the path' : null, rule.enum ? `one of ${rule.enum.join(' | ')}` : null, rule.default !== undefined ? `default ${Array.isArray(rule.default) ? JSON.stringify(rule.default) : rule.default}` : null].filter(Boolean).join(', ');
       p(`- \`${name}\` (${tags}): ${rule.description}`);
     }
   }
@@ -77,6 +78,8 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p();
   p('## Where the data is');
   p();
+  p('The owner token file is mode 0600. The host stores only SHA-256 hashes of device tokens in `devices.json`, also mode 0600.');
+  p();
   p('By default, sessions are plain text files under `~/.cortex/host/sessions/<id>/`, including `session.json` and `events.jsonl`. `CORTEX_HOST_HOME` changes the host folder.');
   p();
   p('The host has no telemetry, analytics or update check. The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected model server.');
@@ -94,16 +97,18 @@ export function openapi() {
     const params = [], props = {}, required = [];
     for (const [name, rule] of fields(op)) {
       const schema = { type: rule.type, ...rule.schema };
-      if (rule.type === 'array') schema.items = { type: 'string' };
+      if (rule.type === 'array') schema.items = rule.items || { type: 'string' };
+      if (rule.minimum !== undefined) schema.minimum = rule.minimum;
+      if (rule.maximum !== undefined) schema.maximum = rule.maximum;
       if (rule.enum) schema.enum = rule.enum;
       if (rule.default !== undefined) schema.default = rule.default;
       if (rule.in === 'path') params.push({ name, in: 'path', required: true, description: rule.description, schema });
       else if (op.method === 'GET' || op.method === 'DELETE') params.push({ name, in: 'query', required: Boolean(rule.required), description: rule.description, schema });
       else { props[name] = { ...schema, description: rule.description }; if (rule.required) required.push(name); }
     }
-    const entry = { operationId: op.name, summary: op.summary, parameters: params, security: [{ bearer: [] }],
+    const entry = { operationId: op.name, summary: op.summary, parameters: params, security: isPairingClaim(op) ? [] : [{ bearer: [] }], 'x-cortex-scope': op.scope,
       responses: { 200: { description: 'OK', content: { [op.streamOnly ? 'text/event-stream' : 'application/json']: { schema: { type: 'object' } } } }, default: { description: 'Error', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } } } };
-    if (Object.keys(props).length) entry.requestBody = { required: true, content: { 'application/json': { schema: { type: 'object', properties: props, required } } } };
+    if (Object.keys(props).length) entry.requestBody = { required: required.length > 0, content: { 'application/json': { schema: { type: 'object', properties: props, required } } } };
     (paths[op.path] ||= {})[op.method.toLowerCase()] = entry;
   }
   return {
@@ -111,7 +116,7 @@ export function openapi() {
     paths,
     components: {
       securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } },
-      schemas: { Error: { type: 'object', properties: { error: { type: 'object', properties: { code: { type: 'string' }, message: { type: 'string' }, fix: { type: 'string' }, field: { type: 'string' } }, required: ['code', 'message', 'fix'] } } } },
+      schemas: { Error: { type: 'object', properties: { error: { type: 'object', properties: { code: { type: 'string' }, message: { type: 'string' }, fix: { type: 'string' }, field: { type: ['string', 'null'] } }, required: ['code', 'message', 'fix'] } } } },
     },
   };
 }

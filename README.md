@@ -51,7 +51,7 @@ The host needs Node 22 or newer and uses the Node standard library. <!-- claim:C
 ## What you can do with it
 
 - **Start a session** with one agent in one folder and follow it live. <!-- claim:C20 -->
-- **Answer approvals.** The browser and iPhone can show commands and text diff previews in approval requests. <!-- claim:C6 --> The built-in model loop includes removed and added lines for text replacements that fit in the preview. <!-- claim:C6 --> Allow it once, allow that tool for the session, or deny it. <!-- claim:C22 --> Codex uses its own sandbox for the whole mode. <!-- claim:C4 -->
+- **Answer approvals.** The browser and iPhone can show commands and text diff previews in approval requests. <!-- claim:C6 --> The built-in model loop includes removed and added lines for text replacements that fit in the preview. <!-- claim:C6 --> Allow it once, allow that tool for the session, or deny it. <!-- claim:C22 --> Cortex relays approval requests from the Codex app server. <!-- claim:C4 -->
 - **Review the changes.** See files changed since the last git commit, including new files, and a patch marked when incomplete. <!-- claim:C7 -->
 - **Race agents.** Give the same task to several agents and compare the answers side by side. <!-- claim:C8 --> In `edits` and `full`, each racer gets its own git worktree in a repository with a commit. <!-- claim:C8 --> In `ask`, racers share the folder and use their usual approval rules. <!-- claim:C8 -->
 - **Stop, continue, close.** You can interrupt a turn, send a follow-up to an idle session or close it and keep the log. <!-- claim:C35 -->
@@ -78,7 +78,7 @@ The host exposes `sessions.checkpoints`, `sessions.restore`, and the optional `t
 
 Claude Code and ACP agents send the host the actions they would ask about. <!-- claim:C3 --> The host applies the mode and any tool allowed for that session. <!-- claim:C3 -->
 
-Codex uses its own sandbox for the whole mode. <!-- claim:C4 --> `ask` is read-only, `edits` allows workspace writes and `full` is unrestricted. <!-- claim:C4 -->
+Cortex relays approval requests from the Codex app server. <!-- claim:C4 --> Codex starts read-only in `ask`, allows workspace writes in `edits` and runs unrestricted in `full`. <!-- claim:C4 -->
 
 The browser and iPhone send a plain deny. <!-- claim:C22 --> You can send a denial note through HTTP or the CLI to Claude Code and the built-in model loop. <!-- claim:C22 -->
 
@@ -87,7 +87,7 @@ The browser and iPhone send a plain deny. <!-- claim:C22 --> You can send a deni
 | Agent | Adapter and status |
 |---|---|
 | Claude Code | `claude -p` with stream-json. <!-- claim:C1 --> Recorded with approvals. <!-- claim:C11 --> |
-| Codex | `codex exec --json`. <!-- claim:C1 --> Recorded turns completed. <!-- claim:C11 --> |
+| Codex | App server with a `codex exec --json` fallback. <!-- claim:C4 --> Recorded turns completed. <!-- claim:C11 --> |
 | Ollama, LM Studio, OpenAI-compatible model servers | Built-in tool loop for file reads, listing, search, writes and commands. <!-- claim:C10 --> Recorded on Ollama. <!-- claim:C10 --> |
 | Codex on a local model | `codex exec --oss` with the Ollama provider. <!-- claim:C10 --> |
 | OpenCode, Grok Build, Cursor Agent, Gemini CLI | ACP adapters included. <!-- claim:C12 --> |
@@ -111,15 +111,15 @@ Add another Agent Client Protocol agent with a block in the host’s `config.jso
 
 ## Notifications
 
-Open Cortex as an installed web app in a secure context on a browser that supports Web Push. <!-- claim:C171 --> Turn on **Notify me when an approval is waiting** and grant notification permission when prompted. <!-- claim:C171 --> Tap **Approval waiting** to open the session and review the request. <!-- claim:C171 --> Where the platform offers **Allow** and **Deny** actions, they send your answer using the host token saved for the worker. <!-- claim:C171 --> Turning off notifications clears that copy of the token and removes the subscription when the host is reachable. <!-- claim:C171 -->
+Open Cortex as an installed web app in a secure context on a browser that supports Web Push. <!-- claim:C171 --> Turn on **Notify me when an approval is waiting** and grant notification permission when prompted. <!-- claim:C171 --> Tap **Approval waiting** to open the session and review the request. <!-- claim:C171 --> Where the platform offers **Allow** and **Deny** actions, they send your answer using the app’s token saved for the worker. <!-- claim:C171 --> Turning off notifications clears that copy of the token and removes the subscription when the host is reachable. <!-- claim:C171 -->
 
-The host accepts browser push endpoints from Apple, Google, Mozilla and Microsoft by default. <!-- claim:C172 --> The host administrator can add exact URLs in `push.extra_endpoints` in `config.json` and set the VAPID contact with `push.subject`. <!-- claim:C172 --> The host does not contact push services until a device is subscribed. <!-- claim:C170 --> The authenticated `push.test` operation sends an encrypted test notification to subscribed devices. <!-- claim:C172 -->
+The host accepts browser push endpoints from Apple, Google, Mozilla and Microsoft by default. <!-- claim:C172 --> The host administrator can add exact URLs in `push.extra_endpoints` in `config.json` and set the VAPID contact with `push.subject`. <!-- claim:C172 --> The host does not contact push services until a device is subscribed. <!-- claim:C170 --> The authenticated `push.test` operation sends an encrypted test notification to the paired device’s own subscriptions. <!-- claim:C172 --> The owner token can test all active subscriptions. <!-- claim:C172 -->
 
 ## The iPhone app
 
 The SwiftUI app and its tests are in `apps/ios`. <!-- claim:C15 --> It targets iOS 17 or newer. <!-- claim:C15 --> To build it, run `xcodegen generate` in `apps/ios` and build the `Cortex` scheme. <!-- claim:C15 -->
 
-It pairs by a link (`cortex://pair?url=...&token=...` or the address the host prints) and keeps the token in the Keychain. <!-- claim:C36 --> It opens `cortex://session/<id>`, `cortex://session/<id>/changes`, `cortex://race/<id>` and `cortex://new`. <!-- claim:C36 -->
+The app keeps its host token in the Keychain. <!-- claim:C36 --> It opens `cortex://session/<id>`, `cortex://session/<id>/changes`, `cortex://race/<id>` and `cortex://new`. <!-- claim:C36 -->
 
 The host listens on 127.0.0.1 unless you start it on another address. <!-- claim:C24 --> To connect from a phone, choose an address it can reach on a private network you control. <!-- claim:C36 -->
 
@@ -127,11 +127,25 @@ The host listens on 127.0.0.1 unless you start it on another address. <!-- claim
 node packages/host/src/cli.js serve --listen ADDR --allow-host NAME
 ```
 
-Anyone who can reach the host and has the token can start an agent there. <!-- claim:C37 --> The iPhone app has no background push. <!-- claim:C16 -->
+The iPhone app has no background push. <!-- claim:C16 -->
+
+## Pairing a phone
+
+Start the host on an address the phone can reach, such as a LAN address or an HTTPS address on your private network. <!-- claim:C36 --> Open the host page at that address with the owner token and choose **Devices**, then **Pair a device**. <!-- claim:C181 -->
+
+You can also use the CLI with `CORTEX_HOST_URL` set to that reachable address. <!-- claim:C181 -->
+
+```sh
+CORTEX_HOST_URL=http://your-computer.local:7717 node packages/host/src/cli.js pair --scopes read,approve --name "Phone"
+```
+
+Scan the QR with the iPhone Camera app to open the pairing link in Cortex, or paste the phone link into Cortex. <!-- claim:C181 --> For a browser, open the browser link. <!-- claim:C181 --> Each invitation expires and works once across both links. <!-- claim:C182 -->
+
+The default scopes let the device view sessions and answer approvals. <!-- claim:C182 --> Add `control` to let it start, prompt, interrupt and close sessions, start races, or restore checkpoints. <!-- claim:C182 --> Give `admin` to devices that should list, revoke or pair devices. <!-- claim:C182 --> An admin device can grant only scopes it holds. <!-- claim:C182 --> Use **Devices** to revoke a paired token, close its streams and stop future push deliveries. <!-- claim:C183 -->
 
 ## What the host does with your data
 
-- Every `/v1` call needs a token. <!-- claim:C25 --> The token file is made readable by your user only. <!-- claim:C25 -->
+- The claim call `POST /v1/pair` accepts a one-time code in the JSON body. <!-- claim:C25 --> The other `/v1` calls require a token. <!-- claim:C25 --> The owner token file is mode 0600 and the host stores only SHA-256 hashes of device tokens. <!-- claim:C25 -->
 - The host refuses requests with a Host header outside its supported names. <!-- claim:C37 -->
 - The host has no telemetry, analytics or update check. <!-- claim:C26 --> The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. <!-- claim:C26 --> In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected server. <!-- claim:C26 -->
 - If you turn on notifications in the installed web app, the host sends an encrypted message with only the message type, session ID and approval ID to your browser’s push service when an approval is waiting. <!-- claim:C170 -->

@@ -65,10 +65,23 @@ final class AppModel {
         connect()
     }
 
-    /// Checks the address and token against the host before keeping them.
-    func pair(_ candidate: Pairing) async throws {
+    func pair(link: String) async throws {
+        if let invite = PairingInvite(link) {
+            let candidate = try await HostClient.claim(invite)
+            acceptPairing(candidate, info: nil)
+            return
+        }
+        guard let candidate = Pairing.parse(link) else {
+            throw ApiFailure(code: "bad_link", message: "That is not a host link.",
+                             fix: "Paste the phone link from Devices or scan its QR code again.", field: nil)
+        }
         let probe = HostClient(base: candidate.url, token: candidate.token)
         let info: HostInfo = try await probe.send("GET", "/v1")
+        acceptPairing(candidate, info: info)
+    }
+
+    private func acceptPairing(_ candidate: Pairing, info: HostInfo?) {
+        unpair()
         PairingStore.save(candidate)
         pairing = candidate
         self.info = info
@@ -77,6 +90,7 @@ final class AppModel {
 
     func unpair() {
         feed?.cancel(); feed = nil
+        pendingRefresh?.cancel(); pendingRefresh = nil
         PairingStore.clear()
         pairing = nil; info = nil; agents = []; sessions = []; permissions = []; online = false; path = []
     }

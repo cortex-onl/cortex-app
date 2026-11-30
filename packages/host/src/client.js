@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { OPS } from './ops.js';
+import { OPS, isPairingClaim } from './ops.js';
 import { ApiError } from './util.js';
 
 export const hostHome = () => process.env.CORTEX_HOST_HOME || join(homedir(), '.cortex', 'host');
@@ -13,7 +13,7 @@ export function readToken() {
   try { return readFileSync(join(hostHome(), 'token'), 'utf8').trim(); } catch { return ''; }
 }
 
-export async function callOp(name, input = {}, { base = baseUrl(), token = readToken() } = {}) {
+export async function callOp(name, input = {}, { base = baseUrl(), token } = {}) {
   const op = OPS.find((o) => o.name === name);
   if (!op) throw new ApiError(404, 'unknown_operation', `No operation named "${name}".`, `Use one of: ${OPS.map((o) => o.name).join(', ')}.`);
   if (op.streamOnly) throw new ApiError(400, 'stream_only', `${name} is a live HTTP feed.`, `Open ${op.path} over HTTP with the host token.`);
@@ -30,7 +30,13 @@ export async function callOp(name, input = {}, { base = baseUrl(), token = readT
     if ([...q].length) url += `?${q}`;
   } else body = JSON.stringify(rest);
   let res;
-  try { res = await fetch(url, { method: op.method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body }); }
+  const headers = { 'content-type': 'application/json' };
+  if (!isPairingClaim(op)) headers.authorization = `Bearer ${token === undefined ? readToken() : token}`;
+  const redirect = op.name.startsWith('devices.') ? 'error' : undefined;
+  try {
+    if (op.name === 'devices.pair') headers.origin = new URL(base).origin;
+    res = await fetch(url, { method: op.method, headers, body, redirect });
+  }
   catch { throw new ApiError(503, 'host_unreachable', `No cortex-host is answering at ${base}.`, 'Start it with `cortex-host serve`, or set CORTEX_HOST_URL to where it runs.'); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { const e = data.error || {}; throw new ApiError(res.status, e.code || 'http_error', e.message || `HTTP ${res.status}`, e.fix, e.field); }

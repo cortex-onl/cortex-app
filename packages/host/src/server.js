@@ -3,12 +3,13 @@ import { createServer } from 'node:http';
 import { readFileSync, existsSync, mkdirSync, chmodSync, writeFileSync } from 'node:fs';
 import { join, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { Store } from './store.js';
 import { Hub } from './hub.js';
+import { Devices, requireScope } from './devices.js';
 import { createPush } from './push.js';
 import { buildAdapters, detectAgents } from './agents/index.js';
-import { OPS, bindOps } from './ops.js';
+import { OPS, bindOps, isPairingClaim } from './ops.js';
 import { llmsTxt, openapi } from './docs.js';
 import { ApiError, validate } from './util.js';
 
@@ -37,12 +38,17 @@ function loadConfig(home) { try { return JSON.parse(readFileSync(join(home, 'con
 export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts = [] } = {}) {
   const config = loadConfig(home);
   const token = loadToken(home);
+  const streams = new Map();
+  const devices = new Devices(home, token, (id) => {
+    for (const response of streams.get(id) || []) response.end();
+    streams.delete(id);
+  });
   const store = new Store(home);
   const adapters = buildAdapters(config);
   detectAgents(adapters, config).catch(() => {}); // warm, so the first screen does not wait on CLI probes
   const hub = new Hub({ store, adapters, config });
-  const push = createPush({ home, config: config.push, hub });
-  const run = bindOps({ hub, adapters, config, push });
+  const push = createPush({ home, config: config.push, hub, deviceActive: (id) => devices.active(id) });
+  const run = bindOps({ hub, adapters, config, push, devices });
   const routes = OPS.map((op) => ({ op, re: new RegExp(`^${op.path.replace(/\{(\w+)\}/g, '(?<$1>[^/]+)')}$`) }));
   // The names this host answers to. Anything else is refused, which stops DNS rebinding from a web page.
   const allowed = () => {
@@ -59,10 +65,11 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
     json(res, 500, { error: { code: 'host_error', message: String(err?.message || err), fix: 'This is a fault in cortex-host. The same call may work again; if not, restart the host.' } });
   };
 
-  function authed(req) {
-    const given = Buffer.from((req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
-    const want = Buffer.from(token);
-    return given.length === want.length && timingSafeEqual(given, want);
+  function requireToken(identity) {
+    if (!identity || identity.revoked_at) {
+      throw new ApiError(401, 'unauthorized', 'This call needs a valid host or device token.',
+        'Send the header "Authorization: Bearer <token>". Use a current pairing or run `cortex-host token` on the host machine.');
+    }
   }
 
   function readBody(req) {
@@ -101,9 +108,11 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
     });
   }
 
-  function stream(req, res, sessionId, after) {
+  function stream(res, sessionId, after, deviceId) {
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', 'x-accel-buffering': 'no', ...SECURITY });
-    const send = (ev) => res.write(`${ev.ephemeral ? '' : `id: ${ev.seq}\n`}event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`);
+    const send = (ev) => {
+      if (!res.writableEnded) res.write(`${ev.ephemeral ? '' : `id: ${ev.seq}\n`}event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`);
+    };
     if (sessionId) {
       for (const ev of store.readEvents(sessionId, after, 1e9)) send(ev);
       const partial = hub.partial(sessionId);
@@ -113,7 +122,17 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
     const onEvent = (ev) => { if (sessionId ? ev.session_id === sessionId : !ev.ephemeral) send(ev); };
     hub.on('event', onEvent);
     const beat = setInterval(() => res.write(': keep-alive\n\n'), 15000);
-    req.on('close', () => { clearInterval(beat); hub.off('event', onEvent); });
+    if (deviceId) {
+      if (!streams.has(deviceId)) streams.set(deviceId, new Set());
+      streams.get(deviceId).add(res);
+    }
+    res.on('close', () => {
+      clearInterval(beat);
+      hub.off('event', onEvent);
+      const active = streams.get(deviceId);
+      active?.delete(res);
+      if (active?.size === 0) streams.delete(deviceId);
+    });
   }
 
   function serveStatic(res, pathname) {
@@ -141,24 +160,49 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
         if (req.method === 'GET' && serveStatic(res, pathname)) return;
         throw new ApiError(404, 'not_found', `Nothing is served at ${pathname}.`, 'The API is under /v1. Read /llms.txt for the list of operations.');
       }
-      if (!authed(req)) {
-        throw new ApiError(401, 'unauthorized', 'This call needs the host token.', 'Send the header "Authorization: Bearer <token>". On the host machine, `cortex-host token` prints it.');
-      }
       let match = null, pathOk = false;
       for (const r of routes) { const m = r.re.exec(pathname); if (!m) continue; pathOk = true; if (r.op.method === req.method) { match = { op: r.op, params: m.groups || {} }; break; } }
+      const byCode = isPairingClaim(match?.op);
+      const header = req.headers.authorization;
+      const needsToken = !byCode || header !== undefined;
+      const identity = devices.authenticate((header || '').replace(/^Bearer\s+/i, ''));
+      if (needsToken) requireToken(identity);
       if (!match) {
         if (pathOk) throw new ApiError(405, 'method_not_allowed', `${req.method} is not available at ${pathname}.`, 'Read /llms.txt for the method each operation uses.');
         throw new ApiError(404, 'not_found', `There is no operation at ${pathname}.`, 'Read /llms.txt for the list of operations.');
       }
       const { op, params } = match;
-      const raw = { ...Object.fromEntries(url.searchParams), ...(['POST', 'DELETE'].includes(req.method) ? await readBody(req) : {}), ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, decodeURIComponent(v)])) };
-      const input = validate(op.input, raw, op.name);
+      requireScope(identity, op.scope, byCode);
+      if (byCode) {
+        devices.checkClaimRate();
+        if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
+          throw new ApiError(415, 'json_required', 'Pairing requires a JSON request body.',
+            'Send the code in the POST body with Content-Type: application/json.');
+        }
+      }
+      const body = ['POST', 'DELETE'].includes(req.method) ? await readBody(req) : {};
+      if (needsToken) requireToken(identity);
+      // Pairing codes belong in the body so they do not enter request URLs.
+      const raw = byCode ? body : { ...Object.fromEntries(url.searchParams), ...body, ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, decodeURIComponent(v)])) };
+      let input;
+      if (byCode) devices.checkClaimRate();
+      try { input = validate(op.input, raw, op.name); }
+      catch (err) { if (byCode) devices.recordClaimFailure(); throw err; }
+      devices.seen(identity);
       const wantsStream = op.stream && (op.streamOnly || String(req.headers.accept || '').includes('text/event-stream'));
       if (wantsStream) {
         if (input.id) hub.must(input.id);
-        return stream(req, res, input.id || null, Number(req.headers['last-event-id'] || input.after || 0));
+        return stream(res, input.id || null, Number(req.headers['last-event-id'] || input.after || 0), identity.id);
       }
-      json(res, 200, await run[op.name](input));
+      const context = { identity };
+      if (op.name === 'devices.pair') {
+        // Origin can indicate HTTPS behind a proxy. The authority must match the checked Host.
+        const httpsBase = new URL(`https://${host}`).origin;
+        context.base = req.headers.origin === httpsBase ? httpsBase : new URL(base).origin;
+      }
+      const result = await run[op.name](input, context);
+      if (needsToken && req.method === 'GET') requireToken(identity);
+      json(res, 200, result);
     } catch (err) { fail(res, err); }
   });
   server.on('close', () => { push.close(); hub.shutdown(); });

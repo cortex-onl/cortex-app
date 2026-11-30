@@ -4,7 +4,7 @@ Run supported coding agents on your own machine. <!-- claim:C1 --> Answer approv
 
 Cortex is built and tested. <!-- claim:C35 --> The source is unreleased. <!-- claim:C17 --> The code carries the MIT license. <!-- claim:C32 -->
 
-Cortex starts supported coding CLIs and can use a model server you provide. <!-- claim:C1 --> Codex uses its own sandbox for the whole mode. <!-- claim:C4 --> In `ask`, the built-in model loop asks about edits and commands until you allow that tool for the session. <!-- claim:C3 --> Claude Code asks about the actions it would prompt for itself. <!-- claim:C3 -->
+Cortex starts supported coding CLIs and can use a model server you provide. <!-- claim:C1 --> Cortex relays approval requests from the Codex app server. <!-- claim:C4 --> In `ask`, the built-in model loop asks about edits and commands until you allow that tool for the session. <!-- claim:C3 --> Claude Code asks about the actions it would prompt for itself. <!-- claim:C3 -->
 
 - [Replay a recorded session](https://www.cortex.onl/demo/). <!-- claim:C5 --> No agent runs and nothing is sent. <!-- claim:C5 --> If you press Deny the replay stops. <!-- claim:C5 --> That branch is not in the recording. <!-- claim:C5 -->
 - [Guide for agents](https://www.cortex.onl/llms.txt)
@@ -60,7 +60,7 @@ API refusals are JSON with `code`, `message` and `fix`. <!-- claim:C23 --> POST 
 ## What it does with your data
 
 - The host listens on 127.0.0.1 unless you start it on another address. <!-- claim:C24 -->
-- Every `/v1` call needs a token. <!-- claim:C25 --> The token file is made readable by your user only. <!-- claim:C25 -->
+- The claim call `POST /v1/pair` accepts a one-time code in the JSON body. <!-- claim:C25 --> The other `/v1` calls require a token. <!-- claim:C25 --> The owner token file is mode 0600 and the host stores only SHA-256 hashes of device tokens. <!-- claim:C25 -->
 - The host has no telemetry, analytics or update check. <!-- claim:C26 --> The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. <!-- claim:C26 --> In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected server. <!-- claim:C26 -->
 - If you turn on notifications in the installed web app, the host sends an encrypted message with only the message type, session ID and approval ID to your browser’s push service when an approval is waiting. <!-- claim:C170 -->
 - Agent programs handle their own login. <!-- claim:C27 --> Cortex does not read, store or forward the login or start a sign-in. <!-- claim:C27 --> It starts the program with the host environment, plus any configured overrides. <!-- claim:C27 --> The vendor program may send work to its vendor under your account. <!-- claim:C27 -->

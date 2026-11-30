@@ -4,6 +4,7 @@
 import { OPS } from './ops.js';
 import { callOp, hostHome, baseUrl, readToken } from './client.js';
 import { ApiError, VERSION } from './util.js';
+import { qrMatrix, qrTerminal } from './qr.js';
 
 const argv = process.argv.slice(2);
 const cmd = argv[0];
@@ -17,7 +18,8 @@ for (let i = 1; i < argv.length; i++) {
     flags[key] = key in flags ? [].concat(flags[key], value) : value;
   } else words.push(a);
 }
-const asJson = flags.json === true || !process.stdout.isTTY;
+const jsonFlag = flags.json === true;
+const asJson = jsonFlag || !process.stdout.isTTY;
 delete flags.json;
 const print = (v) => console.log(typeof v === 'string' ? v : JSON.stringify(v, null, asJson ? 0 : 2));
 const fail = (err) => {
@@ -29,7 +31,8 @@ const fail = (err) => {
 const HELP = `cortex-host ${VERSION}: run coding agents on this machine and drive them from anywhere.
 
   cortex-host serve [--port 7717] [--listen 127.0.0.1] [--allow-host <name>]
-  cortex-host url                     print the address to open in a browser or pair a phone with
+  cortex-host url                     print the browser address with the owner token
+  cortex-host pair [--scopes read,approve] [--name LABEL]   create pairing links and a terminal QR
   cortex-host token                   print the host token
   cortex-host agents                  show detected agents and model lists
   cortex-host run <agent> <prompt>    start a session here and follow it [--cwd DIR] [--mode ask|edits|full] [--model M]
@@ -39,7 +42,7 @@ const HELP = `cortex-host ${VERSION}: run coding agents on this machine and driv
   cortex-host ops                     list the operations
   cortex-host mcp                     serve the operations as MCP tools on stdio
 
-Output is JSON when piped or with --json. Agents: read ${baseUrl()}/llms.txt.`;
+Output is JSON when piped or with --json. The pair command prints links and a QR unless given --json. Agents: read ${baseUrl()}/llms.txt.`;
 
 async function follow(id, after = 0) {
   for (;;) {
@@ -67,7 +70,7 @@ try {
         console.log(`cortex-host ${VERSION} on http://${listen}:${port}`);
         console.log(`open:   http://${listen === '0.0.0.0' ? '127.0.0.1' : listen}:${port}/#token=${host.token}`);
         console.log(`agents: http://${listen === '0.0.0.0' ? '127.0.0.1' : listen}:${port}/llms.txt`);
-        if (listen !== '127.0.0.1') console.log('note:   this address is reachable from other machines. Anyone with the token can run agents here.');
+        if (listen !== '127.0.0.1') console.log('note:   this address is reachable from other machines. Anyone with the owner token can run agents here.');
       });
       const stop = () => { host.server.close(); host.hub.shutdown(); process.exit(0); };
       process.on('SIGINT', stop); process.on('SIGTERM', stop);
@@ -75,6 +78,15 @@ try {
     }
     case 'mcp': { const { serveMcp } = await import('./mcp.js'); serveMcp(); break; }
     case 'token': print(readToken()); break;
+    case 'pair': {
+      const pairing = await callOp('devices.pair', flags);
+      if (jsonFlag) { print(pairing); break; }
+      const qr = qrTerminal(qrMatrix(pairing.phone_url));
+      print(pairing.phone_url);
+      print(pairing.browser_url);
+      print(process.stdout.isTTY ? qr.split('\n').map((line) => `\x1b[30;47m${line}\x1b[0m`).join('\n') : qr);
+      break;
+    }
     case 'url': print(`${baseUrl()}/#token=${readToken()}`); break;
     case 'ops': print(asJson ? OPS.map(({ name, method, path, summary }) => ({ name, method, path, summary })) : OPS.map((o) => `${o.name.padEnd(20)} ${o.method.padEnd(6)} ${o.path.padEnd(30)} ${o.summary}`).join('\n')); break;
     case 'call': {

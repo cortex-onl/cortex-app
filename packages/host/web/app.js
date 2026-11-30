@@ -24,8 +24,11 @@ if (!window.CORTEX_DEMO && location.hash.startsWith('#token=')) {
 const theme = store.get('cortex.theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
 document.documentElement.dataset.theme = theme;
 
-async function api(method, path, body) {
-  const res = await fetch(path, { method, headers: { authorization: `Bearer ${state.token}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+async function api(method, path, body, token = state.token) {
+  const headers = body ? { 'content-type': 'application/json' } : {};
+  if (path !== '/v1/pair') headers.authorization = `Bearer ${token}`;
+  const redirect = path === '/v1/pair' || path.startsWith('/v1/devices') ? 'error' : undefined;
+  const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined, redirect });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { const e = new Error(data.error?.message || `The host answered ${res.status}.`); e.fix = data.error?.fix; e.status = res.status; throw e; }
   return data;
@@ -235,7 +238,7 @@ function renderSide() {
       working.length ? [h('div', { class: 'label' }, 'Working'), working.map(row)] : null,
       rest.length ? [h('div', { class: 'label' }, 'Sessions'), rest.map(row)] : null,
       !open.length ? h('div', { class: 'empty' }, h('h2', null, 'No sessions yet'), h('p', null, 'Start an agent in a folder on this machine. It keeps working when you close this tab.'), h('button', { class: 'btn primary', onclick: () => { location.hash = '#/new'; } }, 'Start a session')) : null),
-    h('footer', { class: 'foot' }, h('span', null, 'Agents can drive this host too:'), h('a', { href: '/llms.txt', target: '_blank', rel: 'noopener' }, 'llms.txt'), h('a', { href: '/openapi.json', target: '_blank', rel: 'noopener' }, 'openapi.json')));
+    h('footer', { class: 'foot' }, !window.CORTEX_DEMO && h('a', { href: '#/devices' }, 'Devices'), h('span', null, 'Agents can drive this host too:'), h('a', { href: '/llms.txt', target: '_blank', rel: 'noopener' }, 'llms.txt'), h('a', { href: '/openapi.json', target: '_blank', rel: 'noopener' }, 'openapi.json')));
 }
 
 function renderSession(id) {
@@ -366,6 +369,60 @@ async function renderRace(id) {
   draw();
 }
 
+function renderDevices(adminOnly = false) {
+  const items = h('div', { class: 'form' }, h('p', { class: 'note', role: 'status' }, 'Loading devices…'));
+  const result = h('div', { class: 'form', 'aria-live': 'polite' });
+  const pairButton = h('button', { class: 'btn primary', type: 'submit' }, 'Pair a device');
+  const scopes = ['read', 'approve', 'control', 'admin'].map((scope) =>
+    h('input', { type: 'checkbox', name: 'scope', value: scope, checked: (adminOnly ? ['admin'] : ['read', 'approve']).includes(scope) }));
+  const name = h('input', { type: 'text', name: 'name' });
+
+  async function load() {
+    try {
+      const { devices } = await api('GET', '/v1/devices');
+      form.hidden = false;
+      const cards = devices.map((device) => {
+        const revoke = h('button', { class: 'btn danger', type: 'button', onclick: async () => {
+          revoke.disabled = true;
+          try { await api('DELETE', `/v1/devices/${encodeURIComponent(device.id)}`); await load(); }
+          catch (err) { toast(err); revoke.disabled = false; }
+        } }, 'Revoke');
+        const activity = device.revoked_at
+          ? `Revoked ${new Date(device.revoked_at).toLocaleString()}`
+          : `Last seen ${new Date(device.last_seen_at).toLocaleString()}`;
+        return h('div', { class: 'card' }, h('h3', null, device.name),
+          h('p', null, device.scopes.join(', ') || 'No scopes'), h('p', null, activity), device.revoked_at ? null : revoke);
+      });
+      items.replaceChildren(...(cards.length ? cards : [h('p', { class: 'note' }, 'No paired devices yet.')]));
+    } catch (err) {
+      form.hidden = true;
+      items.replaceChildren(h('div', { class: 'card fail', role: 'alert' }, h('h3', null, err.message), err.fix && h('p', null, err.fix)));
+    }
+  }
+
+  const form = h('form', { class: 'form device-form', hidden: true, onsubmit: async (event) => {
+    event.preventDefault();
+    pairButton.disabled = true;
+    try {
+      const invite = await api('POST', '/v1/devices/pairings', { name: name.value, scopes: scopes.filter((input) => input.checked).map((input) => input.value) });
+      result.replaceChildren(
+        h('img', { class: 'pair-qr', width: 256, height: 256, alt: 'Phone pairing QR', src: `data:image/svg+xml,${encodeURIComponent(invite.qr_svg)}` }),
+        h('p', { class: 'note' }, `Use one link before ${new Date(invite.expires_at).toLocaleTimeString()}.`),
+        h('label', null, 'Phone link', h('input', { type: 'text', readonly: true, value: invite.phone_url })),
+        h('label', null, 'Browser link', h('input', { type: 'text', readonly: true, value: invite.browser_url })));
+    } catch (err) { toast(err); }
+    finally { pairButton.disabled = false; }
+  } }, h('label', null, 'Device name', name),
+  h('fieldset', null, h('legend', null, 'Scopes'), scopes.map((input) => h('label', { class: 'check' }, input, input.value))), pairButton);
+
+  main.replaceChildren(h('header', { class: 'bar' },
+    adminOnly ? h('button', { class: 'btn quiet', onclick: () => { store.set('cortex.token', ''); location.reload(); } }, 'Switch token')
+      : h('a', { class: 'btn quiet', href: '#/' }, 'Back'),
+    h('h1', null, 'Devices')),
+  h('div', { class: 'scroll' }, form, result, items));
+  load();
+}
+
 function renderMain() {
   const r = route();
   $app.classList.toggle('detail', r.name !== 'home');
@@ -373,6 +430,7 @@ function renderMain() {
   if (r.name === 's') renderSession(r.id);
   else if (r.name === 'new') renderNew();
   else if (r.name === 'race') renderRace(r.id);
+  else if (r.name === 'devices' && !window.CORTEX_DEMO) renderDevices();
   else main.replaceChildren(h('div', { class: 'empty' }, h('h2', null, 'Pick a session, or start one'), h('p', null, 'Agents run on this machine under your own logins. Local models stay on it.')));
   renderSide();
 }
@@ -396,14 +454,26 @@ function askToken(message) {
     h('label', null, 'Host token', input), h('button', { class: 'btn primary', type: 'submit' }, 'Connect')));
 }
 
-async function boot() {
-  if (!state.token) return askToken();
-  try { state.info = await api('GET', '/v1'); } catch (e) { return askToken(e.status === 401 ? 'That token was not accepted. Run `cortex-host token` on the host machine and paste it here.' : `${e.message} ${e.fix || ''}`); }
+async function boot(message) {
+  if (!state.token) return askToken(message);
+  try { state.info = await api('GET', '/v1'); }
+  catch (err) {
+    if (err.status === 403) {
+      try {
+        await api('GET', '/v1/devices');
+        main = h('main', { class: 'pane mainpane' });
+        $app.classList.add('detail');
+        $app.replaceChildren(main);
+        return renderDevices(true);
+      } catch { /* Show the read refusal on the connect form. */ }
+    }
+    return askToken(err.status === 401 ? 'That token was not accepted. Ask for a new pairing link or paste the owner token from `cortex-host token`.' : `${err.message} ${err.fix || ''}`);
+  }
   side = h('aside', { class: 'pane side' }); main = h('main', { class: 'pane mainpane' });
   $app.replaceChildren(side, main);
   api('GET', '/v1/agents').then((r) => { state.agents = r.agents; if (route().name === 'new') renderMain(); }).catch(() => {});
   await refresh(); renderMain();
-  addEventListener('hashchange', renderMain);
+  if (message) toast(new Error(message));
   let timer = null;
   follow(() => '/v1/events', (ev) => {
     if (ev.type === '_ready') { refresh(); return; }
@@ -425,9 +495,40 @@ async function boot() {
     const worker = navigator.serviceWorker?.register('/sw.js', { type: 'module' });
     worker?.catch(() => {});
     import('./push-settings.js').then(({ pushSettings }) => {
-      notificationSettings = pushSettings({ h, api, token: state.token, worker });
+      const token = state.token;
+      notificationSettings = pushSettings({
+        h, token, worker, api: (method, path, body) => api(method, path, body, token),
+        isCurrent: () => (store.get('cortex.token') ?? state.token) === token,
+      });
       renderSide();
     }).catch(toast);
   }
 }
-boot();
+async function open() {
+  if (!window.CORTEX_DEMO && location.hash.startsWith('#pair=')) {
+    const fragment = location.hash.slice(6);
+    history.replaceState(null, '', location.pathname + location.search);
+    try {
+      const { token } = await api('POST', '/v1/pair', { code: decodeURIComponent(fragment) });
+      if ('indexedDB' in window) {
+        // Fence older tabs before clearing their worker credential.
+        state.token = '';
+        store.set('cortex.token', '');
+        const { resetPushSettings } = await import('./push-settings.js');
+        await resetPushSettings(() => !(store.get('cortex.token') ?? state.token));
+      }
+      state.token = token;
+      store.set('cortex.token', token);
+    } catch (err) { return boot(`${err.message} ${err.fix || ''}`.trim()); }
+  }
+  return boot();
+}
+
+addEventListener('hashchange', () => {
+  if (!window.CORTEX_DEMO && location.hash.startsWith('#pair=')) location.reload();
+  else if (side) renderMain();
+});
+addEventListener('storage', (event) => {
+  if (!window.CORTEX_DEMO && event.key === 'cortex.token' && event.newValue !== state.token) location.reload();
+});
+open();

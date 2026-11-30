@@ -3,6 +3,7 @@
 import { hostname } from 'node:os';
 import { MODES } from './hub.js';
 import { detectAgents } from './agents/index.js';
+import { DEVICE_SCOPES } from './devices.js';
 import { changes } from './changes.js';
 import { inspect } from './worktrees.js';
 import { ApiError, VERSION } from './util.js';
@@ -10,67 +11,80 @@ import { ApiError, VERSION } from './util.js';
 const ID = (what) => ({ type: 'string', required: true, in: 'path', description: `The ${what} id.` });
 
 export const OPS = [
-  { name: 'host.info', method: 'GET', path: '/v1', summary: 'What this host is, which agents passed detection, and what needs attention right now.', input: {} },
-  { name: 'agents.list', method: 'GET', path: '/v1/agents', summary: 'Known adapters and model lists. A CLI must pass its version check to be available. A turn can still fail if it is signed out or the account cannot run it. Unavailable registry entries are omitted.',
+  { name: 'host.info', method: 'GET', scope: 'read', path: '/v1', summary: 'What this host is, which agents passed detection, and what needs attention right now.', input: {} },
+  { name: 'agents.list', method: 'GET', scope: 'read', path: '/v1/agents', summary: 'Known adapters and model lists. A CLI must pass its version check to be available. A turn can still fail if it is signed out or the account cannot run it. Unavailable registry entries are omitted.',
     input: { fresh: { type: 'boolean', description: 'Detect again instead of using the result from the last 30 seconds.' } } },
-  { name: 'sessions.create', method: 'POST', path: '/v1/sessions', summary: 'Start a session with one agent in one folder. With "prompt" the first turn starts at once.',
+  { name: 'sessions.create', method: 'POST', scope: 'control', path: '/v1/sessions', summary: 'Start a session with one agent in one folder. With "prompt" the first turn starts at once.',
     input: {
       agent: { type: 'string', required: true, description: 'An agent id from agents.list, for example claude, codex, grok, cursor, gemini, opencode, ollama.' },
       cwd: { type: 'string', required: true, description: 'Absolute path of the folder the agent works in.' },
       prompt: { type: 'string', description: 'The first message. Leave out to create an idle session.' },
       model: { type: 'string', description: 'Model name. For adapters that need a model, omit to use the configured or first detected model. Other CLIs choose their own default.' },
-      mode: { type: 'string', enum: MODES, default: 'ask', description: 'For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code and ACP agents submit actions when they would ask for permission. The host skips prompts in full or for tools allowed for the session. Codex uses its sandbox for the whole mode.' },
+      mode: { type: 'string', enum: MODES, default: 'ask', description: 'For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code and ACP agents submit actions when they would ask for permission. The host skips prompts in full or for tools allowed for the session. Cortex relays approval requests from the Codex app server.' },
       title: { type: 'string', description: 'A short name for the session.' },
       worktree: { type: 'boolean', default: false, description: 'Create a separate git worktree for this session.' },
       branch: { type: 'string', description: 'New branch name for the worktree; defaults to cortex/<session-id>.' },
     } },
-  { name: 'folders.inspect', method: 'GET', path: '/v1/folders/inspect', summary: 'Check whether a folder is in a git working tree.', input: { cwd: { type: 'string', required: true, description: 'Folder to inspect.' } } },
-  { name: 'sessions.list', method: 'GET', path: '/v1/sessions', summary: 'Sessions on this host, most recently active first.',
+  { name: 'folders.inspect', method: 'GET', scope: 'read', path: '/v1/folders/inspect', summary: 'Check whether a folder is in a git working tree.', input: { cwd: { type: 'string', required: true, description: 'Folder to inspect.' } } },
+  { name: 'sessions.list', method: 'GET', scope: 'read', path: '/v1/sessions', summary: 'Sessions on this host, most recently active first.',
     input: { state: { type: 'string', enum: ['idle', 'running', 'waiting', 'closed'], description: 'Only sessions in this state. waiting means an approval is pending.' }, limit: { type: 'integer', default: 200, description: 'How many to return.' } } },
-  { name: 'sessions.get', method: 'GET', path: '/v1/sessions/{id}', summary: 'One session with its state, usage and last message.', input: { id: ID('session') } },
-  { name: 'sessions.prompt', method: 'POST', path: '/v1/sessions/{id}/turns', summary: 'Send a message to an idle session. Returns at once; follow with sessions.wait.',
+  { name: 'sessions.get', method: 'GET', scope: 'read', path: '/v1/sessions/{id}', summary: 'One session with its state, usage and last message.', input: { id: ID('session') } },
+  { name: 'sessions.prompt', method: 'POST', scope: 'control', path: '/v1/sessions/{id}/turns', summary: 'Send a message to an idle session. Returns at once; follow with sessions.wait.',
     input: { id: ID('session'), text: { type: 'string', required: true, description: 'The message for the agent.' } } },
-  { name: 'sessions.wait', method: 'GET', path: '/v1/sessions/{id}/wait', summary: 'Block until the session needs attention: the turn finished or failed, or an approval is pending. The call for agents and scripts.',
+  { name: 'sessions.wait', method: 'GET', scope: 'read', path: '/v1/sessions/{id}/wait', summary: 'Block until the session needs attention: the turn finished or failed, or an approval is pending. The call for agents and scripts.',
     input: { id: ID('session'), after: { type: 'integer', default: 0, description: 'Only consider events after this sequence number. Use next_after from the previous answer.' }, timeout_s: { type: 'integer', default: 60, description: 'Give up after this many seconds (1 to 600) and return reason "timeout".' } } },
-  { name: 'sessions.events', method: 'GET', path: '/v1/sessions/{id}/events', stream: true, summary: 'The session log. JSON by default; with "Accept: text/event-stream" it replays from "after" and then stays open with live events.',
+  { name: 'sessions.events', method: 'GET', scope: 'read', path: '/v1/sessions/{id}/events', stream: true, summary: 'The session log. JSON by default; with "Accept: text/event-stream" it replays from "after" and then stays open with live events.',
     input: { id: ID('session'), after: { type: 'integer', default: 0, description: 'Return events after this sequence number.' }, limit: { type: 'integer', default: 1000, description: 'How many to return (JSON only).' } } },
-  { name: 'sessions.changes', method: 'GET', path: '/v1/sessions/{id}/changes', summary: 'List changes since the last git commit or between the start and end checkpoints of one turn. Return a bounded patch and explain when it is incomplete.',
+  { name: 'sessions.changes', method: 'GET', scope: 'read', path: '/v1/sessions/{id}/changes', summary: 'List changes since the last git commit or between the start and end checkpoints of one turn. Return a bounded patch and explain when it is incomplete.',
     input: { id: ID('session'), max_bytes: { type: 'integer', default: 200000, description: 'Limit the patch to about this many characters. The patch also includes at most 40 new files. Incomplete patches set "truncated".' },
       turn: { type: 'integer', strict: true, description: 'Compare this turn’s start and end checkpoints. Omit to review changes since the last commit.' } } },
-  { name: 'sessions.checkpoints', method: 'GET', path: '/v1/sessions/{id}/checkpoints', summary: 'List this session’s start and end checkpoints and whether checkpoint storage is available.',
+  { name: 'sessions.checkpoints', method: 'GET', scope: 'read', path: '/v1/sessions/{id}/checkpoints', summary: 'List this session’s start and end checkpoints and whether checkpoint storage is available.',
     input: { id: ID('session') } },
-  { name: 'sessions.restore', method: 'POST', path: '/v1/sessions/{id}/restore', summary: 'Restore the session folder to a checkpoint and return the pre-restore checkpoint number as saved_as.',
+  { name: 'sessions.restore', method: 'POST', scope: 'control', path: '/v1/sessions/{id}/restore', summary: 'Restore the session folder to a checkpoint and return the pre-restore checkpoint number as saved_as.',
     input: { id: ID('session'), turn: { type: 'integer', required: true, strict: true, description: 'The checkpoint’s turn number or a saved_as number from a previous restore.' },
       at: { type: 'string', enum: ['start', 'end'], default: 'start', description: 'The checkpoint at the start or end of the specified turn. Use start for saved_as.' } } },
-  { name: 'sessions.interrupt', method: 'POST', path: '/v1/sessions/{id}/interrupt', summary: 'Stop the turn in progress. Pending approvals for it are cancelled.', input: { id: ID('session') } },
-  { name: 'sessions.close', method: 'DELETE', path: '/v1/sessions/{id}', summary: 'Stop the agent process and close the session. The log stays on disk.', input: { id: ID('session'), worktree: { type: 'string', enum: ['keep', 'remove'], default: 'keep', description: 'Keep or remove the session worktree; the branch is kept.' }, force: { type: 'boolean', default: false, description: 'Remove a dirty worktree.' } } },
-  { name: 'permissions.list', method: 'GET', path: '/v1/permissions', summary: 'Approval requests waiting for an answer, across all sessions.', input: {} },
-  { name: 'permissions.decide', method: 'POST', path: '/v1/permissions/{id}', summary: 'Answer an approval request.',
+  { name: 'sessions.interrupt', method: 'POST', scope: 'control', path: '/v1/sessions/{id}/interrupt', summary: 'Stop the turn in progress. Pending approvals for it are cancelled.', input: { id: ID('session') } },
+  { name: 'sessions.close', method: 'DELETE', scope: 'control', path: '/v1/sessions/{id}', summary: 'Stop the agent process and close the session. The log stays on disk.', input: { id: ID('session'), worktree: { type: 'string', enum: ['keep', 'remove'], default: 'keep', description: 'Keep or remove the session worktree; the branch is kept.' }, force: { type: 'boolean', default: false, description: 'Remove a dirty worktree.' } } },
+  { name: 'permissions.list', method: 'GET', scope: 'read', path: '/v1/permissions', summary: 'Approval requests waiting for an answer, across all sessions.', input: {} },
+  { name: 'permissions.decide', method: 'POST', scope: 'approve', path: '/v1/permissions/{id}', summary: 'Answer an approval request.',
     input: { id: ID('approval request'), decision: { type: 'string', required: true, enum: ['allow', 'allow_session', 'deny'], description: 'allow: this once. allow_session: this tool for the rest of the session. deny: refuse; the agent is told.' }, note: { type: 'string', description: 'A denial note sent to Claude Code or the built-in model loop.' } } },
-  { name: 'races.create', method: 'POST', path: '/v1/races', summary: 'Give the same prompt to two or more agents at once and compare. In edits and full, each racer gets its own worktree in a git repository with a commit. In ask, racers share the folder and use their usual approval rules.',
+  { name: 'races.create', method: 'POST', scope: 'control', path: '/v1/races', summary: 'Give the same prompt to two or more agents at once and compare. In edits and full, each racer gets its own worktree in a git repository with a commit. In ask, racers share the folder and use their usual approval rules.',
     input: {
       prompt: { type: 'string', required: true, description: 'The task every agent receives.' },
       cwd: { type: 'string', required: true, description: 'Absolute path of the project folder.' },
       agents: { type: 'array', required: true, description: 'Agent ids, optionally with a model after a colon: ["claude", "codex", "ollama:qwen3.8:27b"].' },
       mode: { type: 'string', enum: MODES, default: 'ask', description: 'The approval mode for every racer.' },
     } },
-  { name: 'races.list', method: 'GET', path: '/v1/races', summary: 'Races on this host, newest first.', input: {} },
-  { name: 'races.get', method: 'GET', path: '/v1/races/{id}', summary: 'One race with the state and last message of each racer.', input: { id: ID('race') } },
-  { name: 'push.key', method: 'GET', path: '/v1/push/key', summary: 'Get the base64url VAPID public key for browser push.', input: {} },
-  { name: 'push.subscribe', method: 'POST', path: '/v1/push/subscriptions', summary: 'Register a device for approval notifications.', input: {
+  { name: 'races.list', method: 'GET', scope: 'read', path: '/v1/races', summary: 'Races on this host, newest first.', input: {} },
+  { name: 'races.get', method: 'GET', scope: 'read', path: '/v1/races/{id}', summary: 'One race with the state and last message of each racer.', input: { id: ID('race') } },
+  { name: 'push.key', method: 'GET', scope: 'read', path: '/v1/push/key', summary: 'Get the base64url VAPID public key for browser push.', input: {} },
+  { name: 'push.subscribe', method: 'POST', scope: 'approve', path: '/v1/push/subscriptions', summary: 'Register a device for approval notifications.', input: {
     endpoint: { type: 'string', required: true, description: 'The browser push subscription endpoint.' },
     keys: { type: 'object', required: true, description: 'The browser subscription keys as an object with base64url p256dh and auth fields.',
       schema: { properties: { p256dh: { type: 'string' }, auth: { type: 'string' } }, required: ['p256dh', 'auth'] } },
     name: { type: 'string', description: 'An optional name for the device.' },
   } },
-  { name: 'push.list', method: 'GET', path: '/v1/push/subscriptions', summary: 'List subscription IDs, endpoint origins and device names.', input: {} },
-  { name: 'push.unsubscribe', method: 'DELETE', path: '/v1/push/subscriptions/{id}', summary: 'Remove a device from push notifications.', input: { id: ID('push subscription') } },
-  { name: 'push.test', method: 'POST', path: '/v1/push/test', summary: 'Send a test notification to registered devices and count delivery outcomes.', input: {} },
-  { name: 'events.feed', method: 'GET', path: '/v1/events', stream: true, streamOnly: true, summary: 'An HTTP-only live stream (text/event-stream) of new stored events across sessions.', input: {} },
+  { name: 'push.list', method: 'GET', scope: 'read', path: '/v1/push/subscriptions', summary: 'List subscription IDs, endpoint origins and device names visible to this token.', input: {} },
+  { name: 'push.unsubscribe', method: 'DELETE', scope: 'approve', path: '/v1/push/subscriptions/{id}', summary: 'Remove a device from push notifications.', input: { id: ID('push subscription') } },
+  { name: 'push.test', method: 'POST', scope: 'approve', path: '/v1/push/test', summary: 'Send a test notification to this device, or to all active subscriptions with the owner token, and count delivery outcomes.', input: {} },
+  { name: 'devices.pair', method: 'POST', scope: 'admin', path: '/v1/devices/pairings', summary: 'Create an expiring, single-use pairing code, phone and browser links, and a QR for the phone link.',
+    input: { name: { type: 'string', description: 'A label for the device.' },
+      scopes: { type: 'array', items: { type: 'string', enum: DEVICE_SCOPES }, default: ['read', 'approve'], description: 'Scopes to grant. A device can grant only scopes it holds.' },
+      ttl_s: { type: 'integer', minimum: 1, maximum: 3600, default: 600, description: 'How many seconds the pairing code is valid.' } } },
+  { name: 'devices.claim', method: 'POST', scope: 'admin', path: '/v1/pair', summary: 'Exchange a pairing code for its device token and scopes once.',
+    input: { code: { type: 'string', required: true, description: 'The single-use pairing code.' }, name: { type: 'string', description: 'A label for the device that is claiming the code.' } } },
+  { name: 'devices.list', method: 'GET', scope: 'admin', path: '/v1/devices', summary: 'List paired devices and their scopes, activity and revocation dates.', input: {} },
+  { name: 'devices.revoke', method: 'DELETE', scope: 'admin', path: '/v1/devices/{id}', summary: 'Revoke a device token and close its active event streams and stop its push deliveries.', input: { id: ID('device') } },
+  { name: 'events.feed', method: 'GET', scope: 'read', path: '/v1/events', stream: true, streamOnly: true, summary: 'An HTTP-only live stream (text/event-stream) of new stored events across sessions.', input: {} },
 ];
 
+// A claim is authorized by its invitation code.
+export function isPairingClaim(op) {
+  return op?.name === 'devices.claim' && op.method === 'POST' && op.path === '/v1/pair';
+}
+
 /** Bind each operation name to the function that performs it. */
-export function bindOps({ hub, adapters, config, push }) {
+export function bindOps({ hub, adapters, config, push, devices }) {
   /** A local agent named without a model gets the largest one installed. Vendor agents choose their own. */
   async function defaultModel(agentId) {
     const adapter = adapters.get(agentId);
@@ -123,11 +137,15 @@ export function bindOps({ hub, adapters, config, push }) {
       return hub.createRace({ ...input, agents });
     },
     'push.key': () => push.key(),
-    'push.subscribe': (input) => push.subscribe(input),
-    'push.list': () => push.list(),
-    'push.unsubscribe': ({ id }) => push.unsubscribe(id),
-    'push.test': () => push.test(),
+    'push.subscribe': (input, context) => push.subscribe(input, context.identity.id),
+    'push.list': (_input, { identity }) => push.list(identity.id),
+    'push.unsubscribe': ({ id }, { identity }) => push.unsubscribe(id, identity.id),
+    'push.test': (_input, { identity }) => push.test(identity.id),
     'races.list': async () => ({ races: hub.listRaces() }),
     'races.get': async ({ id }) => hub.getRace(id),
+    'devices.pair': (input, context) => devices.pair(input, context),
+    'devices.claim': (input) => devices.claim(input),
+    'devices.list': () => devices.list(),
+    'devices.revoke': ({ id }) => devices.revoke(id),
   };
 }

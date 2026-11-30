@@ -1,6 +1,6 @@
 # Scorecard against T3 Code
 
-The bar for this project is to be better than T3 Code. This page scores that bar row by row, and it is not met yet. Cortex is ahead on 8 rows, level on 6 and behind on 15.
+The bar for this project is to be better than T3 Code. This page scores that bar row by row, and it is not met yet. Cortex is ahead on 8 rows, level on 8 and behind on 13.
 
 Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 Code rows come from T3 Code's own README and user docs as read that day (file named in each row); where we did not read a primary source the row says "not assessed" instead of guessing.
 
@@ -9,12 +9,12 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 | # | Row | Cortex | T3 Code | Check |
 |---|---|---|---|---|
 | 1 | Local models | Uses a built-in tool loop with Ollama, LM Studio or a configured OpenAI-compatible endpoint. A configured server can require an API key. | FAQ: "Does T3 Code support local models? No." (`docs/user/faq.md`) | Test "a local model reads a file through the built-in tools, with no account anywhere"; `docs/shots/ios-race.png` shows a real Ollama run |
-| 2 | Safe default | New sessions start in `ask`. The built-in model loop asks about edits and commands unless a tool was allowed for the session. Claude Code and ACP ask about actions they would prompt for. Codex uses its sandbox. | New threads default to Full access (`docs/user/permission-modes.md`) | `mode` default in `packages/host/src/ops.js`; test "in ask mode an edit waits for the person" |
+| 2 | Safe default | New sessions start in `ask`. The built-in model loop asks about edits and commands unless a tool was allowed for the session. Claude Code and ACP ask about actions they would prompt for. Cortex relays approval requests from the Codex app server. | New threads default to Full access (`docs/user/permission-modes.md`) | `mode` default in `packages/host/src/ops.js`; test "in ask mode an edit waits for the person" |
 | 3 | Telemetry | None. No analytics, no update check | On by default, with an opt-out variable (`docs/user/telemetry.md`) | `rg -n -F "fetch(" packages/host/src` shows model server discovery and completions, the CLI and MCP client talking to the host, and opt-in Web Push delivery. |
 | 4 | One surface for people and agents | Routes, the host’s `/llms.txt`, OpenAPI and MCP tools use one operations list. MCP and `cortex-host call` expose request-and-reply operations. Live event feeds use HTTP. | Outside agents can connect over MCP (`docs/user/outside-agents.md`). An agent guide and OpenAPI document: not assessed | Test "llms.txt, openapi.json and MCP are generated from the one operations list" |
 | 5 | Refusals an agent can act on | API refusals carry `code`, `message` and `fix`, with `field` for field errors. | Not assessed | Test "every refusal names the field and says how to fix it" |
 | 6 | Race | Same task to several agents at once, a local model included, compared side by side | Not found in the docs we read | Test "a race gives the same task to several agents"; `docs/shots/web-desktop-race.png` |
-| 7 | Weight | Zero runtime dependencies. The host source is 1,939 lines and browser assets are 685 lines by `wc -l`. The host used 67 MB and 82 MB of memory on our test machine with 15 and 6 stored sessions | Users report several GB under heavy use (issues #42557, #38239 in its tracker). That is a different load, so this is not a like-for-like benchmark | `ps -o rss= -p <pid>` on a running host; `wc -l packages/host/src/*.js packages/host/src/agents/*.js packages/host/web/*` |
+| 7 | Weight | Zero runtime dependencies. The host source is 3,575 lines and browser assets are 1,039 lines by `wc -l`. The host used 67 MB and 82 MB of memory on our test machine with 15 and 6 stored sessions | Users report several GB under heavy use (issues #42557, #38239 in its tracker). That is a different load, so this is not a like-for-like benchmark | `ps -o rss= -p <pid>` on a running host; `wc -l packages/host/src/*.js packages/host/src/agents/*.js packages/host/web/*` |
 | 8 | Log you can read | The host stores session metadata and the event log as plain text in `session.json` and `events.jsonl`. | Event-sourced store in a database (`docs/internals/01_architecture.md`) | Test "a session runs a turn" reads the files directly |
 
 ## Level
@@ -28,6 +28,7 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 | 13 | Approvals reach the phone while the app is open | Yes |
 | 20 | Rollback | Checkpoints per turn, per-turn diffs and restore. Checks “two turns restore files without changing the project repository state” and “per-turn changes compare only that turn and retain patch limits” in `packages/host/test/checkpoints.test.js`. |
 | 17 | Notifications while the phone sleeps | T3 Code has mobile push. Cortex sends Web Push to the installed web app on supported phones. The native iPhone app has no push. Tests "approval push sends one encrypted POST per device with only the approval identifiers" and "the worker shows fixed notification text and sends only explicit allow or deny to the host" use a loopback push service and a simulated worker. |
+| 18 | Pairing | QR pairing with a reachable LAN address and scoped device tokens. T3 Code also lists optional device approval. Cortex checks the invitation, scopes and revocation in `node --test packages/host/test/pair.test.js`. |
 
 ## Behind today
 
@@ -36,12 +37,11 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 | 14 | iPhone app people can install | SwiftUI source and tests. Simulator screenshots in this repository. | In the App Store | App icon, export-compliance answer, App Store record, TestFlight, review |
 | 15 | Android | None | Google Play | A second client on the same operations |
 | 16 | Desktop app and installers | A Node program and a browser tab that can be installed as a web app | macOS, Windows, Linux apps; brew, winget, scoop and others | A packaged binary and one install command |
-| 18 | Pairing | Paste a link | QR, LAN pairing, scoped tokens, optional device approval | QR on the host page and in the terminal; per-device tokens |
 | 19 | Reach from outside the house | Bring your own private network | A managed tunnel, a Tailscale guide, managed SSH hosts | A guide first, then a built-in peer-to-peer path |
 | 21 | Pull requests | None | Commit, push, open and review pull requests in the app | Operations for commit, push, open; a review screen |
 | 22 | Terminal | None | Terminals in the app | A terminal operation with its own approval scope |
 | 23 | Worktree per session | Sessions can create their own worktree from HEAD; races in `edits` and `full` use separate worktrees. | Each thread can have its own | Level. Check: `session worktrees isolate agent edits and preserve the checkout` |
-| 24 | Codex approvals | By sandbox per mode | Supervised mode asks | Drive Codex through its app server |
+| 24 | Codex approvals | Cortex relays app-server approvals. The exec JSON fallback uses the sandbox for the mode. | Supervised mode asks | Check “Codex ask waits for file approval with a diff and applies the approved edit.” |
 | 25 | Built-in providers we have not run | ACP adapters for Grok Build, Cursor Agent and Gemini CLI. The replay contains no turns from these or the 13 registry adapters. | Lists more providers, among them Antigravity, Kiro, Pi, Muse Code | Run each to a completed turn and record it here |
 | 26 | Several accounts per provider | Uses the vendor program’s own login. | Supported for Claude | A per-session environment block |
 | 27 | Work across machines | One host per client pairing | Linked machines and delegated tasks | Several pairings in the clients; host-to-host calls |

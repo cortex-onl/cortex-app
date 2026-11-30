@@ -74,7 +74,7 @@ function storageError() {
     'Check the host folder and its push files, then restart the host.');
 }
 
-export function createPush({ home, config = {}, hub }) {
+export function createPush({ home, config = {}, hub, deviceActive }) {
   const extras = new Set((Array.isArray(config?.extra_endpoints) ? config.extra_endpoints : [])
     .filter((value) => typeof value === 'string').flatMap((value) => {
       try { return [new URL(value).href]; } catch { return []; }
@@ -116,7 +116,10 @@ export function createPush({ home, config = {}, hub }) {
     } catch { throw storageError(); }
   }
 
-  function subscribe({ endpoint, keys, name }) {
+  const ownedBy = (sub, deviceId) => deviceId === undefined || sub.device_id === deviceId;
+  const active = (sub) => sub.device_id === undefined || deviceActive(sub.device_id);
+
+  function subscribe({ endpoint, keys, name }, deviceId) {
     const url = endpointUrl(endpoint, extras);
     if (!url) {
       throw badField('endpoint', 'The push endpoint is not allowed.',
@@ -125,8 +128,13 @@ export function createPush({ home, config = {}, hub }) {
     const checkedKeys = subscriptionKeys(keys);
     const next = new Map(all());
     const existing = [...next.values()].find((sub) => sub.endpoint === url.href);
+    if (existing && active(existing) && existing.device_id !== deviceId) {
+      throw new ApiError(409, 'push_subscription_in_use', 'This subscription is registered to another credential.',
+        'Turn browser notifications off and back on to create a new subscription.');
+    }
     const id = existing?.id || newId('push');
     const sub = { id, endpoint: url.href, keys: checkedKeys, name: name ?? null };
+    if (deviceId !== undefined) sub.device_id = deviceId;
     next.set(id, sub);
     key();
     save(next);
@@ -176,12 +184,17 @@ export function createPush({ home, config = {}, hub }) {
       'Set push.subject to an HTTPS or mailto URL in the host config, then restart the host.');
   }
 
-  async function deliver(payload) {
+  function visible(deviceId) {
+    return [...all().values()].filter((sub) => ownedBy(sub, deviceId) && active(sub));
+  }
+
+  async function deliver(payload, deviceId) {
     const results = { sent: 0, removed: 0, failed: 0 };
-    if (!all().size) return results;
+    const targets = visible(deviceId);
+    if (!targets.length) return results;
     const vapidSubject = contact();
     const vapidKey = key();
-    await Promise.all([...all().values()].map(async (sub) => {
+    await Promise.all(targets.map(async (sub) => {
       const url = endpointUrl(sub.endpoint, extras);
       const result = url ? await send(sub, url, payload, vapidKey, vapidSubject) : 'failed';
       results[result]++;
@@ -197,9 +210,12 @@ export function createPush({ home, config = {}, hub }) {
   return {
     key: () => ({ public_key: key().publicKey }),
     subscribe,
-    list: () => ({ subscriptions: [...all().values()].map(view) }),
-    unsubscribe: (id) => ({ removed: remove(id) }),
-    test: () => deliver({ type: 'test' }),
+    list: (deviceId) => ({ subscriptions: visible(deviceId).map(view) }),
+    unsubscribe: (id, deviceId) => {
+      const sub = all().get(id);
+      return { removed: Boolean(sub && ownedBy(sub, deviceId) && remove(id, sub)) };
+    },
+    test: (deviceId) => deliver({ type: 'test' }, deviceId),
     close: () => { hub.off('event', notify); shutdown.abort(); },
   };
 }

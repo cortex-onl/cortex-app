@@ -7,7 +7,7 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 ## Connect
 
 - Base URL: `http://127.0.0.1:7717` (the person may give you another).
-- Every `/v1` call needs the header `Authorization: Bearer <token>`. On the host machine the token is printed by `cortex-host token`. Ask the person for it; do not look for it elsewhere.
+- Send `Authorization: Bearer <token>` for `/v1` calls. For `devices.claim`, omit that header and send the pairing code in a JSON body. The owner token, printed by `cortex-host token`, grants every scope. Device tokens grant the scopes returned at claim.
 - API refusals are JSON with error.code, error.message and error.fix. A field error can also name the field. POST bodies over 2 MB get a 413 refusal.
 - On the host machine use `cortex-host call <operation> --field value` or MCP via `cortex-host mcp` for request-and-reply operations. Live event feeds are HTTP only.
 
@@ -23,7 +23,7 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 ## Rules for agents
 
 - The person decides approvals. Do not call `permissions.decide` with `allow` or `allow_session` unless the person told you to approve that action or that kind of action.
-- Start in `ask` unless the person requested `edits` or `full`. The built-in model loop asks about edits and commands in `ask`. Claude Code asks about actions it would prompt for itself. The host skips prompts in `full` and for tools allowed for the session. Codex uses its own sandbox for the whole mode.
+- Start in `ask` unless the person requested `edits` or `full`. The built-in model loop asks about edits and commands in `ask`. Claude Code asks about actions it would prompt for itself. The host skips prompts in `full` and for tools allowed for the session. Cortex relays approval requests from the Codex app server.
 - Use an agent the person named. If they named none, list the available ones and ask.
 - Do not point a session at a folder the person did not mention.
 - Tell the person which model server or vendor CLI you will use. Check the configured model server address before treating it as local.
@@ -33,20 +33,23 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 ### host.info
 
 `GET /v1` What this host is, which agents passed detection, and what needs attention right now.
+Required scope: `read`.
 
 ### agents.list
 
 `GET /v1/agents` Known adapters and model lists. A CLI must pass its version check to be available. A turn can still fail if it is signed out or the account cannot run it. Unavailable registry entries are omitted.
+Required scope: `read`.
 - `fresh` (boolean, optional): Detect again instead of using the result from the last 30 seconds.
 
 ### sessions.create
 
 `POST /v1/sessions` Start a session with one agent in one folder. With "prompt" the first turn starts at once.
+Required scope: `control`.
 - `agent` (string, required): An agent id from agents.list, for example claude, codex, grok, cursor, gemini, opencode, ollama.
 - `cwd` (string, required): Absolute path of the folder the agent works in.
 - `prompt` (string, optional): The first message. Leave out to create an idle session.
 - `model` (string, optional): Model name. For adapters that need a model, omit to use the configured or first detected model. Other CLIs choose their own default.
-- `mode` (string, optional, one of ask | edits | full, default ask): For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code and ACP agents submit actions when they would ask for permission. The host skips prompts in full or for tools allowed for the session. Codex uses its sandbox for the whole mode.
+- `mode` (string, optional, one of ask | edits | full, default ask): For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code and ACP agents submit actions when they would ask for permission. The host skips prompts in full or for tools allowed for the session. Cortex relays approval requests from the Codex app server.
 - `title` (string, optional): A short name for the session.
 - `worktree` (boolean, optional, default false): Create a separate git worktree for this session.
 - `branch` (string, optional): New branch name for the worktree; defaults to cortex/<session-id>.
@@ -54,28 +57,33 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 ### folders.inspect
 
 `GET /v1/folders/inspect` Check whether a folder is in a git working tree.
+Required scope: `read`.
 - `cwd` (string, required): Folder to inspect.
 
 ### sessions.list
 
 `GET /v1/sessions` Sessions on this host, most recently active first.
+Required scope: `read`.
 - `state` (string, optional, one of idle | running | waiting | closed): Only sessions in this state. waiting means an approval is pending.
 - `limit` (integer, optional, default 200): How many to return.
 
 ### sessions.get
 
 `GET /v1/sessions/{id}` One session with its state, usage and last message.
+Required scope: `read`.
 - `id` (string, required, in the path): The session id.
 
 ### sessions.prompt
 
 `POST /v1/sessions/{id}/turns` Send a message to an idle session. Returns at once; follow with sessions.wait.
+Required scope: `control`.
 - `id` (string, required, in the path): The session id.
 - `text` (string, required): The message for the agent.
 
 ### sessions.wait
 
 `GET /v1/sessions/{id}/wait` Block until the session needs attention: the turn finished or failed, or an approval is pending. The call for agents and scripts.
+Required scope: `read`.
 - `id` (string, required, in the path): The session id.
 - `after` (integer, optional, default 0): Only consider events after this sequence number. Use next_after from the previous answer.
 - `timeout_s` (integer, optional, default 60): Give up after this many seconds (1 to 600) and return reason "timeout".
@@ -83,6 +91,7 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 ### sessions.events
 
 `GET /v1/sessions/{id}/events` The session log. JSON by default; with "Accept: text/event-stream" it replays from "after" and then stays open with live events.
+Required scope: `read`.
 - `id` (string, required, in the path): The session id.
 - `after` (integer, optional, default 0): Return events after this sequence number.
 - `limit` (integer, optional, default 1000): How many to return (JSON only).
@@ -90,6 +99,7 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 ### sessions.changes
 
 `GET /v1/sessions/{id}/changes` List changes since the last git commit or between the start and end checkpoints of one turn. Return a bounded patch and explain when it is incomplete.
+Required scope: `read`.
 - `id` (string, required, in the path): The session id.
 - `max_bytes` (integer, optional, default 200000): Limit the patch to about this many characters. The patch also includes at most 40 new files. Incomplete patches set "truncated".
 - `turn` (integer, optional): Compare this turn’s start and end checkpoints. Omit to review changes since the last commit.
@@ -97,11 +107,13 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 ### sessions.checkpoints
 
 `GET /v1/sessions/{id}/checkpoints` List this session’s start and end checkpoints and whether checkpoint storage is available.
+Required scope: `read`.
 - `id` (string, required, in the path): The session id.
 
 ### sessions.restore
 
 `POST /v1/sessions/{id}/restore` Restore the session folder to a checkpoint and return the pre-restore checkpoint number as saved_as.
+Required scope: `control`.
 - `id` (string, required, in the path): The session id.
 - `turn` (integer, required): The checkpoint’s turn number or a saved_as number from a previous restore.
 - `at` (string, optional, one of start | end, default start): The checkpoint at the start or end of the specified turn. Use start for saved_as.
@@ -109,11 +121,13 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 ### sessions.interrupt
 
 `POST /v1/sessions/{id}/interrupt` Stop the turn in progress. Pending approvals for it are cancelled.
+Required scope: `control`.
 - `id` (string, required, in the path): The session id.
 
 ### sessions.close
 
 `DELETE /v1/sessions/{id}` Stop the agent process and close the session. The log stays on disk.
+Required scope: `control`.
 - `id` (string, required, in the path): The session id.
 - `worktree` (string, optional, one of keep | remove, default keep): Keep or remove the session worktree; the branch is kept.
 - `force` (boolean, optional, default false): Remove a dirty worktree.
@@ -121,10 +135,12 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 ### permissions.list
 
 `GET /v1/permissions` Approval requests waiting for an answer, across all sessions.
+Required scope: `read`.
 
 ### permissions.decide
 
 `POST /v1/permissions/{id}` Answer an approval request.
+Required scope: `approve`.
 - `id` (string, required, in the path): The approval request id.
 - `decision` (string, required, one of allow | allow_session | deny): allow: this once. allow_session: this tool for the rest of the session. deny: refuse; the agent is told.
 - `note` (string, optional): A denial note sent to Claude Code or the built-in model loop.
@@ -132,6 +148,7 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 ### races.create
 
 `POST /v1/races` Give the same prompt to two or more agents at once and compare. In edits and full, each racer gets its own worktree in a git repository with a commit. In ask, racers share the folder and use their usual approval rules.
+Required scope: `control`.
 - `prompt` (string, required): The task every agent receives.
 - `cwd` (string, required): Absolute path of the project folder.
 - `agents` (array, required): Agent ids, optionally with a model after a colon: ["claude", "codex", "ollama:qwen3.8:27b"].
@@ -140,39 +157,73 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 ### races.list
 
 `GET /v1/races` Races on this host, newest first.
+Required scope: `read`.
 
 ### races.get
 
 `GET /v1/races/{id}` One race with the state and last message of each racer.
+Required scope: `read`.
 - `id` (string, required, in the path): The race id.
 
 ### push.key
 
 `GET /v1/push/key` Get the base64url VAPID public key for browser push.
+Required scope: `read`.
 
 ### push.subscribe
 
 `POST /v1/push/subscriptions` Register a device for approval notifications.
+Required scope: `approve`.
 - `endpoint` (string, required): The browser push subscription endpoint.
 - `keys` (object, required): The browser subscription keys as an object with base64url p256dh and auth fields.
 - `name` (string, optional): An optional name for the device.
 
 ### push.list
 
-`GET /v1/push/subscriptions` List subscription IDs, endpoint origins and device names.
+`GET /v1/push/subscriptions` List subscription IDs, endpoint origins and device names visible to this token.
+Required scope: `read`.
 
 ### push.unsubscribe
 
 `DELETE /v1/push/subscriptions/{id}` Remove a device from push notifications.
+Required scope: `approve`.
 - `id` (string, required, in the path): The push subscription id.
 
 ### push.test
 
-`POST /v1/push/test` Send a test notification to registered devices and count delivery outcomes.
+`POST /v1/push/test` Send a test notification to this device, or to all active subscriptions with the owner token, and count delivery outcomes.
+Required scope: `approve`.
+
+### devices.pair
+
+`POST /v1/devices/pairings` Create an expiring, single-use pairing code, phone and browser links, and a QR for the phone link.
+Required scope: `admin`.
+- `name` (string, optional): A label for the device.
+- `scopes` (array, optional, default ["read","approve"]): Scopes to grant. A device can grant only scopes it holds.
+- `ttl_s` (integer, optional, default 600): How many seconds the pairing code is valid.
+
+### devices.claim
+
+`POST /v1/pair` Exchange a pairing code for its device token and scopes once.
+Authentication: pairing code in the JSON body.
+- `code` (string, required): The single-use pairing code.
+- `name` (string, optional): A label for the device that is claiming the code.
+
+### devices.list
+
+`GET /v1/devices` List paired devices and their scopes, activity and revocation dates.
+Required scope: `admin`.
+
+### devices.revoke
+
+`DELETE /v1/devices/{id}` Revoke a device token and close its active event streams and stop its push deliveries.
+Required scope: `admin`.
+- `id` (string, required, in the path): The device id.
 
 ### events.feed
 
 `GET /v1/events` An HTTP-only live stream (text/event-stream) of new stored events across sessions.
+Required scope: `read`.
 
 ## Example
 
@@ -187,6 +238,8 @@ curl -s "http://127.0.0.1:7717/v1/sessions/$ID/wait?timeout_s=120" -H "Authoriza
 Stored events have `seq`, `ts`, `type` and `data`. The session event stream can also carry live `message.delta` and `thought.delta` events marked `ephemeral: true`. Those deltas are kept out of the stored log.
 
 ## Where the data is
+
+The owner token file is mode 0600. The host stores only SHA-256 hashes of device tokens in `devices.json`, also mode 0600.
 
 By default, sessions are plain text files under `~/.cortex/host/sessions/<id>/`, including `session.json` and `events.jsonl`. `CORTEX_HOST_HOME` changes the host folder.
 

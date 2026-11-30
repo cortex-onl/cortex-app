@@ -17,12 +17,12 @@ struct PairView: View {
                     .font(.callout).foregroundStyle(Theme.Palette.inkMuted)
                 Card {
                     Text("On the computer").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.Palette.ink)
-                    CodeBlock(text: "cortex-host serve\ncortex-host url")
-                    Text("The second command prints a link. Paste it below.").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+                    CodeBlock(text: "cortex-host pair")
+                    Text("Scan the QR with the Camera app or paste the phone link below.").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
                 }
                 VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                     Text("Host link").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
-                    TextField("Host link", text: $link, prompt: Text(verbatim: "http://your-computer:7717/#token=…").foregroundStyle(Theme.Palette.inkMuted), axis: .vertical)
+                    TextField("Host link", text: $link, prompt: Text(verbatim: "cortex://pair?url=…&code=…").foregroundStyle(Theme.Palette.inkMuted), axis: .vertical)
                         .font(.callout.monospaced())
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -46,7 +46,7 @@ struct PairView: View {
                     if let text = UIPasteboard.general.string { link = text }
                 }
                 .buttonStyle(HouseButton())
-                Text("The link holds a token that opens your host. It is kept in this phone's keychain and sent only to your host.")
+                Text("A pairing code can be used once. Cortex keeps the token it receives in this phone’s Keychain.")
                     .font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
             }
             .padding(Theme.Space.md)
@@ -58,13 +58,9 @@ struct PairView: View {
     }
 
     private func connect() {
-        guard let pairing = Pairing.parse(link) else {
-            problem = ApiFailure(code: "bad_link", message: "That is not a host link.", fix: "Paste the whole line that `cortex-host url` prints. It starts with http and ends with #token= and a long code.", field: nil)
-            return
-        }
         working = true; problem = nil
         Task {
-            do { try await model.pair(pairing); model.failure = nil }
+            do { try await model.pair(link: link); model.failure = nil }
             catch let error as ApiFailure { problem = error }
             catch { problem = ApiFailure.unreachable(error) }
             working = false

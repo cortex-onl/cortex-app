@@ -1,0 +1,654 @@
+import assert from 'node:assert/strict';
+import { execFile, spawnSync } from 'node:child_process';
+import { createECDH, createHash, randomBytes } from 'node:crypto';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, statSync, chmodSync, rmSync } from 'node:fs';
+import { once } from 'node:events';
+import { createServer, request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
+import { deflateSync } from 'node:zlib';
+import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
+import { OPS } from '../src/ops.js';
+import { createHost } from '../src/server.js';
+
+process.env.CORTEX_HOST_MOCK = '1';
+const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+const exec = promisify(execFile);
+
+async function setup(t, push) {
+  const home = mkdtempSync(join(tmpdir(), 'cortex-pair-'));
+  const project = join(home, 'project');
+  mkdirSync(project);
+  const agents = Object.fromEntries(['claude', 'codex', 'codex-local', ...ACP_AGENTS.map((a) => a.id), ...ACP_REGISTRY_AGENTS.map((a) => a.id)]
+    .map((id) => [id, { command: join(home, 'absent-agent') }]));
+  const providers = ['ollama', 'lmstudio'].map((id) => ({ id, base_url: 'invalid-for-test' }));
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ agents, providers, push }));
+  let host, base, env;
+  async function start() {
+    host = createHost({ home });
+    host.server.listen(0, '127.0.0.1');
+    await once(host.server, 'listening');
+    assert.ok(host.server.address().port > 7700);
+    base = `http://127.0.0.1:${host.server.address().port}`;
+    env = { ...process.env, CORTEX_HOST_HOME: home, CORTEX_HOST_URL: base, CORTEX_HOST_TOKEN: host.token };
+  }
+  async function stop() {
+    host.server.closeAllConnections();
+    await new Promise((resolve) => host.server.close(resolve));
+  }
+  t.after(async () => { if (host?.server.listening) await stop(); rmSync(home, { recursive: true, force: true }); });
+  await start();
+  async function call(method, path, body, { token = host.token, headers, raw } = {}) {
+    const response = await fetch(base + path, {
+      method, headers: {
+        ...(token === null ? {} : { authorization: `Bearer ${token}` }),
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers,
+      }, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)),
+    });
+    const type = response.headers.get('content-type');
+    const data = type?.includes('application/json') ? await response.json() : await response.text();
+    return { status: response.status, data };
+  }
+  async function ok(...args) {
+    const result = await call(...args);
+    assert.equal(result.status, 200, JSON.stringify(result.data));
+    return result.data;
+  }
+  const pair = (body = {}) => ok('POST', '/v1/devices/pairings', body);
+  const claim = (code, name) => ok('POST', '/v1/pair', { code, name }, { token: null });
+  const device = async (scopes) => claim((await pair({ scopes })).code);
+  return {
+    home, project, call, ok, pair, claim, device,
+    get base() { return base; }, get env() { return env; },
+    restart: async () => { await stop(); await start(); },
+  };
+}
+
+test('revoking a device returns 401 on every operation with its token and closes its streams', async (t) => {
+  const host = await setup(t);
+  const token = null;
+  const session = await host.ok('POST', '/v1/sessions', { agent: 'mock', cwd: host.project });
+  const device = await host.device(['read', 'approve', 'control', 'admin']);
+  const invitation = await host.ok('POST', '/v1/devices/pairings', {}, { token: device.token });
+  const readers = [];
+  for (const path of ['/v1/events', `/v1/sessions/${session.id}/events`]) {
+    const res = await fetch(host.base + path, {
+      headers: { authorization: `Bearer ${device.token}`, accept: 'text/event-stream' }, signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(res.status, 200);
+    const reader = res.body.getReader();
+    let first = '';
+    while (!first.includes(': ready')) {
+      const chunk = await reader.read();
+      assert.equal(chunk.done, false);
+      first += Buffer.from(chunk.value).toString();
+    }
+    readers.push(reader);
+  }
+  const revoked = await host.ok('DELETE', `/v1/devices/${device.id}`);
+  assert.ok(revoked.revoked_at);
+  for (const reader of readers) assert.equal((await reader.read()).done, true);
+  for (const op of OPS) {
+    const path = op.path.replace('{id}', session.id);
+    const response = await host.call(op.method, path, op.method === 'POST' ? {} : undefined, { token: device.token });
+    assert.equal(response.status, 401, op.name);
+    assert.equal(response.data.error.code, 'unauthorized', op.name);
+  }
+  assert.equal((await host.call('POST', '/v1/pair', { code: invitation.code }, { token })).data.error.code, 'invalid_pairing_code');
+  await host.restart();
+  assert.equal((await host.call('GET', '/v1/sessions', undefined, { token: device.token })).status, 401);
+  assert.ok((await host.ok('GET', '/v1/devices')).devices[0].revoked_at);
+});
+
+test('read alone lists sessions and cannot approve, control or administer devices', async (t) => {
+  const host = await setup(t);
+  const { token } = await host.device(['read']);
+  assert.deepEqual(await host.ok('GET', '/v1/sessions', undefined, { token }), { sessions: [] });
+  for (const [method, path, scope] of [
+    ['POST', '/v1/permissions/req_test', 'approve'],
+    ['POST', '/v1/sessions', 'control'],
+    ['POST', '/v1/sessions/ses_test/restore', 'control'],
+    ['POST', '/v1/push/subscriptions', 'approve'],
+    ['DELETE', '/v1/push/subscriptions/push_test', 'approve'],
+    ['POST', '/v1/push/test', 'approve'],
+    ['GET', '/v1/devices', 'admin'],
+  ]) {
+    const response = await host.call(method, path, undefined, { token });
+    assert.equal(response.status, 403);
+    assert.equal(response.data.error.code, 'scope_missing');
+    assert.match(response.data.error.message, new RegExp(scope));
+    assert.match(response.data.error.fix, new RegExp(scope));
+    assert.equal(response.data.error.field, null);
+  }
+});
+
+test('pairing codes are single use, expire, and carry both links', async (t) => {
+  const host = await setup(t);
+  const time = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: time });
+  const pair = await host.pair({ name: 'Invitation label' });
+  assert.match(pair.code, /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/);
+  assert.equal(Date.parse(pair.expires_at) - time, 600_000);
+  const phone = new URL(pair.phone_url);
+  assert.equal(phone.protocol, 'cortex:');
+  assert.equal(phone.hostname, 'pair');
+  assert.equal(phone.searchParams.get('url'), host.base);
+  assert.equal(phone.searchParams.get('code'), pair.code);
+  assert.equal(pair.browser_url, `${host.base}/#pair=${pair.code}`);
+  const { qrMatrix, qrSvg } = await import('../src/qr.js');
+  assert.equal(pair.qr_svg, qrSvg(qrMatrix(pair.phone_url)));
+
+  const results = await Promise.all(Array.from({ length: 2 }, () =>
+    host.call('POST', '/v1/pair', { code: pair.code.toLowerCase().replace('-', ''), name: 'Phone' }, { token: null })));
+  assert.deepEqual(results.map((result) => result.status).sort(), [200, 400]);
+  const accepted = results.find((result) => result.status === 200);
+  assert.deepEqual(accepted.data.scopes, ['read', 'approve']);
+  assert.match(accepted.data.token, /^[A-Za-z0-9_-]{43}$/);
+  const refused = results.find((result) => result.status === 400);
+  assert.equal(refused.data.error.code, 'invalid_pairing_code');
+  assert.match(refused.data.error.fix, /new pairing link/);
+  assert.equal((await host.ok('GET', '/v1/devices')).devices[0].name, 'Phone');
+
+  const expiring = await host.pair({ ttl_s: 1, name: 'Expiry' });
+  t.mock.timers.setTime(time + 1000);
+  const expired = await host.call('POST', '/v1/pair', { code: expiring.code }, { token: null });
+  assert.equal(expired.status, 400);
+  assert.equal(expired.data.error.code, 'invalid_pairing_code');
+  const invalid = await host.call('POST', '/v1/devices/pairings', { ttl_s: 3601 });
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.data.error.field, 'ttl_s');
+  const badScope = await host.call('POST', '/v1/devices/pairings', { scopes: ['write'] });
+  assert.equal(badScope.status, 400);
+  assert.equal(badScope.data.error.field, 'scopes');
+});
+
+test('the sixth wrong pairing code is rate limited across clients', async (t) => {
+  const host = await setup(t);
+  const invitation = await host.pair();
+  for (let i = 1; i <= 6; i++) {
+    const response = await host.call('POST', '/v1/pair', { code: 'bad!' }, {
+      token: null, headers: { 'x-forwarded-for': `192.0.2.${i}` },
+    });
+    assert.equal(response.status, i < 6 ? 400 : 429);
+    assert.equal(response.data.error.code, i < 6 ? 'invalid_pairing_code' : 'too_many_attempts');
+    assert.match(response.data.error.fix, i < 6 ? /new pairing link/ : /Wait one minute/);
+  }
+  assert.equal((await host.call('POST', '/v1/pair', { code: invitation.code }, { token: null })).status, 429);
+});
+
+test('pairing codes are accepted only in a JSON body on an allowed host name', async (t) => {
+  const host = await setup(t);
+  const { code } = await host.pair();
+  const form = await host.call('POST', '/v1/pair', undefined, { token: null, raw: JSON.stringify({ code }), headers: { 'content-type': 'text/plain' } });
+  assert.equal(form.status, 415);
+  assert.equal(form.data.error.code, 'json_required');
+  assert.match(form.data.error.fix, /application\/json/);
+  const query = await host.call('POST', `/v1/pair?code=${code}`, {}, { token: null });
+  assert.equal(query.status, 400);
+  assert.equal(query.data.error.code, 'missing_field');
+  const wrongHost = await new Promise((resolve, reject) => {
+    const req = request(`${host.base}/v1/pair`, { method: 'POST', headers: { host: 'wrong.example', 'content-type': 'application/json' } }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.on('error', reject);
+    req.end(JSON.stringify({ code }));
+  });
+  assert.equal(wrongHost, 421);
+  await host.claim(code);
+  const withOrigin = await host.ok('POST', '/v1/devices/pairings', {}, { headers: { origin: host.base.replace('http:', 'https:') } });
+  assert.match(withOrigin.browser_url, /^https:\/\/127\.0\.0\.1:/);
+  const otherOrigin = await host.ok('POST', '/v1/devices/pairings', {}, { headers: { origin: 'https://wrong.example' } });
+  assert.ok(otherOrigin.browser_url.startsWith(host.base));
+});
+
+test('the device file is private and contains hashes while the list omits them', async (t) => {
+  const host = await setup(t);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const { code } = await host.pair({ name: 'Browser', scopes: ['read'] });
+  const device = await host.claim(code);
+  const file = join(host.home, 'devices.json');
+  assert.equal(statSync(host.home).mode & 0o777, 0o700);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  const text = readFileSync(file, 'utf8');
+  assert.ok(!text.includes(device.token));
+  assert.ok(!text.includes(code));
+  assert.ok(!text.includes(host.env.CORTEX_HOST_TOKEN));
+  const digest = createHash('sha256').update(device.token).digest('hex');
+  assert.deepEqual(JSON.parse(text), [{
+    id: device.id, name: 'Browser', scopes: ['read'], token_sha256: digest,
+    created_at: new Date().toISOString(), last_seen_at: new Date().toISOString(), revoked_at: null,
+  }]);
+  chmodSync(file, 0o644);
+  await host.restart();
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  t.mock.timers.tick(2000);
+  await host.ok('GET', '/v1/sessions', undefined, { token: device.token });
+  const listed = await host.ok('GET', '/v1/devices');
+  assert.deepEqual(listed.devices, [{
+    id: device.id, name: 'Browser', scopes: ['read'],
+    created_at: new Date(Date.now() - 2000).toISOString(), last_seen_at: new Date().toISOString(), revoked_at: null,
+  }]);
+});
+
+test('owner keeps all scopes and devices can delegate only scopes they hold', async (t) => {
+  const host = await setup(t);
+  const { token: admin } = await host.device(['admin']);
+  const { token: approver } = await host.device(['approve']);
+  const { token: controller } = await host.device(['control']);
+  const forbidden = await host.call('POST', '/v1/devices/pairings', { scopes: ['control'] }, { token: admin });
+  assert.equal(forbidden.status, 403);
+  assert.match(forbidden.data.error.fix, /control/);
+  assert.deepEqual((await host.claim((await host.ok('POST', '/v1/devices/pairings', { scopes: ['admin'] }, { token: admin })).code)).scopes, ['admin']);
+
+  const create = { agent: 'mock', cwd: host.project, prompt: 'edit a file' };
+  const ownerSession = await host.ok('POST', '/v1/sessions', create);
+  const controlSession = await host.ok('POST', '/v1/sessions', create, { token: controller });
+  for (const [session, auth] of [[ownerSession, {}], [controlSession, { token: approver }]]) {
+    const result = await host.ok('GET', `/v1/sessions/${session.id}/wait?timeout_s=5`);
+    assert.equal(result.reason, 'permission_requested');
+    const id = (await host.ok('GET', '/v1/permissions')).permissions.find((p) => p.session_id === session.id).id;
+    await host.ok('POST', `/v1/permissions/${id}`, { decision: 'deny' }, auth);
+  }
+  await host.ok('DELETE', `/v1/sessions/${ownerSession.id}`);
+  const devices = await host.ok('GET', '/v1/devices');
+  const missing = await host.call('DELETE', '/v1/devices/dev_absent');
+  assert.equal(missing.status, 404);
+  assert.equal(missing.data.error.code, 'device_not_found');
+  assert.match(missing.data.error.fix, /devices.list/);
+  for (const device of devices.devices) await host.ok('DELETE', `/v1/devices/${device.id}`);
+});
+
+test('pairing operations are generated for OpenAPI, the host guide, MCP and the CLI', async (t) => {
+  const host = await setup(t);
+  const openapi = await host.ok('GET', '/openapi.json');
+  const guide = await host.ok('GET', '/llms.txt');
+  const list = spawnSync(process.execPath, [cli, 'mcp'], {
+    env: host.env, encoding: 'utf8', timeout: 5000, input: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n',
+  });
+  assert.equal(list.status, 0, list.stderr);
+  const { tools } = JSON.parse(list.stdout).result;
+  for (const op of OPS) {
+    assert.ok(['read', 'approve', 'control', 'admin'].includes(op.scope), op.name);
+    const shape = openapi.paths[op.path][op.method.toLowerCase()];
+    assert.equal(shape['x-cortex-scope'], op.scope);
+    assert.deepEqual(shape.security, op.name === 'devices.claim' ? [] : [{ bearer: [] }]);
+    if (!op.name.startsWith('devices.')) continue;
+    assert.match(guide, new RegExp(`### ${op.name.replace('.', '\\.')}\n`));
+    assert.ok(tools.some((tool) => tool.name === `cortex_${op.name.replace('.', '_')}`));
+  }
+  assert.deepEqual(openapi.paths['/v1/devices/pairings'].post.requestBody.content['application/json'].schema.properties.scopes.default, ['read', 'approve']);
+  assert.equal(openapi.paths['/v1/devices/pairings'].post.requestBody.content['application/json'].schema.properties.ttl_s.maximum, 3600);
+  const { stdout } = await exec(process.execPath, [cli, 'pair', '--scopes', 'read', '--name', 'From CLI'], { env: host.env });
+  const [phone, browser, ...qr] = stdout.split('\n');
+  const { qrMatrix, qrTerminal } = await import('../src/qr.js');
+  assert.equal(qr.join('\n'), qrTerminal(qrMatrix(phone)) + '\n');
+  assert.match(qr.join(''), /[▀▄]/);
+  const code = new URL(phone).searchParams.get('code');
+  assert.equal(new URL(browser).hash, `#pair=${code}`);
+  const claim = await exec(process.execPath, [cli, 'call', 'devices.claim', '--code', code], { env: host.env });
+  assert.deepEqual(JSON.parse(claim.stdout).scopes, ['read']);
+  assert.equal((await host.ok('GET', '/v1/devices')).devices[0].name, 'From CLI');
+});
+
+test('every operation has a valid scope and the server denies an invalid scope even for the owner', async (t) => {
+  const host = await setup(t);
+  for (const [name, method, path] of [
+    ['sessions.list', 'GET', '/v1/sessions'],
+    ['devices.claim', 'POST', '/v1/pair'],
+  ]) {
+    const body = name === 'devices.claim' ? { code: (await host.pair()).code } : undefined;
+    const op = OPS.find((op) => op.name === name);
+    const scope = op.scope;
+    try {
+      for (const invalid of [undefined, null, 'unexpected']) {
+        if (invalid === undefined) delete op.scope;
+        else op.scope = invalid;
+        const refusal = await host.call(method, path, body);
+        assert.equal(refusal.status, 403);
+        assert.equal(refusal.data.error.code, 'scope_missing');
+        assert.equal(refusal.data.error.field, null);
+        if (name === 'devices.claim') {
+          assert.equal((await host.call(method, path, body, { token: null })).status, 403);
+        }
+      }
+    } finally { op.scope = scope; }
+  }
+
+  const valid = ['read', 'approve', 'control', 'admin'];
+  const scopes = Object.fromEntries(OPS.map(({ name, scope }) => [name, scope]));
+  for (const [name, scope] of Object.entries(scopes)) assert.ok(valid.includes(scope), name);
+  for (const name of ['folders.inspect', 'sessions.checkpoints', 'sessions.changes', 'push.key', 'push.list']) {
+    assert.equal(scopes[name], 'read', name);
+  }
+  for (const name of ['permissions.decide', 'push.subscribe', 'push.unsubscribe', 'push.test']) {
+    assert.equal(scopes[name], 'approve', name);
+  }
+  assert.equal(scopes['sessions.restore'], 'control');
+});
+
+async function browser(host, url, saved = '', settings) {
+  const app = element('app');
+  const location = new URL(url);
+  const storage = new Map([['cortex.token', saved]]);
+  const requests = [];
+  function element(tag, text = '') {
+    const attrs = new Map();
+    return {
+      tag, text, attrs, nodeType: 1, children: [], handlers: {},
+      classList: { toggle() {}, add() {} },
+      setAttribute(key, value) { attrs.set(key, value); if (key === 'value') this.value = value; if (key === 'checked') this.checked = true; },
+      addEventListener(type, listener) { this.handlers[type] = listener; },
+      append(...children) { this.children.push(...children); },
+      replaceChildren(...children) { this.children = children; },
+    };
+  }
+  const source = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8')
+    .replaceAll("import('./push-settings.js')", 'loadPushSettings()');
+  await runInNewContext(source, {
+    document: { getElementById: () => app, createElement: element, createTextNode: (text) => element('#text', text), documentElement: { dataset: {} } },
+    window: settings?.window || {}, navigator: settings?.navigator || {}, location, addEventListener() {},
+    matchMedia: () => ({ matches: true }), AbortController,
+    loadPushSettings: () => settings ? import('../web/push-settings.js') : Promise.resolve({ pushSettings: () => null }),
+    localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
+    history: { replaceState: (_, __, path) => { location.href = new URL(path, location).href; } },
+    fetch: (path, request) => {
+      requests.push({ path, request });
+      if (path === '/v1/events') return new Promise(() => {});
+      return fetch(host.base + path, request);
+    },
+  });
+  function find(node, predicate) {
+    if (predicate(node)) return node;
+    for (const child of node.children) {
+      const found = find(child, predicate);
+      if (found) return found;
+    }
+  }
+  async function waitFor(predicate) {
+    for (let i = 0; i < 100; i++) {
+      const found = find(app, predicate);
+      if (found) return found;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.fail('The browser view did not render the expected element.');
+  }
+  return { requests, location, storage, waitFor };
+}
+
+test('the browser claims a fragment without the saved token and stores the new device token', async (t) => {
+  const host = await setup(t);
+  const invite = await host.pair();
+  const view = await browser(host, invite.browser_url, host.env.CORTEX_HOST_TOKEN);
+  const { path, request } = view.requests[0];
+  assert.equal(path, '/v1/pair');
+  assert.equal(request.method, 'POST');
+  assert.equal(request.headers.authorization, undefined);
+  assert.deepEqual(JSON.parse(request.body), { code: invite.code });
+  assert.equal(view.location.hash, '');
+  const token = view.storage.get('cortex.token');
+  assert.notEqual(token, host.env.CORTEX_HOST_TOKEN);
+  assert.equal((await host.call('GET', '/v1/sessions', undefined, { token })).status, 200);
+});
+
+test('the browser Devices view lists, displays the pairing QR and revokes', async (t) => {
+  const host = await setup(t);
+  const device = await host.claim((await host.pair({ name: 'Existing device' })).code);
+  const current = await host.device(['admin']);
+  const view = await browser(host, `${host.base}/#/devices`, current.token);
+  await view.waitFor((node) => node.text === 'Existing device');
+  const form = await view.waitFor((node) => node.tag === 'form' && node.hidden === false);
+  await form.handlers.submit({ preventDefault() {} });
+  const qr = await view.waitFor((node) => node.tag === 'img' && node.attrs.get('alt') === 'Phone pairing QR');
+  assert.match(decodeURIComponent(qr.attrs.get('src')), /^data:image\/svg\+xml,<svg /);
+  const revoke = await view.waitFor((node) => node.tag === 'button' && node.children.some((child) => child.text === 'Revoke'));
+  await revoke.handlers.click();
+  assert.equal((await host.ok('GET', '/v1/devices')).devices.find(({ id }) => id === device.id).revoked_at !== null, true);
+});
+
+test('QR error correction matches a published Reed-Solomon vector', async () => {
+  const { reedSolomon } = await import('../src/qr.js');
+  // Thonky's HELLO WORLD, version 1-M, shows the data and correction codewords.
+  const words = [32, 91, 11, 120, 209, 114, 220, 77, 67, 64, 236, 17, 236, 17, 236, 17];
+  assert.deepEqual(reedSolomon(words, 10), [196, 35, 39, 119, 235, 215, 231, 226, 93, 23]);
+});
+
+test('QR byte-mode matrices match libqrencode at versions 1, 5 and 8', async () => {
+  const { qrMatrix } = await import('../src/qr.js');
+  // libqrencode 4.1.1, QR_MODE_8, QR_ECLEVEL_M, QRcode_encodeMask.
+  assert.equal(qrMatrix('Hello, world!', 3).map((row) => row.join('')).join('\n'), [
+    '111111101000101111111', '100000101000101000001', '101110100101001011101',
+    '101110101000001011101', '101110100001001011101', '100000100001101000001',
+    '111111101010101111111', '000000001111100000000', '101101110001101001011',
+    '000110011000110011101', '101001100011010100011', '101111000101000011010',
+    '110111101000101100001', '000000001101110010101', '111111101000001010000',
+    '100000101010110101110', '101110100000010111110', '101110101100110001110',
+    '101110101111101100100', '100000100111011110001', '111111101011111100100',
+  ].join('\n'));
+  for (const [text, mask, size, sha256] of [
+    ['cortex://pair?url=http%3A%2F%2Foffice.local%3A7717&code=0123-ABCD', 5, 37, '4e3f9519d7b8bc32c3cc1c8f9df5da3a34e327fc96bcf704e0ee01fd5eed5b4c'],
+    [`cortex://pair?url=https%3A%2F%2F${'a'.repeat(63)}.${'b'.repeat(20)}.example%3A7717&code=0123-ABCD`, 2, 49, 'b195d22fa571e493acb06295e171817bc6bfed4d4ed82e603937d3169a0c04b6'],
+  ]) {
+    const matrix = qrMatrix(text, mask);
+    assert.equal(matrix.length, size);
+    assert.equal(createHash('sha256').update(matrix.map((row) => row.join('')).join('')).digest('hex'), sha256);
+  }
+});
+
+test('QR finders, timing, format and quiet zone are present', async () => {
+  const { qrMatrix, qrSvg } = await import('../src/qr.js');
+  const matrix = qrMatrix('Cortex', 0);
+  const size = matrix.length;
+  const finder = ['1111111', '1000001', '1011101', '1011101', '1011101', '1000001', '1111111'];
+  for (const [x, y] of [[0, 0], [size - 7, 0], [0, size - 7]]) {
+    assert.deepEqual(matrix.slice(y, y + 7).map((row) => row.slice(x, x + 7).join('')), finder);
+  }
+  assert.equal(matrix[6].slice(8, size - 8).join(''), '10101');
+  assert.equal(matrix.slice(8, size - 8).map((row) => row[6]).join(''), '10101');
+  const bit = (x, y) => matrix[y][x];
+  const format = [...Array.from({ length: 6 }, (_, i) => bit(8, i)), bit(8, 7), bit(8, 8), bit(7, 8),
+    ...Array.from({ length: 6 }, (_, i) => bit(5 - i, 8))].reverse().join('');
+  const copy = [...Array.from({ length: 8 }, (_, i) => bit(size - 1 - i, 8)),
+    ...Array.from({ length: 7 }, (_, i) => bit(8, size - 7 + i))].reverse().join('');
+  assert.equal(format, '101010000010010'); // Level M, mask 0.
+  assert.equal(copy, format);
+  assert.equal(bit(8, size - 8), 1);
+  assert.match(qrSvg(matrix), /viewBox="0 0 29 29".*d="M4 4h1v1h-1z/);
+});
+
+function grayscalePng(matrix) {
+  const scale = 6, size = (matrix.length + 8) * scale;
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(size, 0);
+  header.writeUInt32BE(size, 4);
+  header[8] = 8; // Eight bits per gray pixel.
+  const pixels = Buffer.alloc(size * (size + 1));
+  for (let y = 0; y < size; y++) {
+    const row = matrix[Math.floor(y / scale) - 4];
+    for (let x = 0; x < size; x++) pixels[y * (size + 1) + x + 1] = row?.[Math.floor(x / scale) - 4] ? 0 : 255;
+  }
+  function chunk(type, data) {
+    const content = Buffer.concat([Buffer.from(type), data]);
+    let crc = -1;
+    for (const byte of content) {
+      crc ^= byte;
+      for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+    }
+    const size = Buffer.alloc(4), checksum = Buffer.alloc(4);
+    size.writeUInt32BE(data.length);
+    checksum.writeUInt32BE((~crc) >>> 0);
+    return Buffer.concat([size, content, checksum]);
+  }
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', header),
+    chunk('IDAT', deflateSync(pixels)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+test('zbarimg decodes a rendered phone pairing QR', async (t) => {
+  if (spawnSync('zbarimg', ['--version']).error?.code === 'ENOENT') return t.skip('zbarimg is not installed');
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-qr-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { qrMatrix } = await import('../src/qr.js');
+  const link = 'cortex://pair?url=http%3A%2F%2Foffice.local%3A7717&code=0123-ABCD';
+  const file = join(dir, 'pair.png');
+  writeFileSync(file, grayscalePng(qrMatrix(link)));
+  const { stdout } = await exec('zbarimg', ['--quiet', '--raw', file], { timeout: 5000 });
+  assert.equal(stdout.trim(), link);
+});
+
+test('paired push uses the device token for worker approvals and stops at revocation', async (t) => {
+  const deliveries = [];
+  const pushService = createServer(async (req, res) => {
+    for await (const chunk of req) { assert.ok(chunk.length); }
+    deliveries.push(req.url);
+    res.writeHead(201).end();
+  });
+  pushService.listen(0, '127.0.0.1');
+  await once(pushService, 'listening');
+  t.after(() => new Promise((resolve) => pushService.close(resolve)));
+  const origin = `http://127.0.0.1:${pushService.address().port}`;
+  const oldEndpoint = origin + '/previous';
+  const endpoint = origin + '/paired';
+  const host = await setup(t, { extra_endpoints: [oldEndpoint, endpoint] });
+  const ecdh = createECDH('prime256v1');
+  const keys = { p256dh: ecdh.generateKeys().toString('base64url'), auth: randomBytes(16).toString('base64url') };
+  const subscribe = (endpoint, auth) => host.ok('POST', '/v1/push/subscriptions', { endpoint, keys }, auth);
+  const ownerSubscription = await subscribe(oldEndpoint);
+  const owner = host.env.CORTEX_HOST_TOKEN;
+
+  // Seed notification state from the owner app, then run the installed app and worker
+  // with a shared IndexedDB stub and real requests to the host and loopback push service.
+  let workerState = { id: ownerSubscription.id, token: owner };
+  let unsubscribed = false;
+  let current = { unsubscribe: async () => { current = undefined; unsubscribed = true; } };
+  const registration = {
+    pushManager: {
+      getSubscription: async () => current,
+      subscribe: async () => {
+        assert.equal(current, undefined);
+        return (current = { toJSON: () => ({ endpoint, keys }) });
+      },
+    },
+  };
+  const settings = {
+    window: { isSecureContext: true, PushManager: {}, Notification: {}, indexedDB: true },
+    navigator: { serviceWorker: { ready: Promise.resolve(registration), register: async () => registration, getRegistration: async () => registration } },
+  };
+  const indexedDB = {
+    open() {
+      const open = { result: {
+        close() {},
+        transaction() {
+          const tx = {
+            abort() { queueMicrotask(() => tx.onabort()); },
+            objectStore: () => ({
+              get: () => result(workerState),
+              put: (value) => { workerState = value; return result(); },
+              delete: () => { workerState = undefined; return result(); },
+            }),
+          };
+          const result = (value) => {
+            queueMicrotask(() => tx.oncomplete());
+            return { result: value };
+          };
+          return tx;
+        },
+      } };
+      queueMicrotask(() => open.onsuccess());
+      return open;
+    },
+  };
+  const events = new Map(), opened = [];
+  const worker = {
+    location: new URL(host.base),
+    addEventListener: (event, cb) => events.set(event, cb),
+    clients: { matchAll: async () => [], openWindow: async (url) => opened.push(url) },
+  };
+  for (const [name, value] of Object.entries({
+    ...settings, indexedDB, self: worker, matchMedia: () => ({ matches: true }), Notification: { permission: 'granted' },
+  })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, name, previous);
+      else delete globalThis[name];
+    });
+  }
+  await import('../web/sw.js');
+  const invite = await host.pair();
+  const view = await browser(host, invite.browser_url, owner, settings);
+  const toggle = await view.waitFor((node) => node.attrs.get('role') === 'switch' && node.disabled === false);
+  const token = view.storage.get('cortex.token');
+  assert.notEqual(token, owner);
+  assert.equal(workerState, undefined);
+  assert.ok(unsubscribed);
+  const { writePushState } = await import('../web/push-state.js');
+  await assert.rejects(writePushState({ id: ownerSubscription.id, token: owner },
+    () => view.storage.get('cortex.token') === owner));
+  assert.equal(workerState, undefined);
+  await toggle.handlers.change();
+  assert.equal(toggle.checked, true);
+  assert.equal(workerState?.token, token);
+  const pairedSub = workerState.id;
+  const paired = { token };
+  const pairedDevice = (await host.ok('GET', '/v1/devices')).devices[0];
+  assert.deepEqual(pairedDevice.scopes, ['read', 'approve']);
+  assert.deepEqual((await host.ok('GET', '/v1/push/subscriptions', undefined, paired)).subscriptions.map(({ id }) => id), [pairedSub]);
+  assert.deepEqual(await host.ok('DELETE', `/v1/push/subscriptions/${ownerSubscription.id}`, undefined, paired), { removed: false });
+  assert.equal((await host.call('POST', '/v1/push/subscriptions', { endpoint: oldEndpoint, keys }, paired)).data.error.code, 'push_subscription_in_use');
+  assert.deepEqual(await host.ok('POST', '/v1/push/test', {}, paired), { sent: 1, removed: 0, failed: 0 });
+  assert.deepEqual(deliveries, ['/paired']);
+
+  const session = await host.ok('POST', '/v1/sessions', { agent: 'mock', cwd: host.project, prompt: 'edit one file' });
+  assert.equal((await host.ok('GET', `/v1/sessions/${session.id}/wait?timeout_s=5`)).reason, 'permission_requested');
+  const [permission] = (await host.ok('GET', '/v1/permissions')).permissions;
+  const readOnly = { token: (await host.device(['read'])).token };
+  for (const [path, body] of [[`/v1/permissions/${permission.id}`, { decision: 'allow' }], ['/v1/push/subscriptions', { endpoint, keys }]]) {
+    const refused = await host.call('POST', path, body, readOnly);
+    assert.equal(refused.status, 403);
+    assert.equal(refused.data.error.code, 'scope_missing');
+  }
+  const fetchLoopback = globalThis.fetch;
+  const workerRequests = [];
+  t.mock.method(globalThis, 'fetch', (path, options) => {
+    if (typeof path === 'string' && path.startsWith('/v1/')) {
+      workerRequests.push({ path, options });
+      return fetchLoopback(host.base + path, options);
+    }
+    return fetchLoopback(path, options);
+  });
+  let answered;
+  events.get('notificationclick')({
+    action: 'allow',
+    notification: { data: { type: 'approval_waiting', session_id: session.id, permission_id: permission.id }, close() {} },
+    waitUntil: (promise) => { answered = promise; },
+  });
+  await answered;
+  assert.equal(workerRequests[0]?.options.headers.authorization, `Bearer ${token}`);
+  assert.equal(workerRequests[0]?.path, `/v1/permissions/${permission.id}`);
+  assert.deepEqual(opened, []);
+  assert.deepEqual((await host.ok('GET', '/v1/permissions')).permissions, []);
+  // The positive approval notification must reach the paired endpoint before testing revocation.
+  for (let i = 0; i < 100 && deliveries.length < 3; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(deliveries.slice(1).sort(), ['/paired', '/previous']);
+
+  const stream = await fetch(host.base + '/v1/events', {
+    headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(stream.status, 200);
+  const reader = stream.body.getReader();
+  assert.match(Buffer.from((await reader.read()).value).toString(), /: ready/);
+  await host.ok('DELETE', `/v1/devices/${pairedDevice.id}`);
+  assert.equal((await reader.read()).done, true);
+  await host.restart();
+  assert.deepEqual(await host.ok('POST', '/v1/push/test', {}), { sent: 1, removed: 0, failed: 0 });
+
+  const later = await host.ok('POST', '/v1/sessions', { agent: 'mock', cwd: host.project, prompt: 'edit again' });
+  assert.equal((await host.ok('GET', `/v1/sessions/${later.id}/wait?timeout_s=5`)).reason, 'permission_requested');
+  for (let i = 0; i < 100 && deliveries.length < 5; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(deliveries.slice(3), ['/previous', '/previous']);
+  assert.deepEqual((await host.ok('GET', '/v1/push/subscriptions')).subscriptions.map(({ id }) => id), [ownerSubscription.id]);
+});

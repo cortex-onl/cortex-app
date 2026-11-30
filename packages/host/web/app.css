@@ -79,6 +79,10 @@ pre.diff .more { color: var(--ink-muted); }
 .form .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-sm); }
 .form .submit { position: sticky; bottom: calc(var(--space-lg) * -1); padding: var(--space-xs) 0 var(--space-lg); background: var(--bg); }
 .form .submit .btn { width: 100%; }
+.device-form[hidden] { display: none; }
+.device-form fieldset { border: 1px solid var(--border); border-radius: var(--radius-md); margin: 0; }
+.device-form, .pair-qr { margin-bottom: var(--space-md); }
+.pair-qr { display: block; max-width: 100%; height: auto; image-rendering: pixelated; }
 .picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-xs); }
 .pick { position: relative; display: block; border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-sm); background: var(--surface); min-height: 64px; cursor: pointer; transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
 .pick input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
