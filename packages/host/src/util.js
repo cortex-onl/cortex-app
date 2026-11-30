@@ -98,6 +98,8 @@ export function validate(schema, input, opName) {
         throw new ApiError(400, 'bad_field', `"${field}" must be a list.`,
           `Send "${field}" as a JSON array, or as a comma-separated string.`, field);
       }
+    } else if (rule.type === 'object' && (typeof v !== 'object' || Array.isArray(v))) {
+      throw new ApiError(400, 'bad_field', `"${field}" must be an object.`, `Send "${field}" as a JSON object.`, field);
     } else if (rule.type === 'string' && typeof v !== 'string') {
       v = String(v);
     }

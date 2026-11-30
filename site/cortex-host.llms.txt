@@ -146,6 +146,30 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 `GET /v1/races/{id}` One race with the state and last message of each racer.
 - `id` (string, required, in the path): The race id.
 
+### push.key
+
+`GET /v1/push/key` Get the base64url VAPID public key for browser push.
+
+### push.subscribe
+
+`POST /v1/push/subscriptions` Register a device for approval notifications.
+- `endpoint` (string, required): The browser push subscription endpoint.
+- `keys` (object, required): The browser subscription keys as an object with base64url p256dh and auth fields.
+- `name` (string, optional): An optional name for the device.
+
+### push.list
+
+`GET /v1/push/subscriptions` List subscription IDs, endpoint origins and device names.
+
+### push.unsubscribe
+
+`DELETE /v1/push/subscriptions/{id}` Remove a device from push notifications.
+- `id` (string, required, in the path): The push subscription id.
+
+### push.test
+
+`POST /v1/push/test` Send a test notification to registered devices and count delivery outcomes.
+
 ### events.feed
 
 `GET /v1/events` An HTTP-only live stream (text/event-stream) of new stored events across sessions.
@@ -166,6 +190,8 @@ Stored events have `seq`, `ts`, `type` and `data`. The session event stream can 
 
 By default, sessions are plain text files under `~/.cortex/host/sessions/<id>/`, including `session.json` and `events.jsonl`. `CORTEX_HOST_HOME` changes the host folder.
 
-The host has no telemetry, analytics or update check. Its outgoing requests go only to the model server endpoints you configure or the built-in Ollama and LM Studio addresses on this machine. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected model server.
+The host has no telemetry, analytics or update check. The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected model server.
+
+If you turn on notifications in the installed web app, the host sends an encrypted message with only the message type, session ID and approval ID to your browser’s push service when an approval is waiting.
 
 Agent programs handle their own login. Cortex does not read, store or forward the login or start a sign-in. It starts the program with the host environment, plus any configured overrides. The program may send work to its vendor under your account. For a model server you add, `api_key_env` names an environment variable the host reads and sends as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.

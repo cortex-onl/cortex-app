@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { Store } from './store.js';
 import { Hub } from './hub.js';
+import { createPush } from './push.js';
 import { buildAdapters, detectAgents } from './agents/index.js';
 import { OPS, bindOps } from './ops.js';
 import { llmsTxt, openapi } from './docs.js';
@@ -40,7 +41,8 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
   const adapters = buildAdapters(config);
   detectAgents(adapters, config).catch(() => {}); // warm, so the first screen does not wait on CLI probes
   const hub = new Hub({ store, adapters, config });
-  const run = bindOps({ hub, adapters, config });
+  const push = createPush({ home, config: config.push, hub });
+  const run = bindOps({ hub, adapters, config, push });
   const routes = OPS.map((op) => ({ op, re: new RegExp(`^${op.path.replace(/\{(\w+)\}/g, '(?<$1>[^/]+)')}$`) }));
   // The names this host answers to. Anything else is refused, which stops DNS rebinding from a web page.
   const allowed = () => {
@@ -159,6 +161,6 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
       json(res, 200, await run[op.name](input));
     } catch (err) { fail(res, err); }
   });
-  server.on('close', () => hub.shutdown());
+  server.on('close', () => { push.close(); hub.shutdown(); });
   return { server, hub, token, config, adapters, port, listen, home };
 }

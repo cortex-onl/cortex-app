@@ -109,6 +109,12 @@ Add another Agent Client Protocol agent with a block in the host’s `config.jso
 - `sessions.changes` returns a bounded git patch for review. <!-- claim:C7 -->
 - API refusals are JSON with `code`, `message` and `fix`. <!-- claim:C23 --> A field error can also name the field. <!-- claim:C23 --> POST bodies over 2 MB get a 413 refusal. <!-- claim:C23 -->
 
+## Notifications
+
+Open Cortex as an installed web app in a secure context on a browser that supports Web Push. <!-- claim:C171 --> Turn on **Notify me when an approval is waiting** and grant notification permission when prompted. <!-- claim:C171 --> Tap **Approval waiting** to open the session and review the request. <!-- claim:C171 --> Where the platform offers **Allow** and **Deny** actions, they send your answer using the host token saved for the worker. <!-- claim:C171 --> Turning off notifications clears that copy of the token and removes the subscription when the host is reachable. <!-- claim:C171 -->
+
+The host accepts browser push endpoints from Apple, Google, Mozilla and Microsoft by default. <!-- claim:C172 --> The host administrator can add exact URLs in `push.extra_endpoints` in `config.json` and set the VAPID contact with `push.subject`. <!-- claim:C172 --> The host does not contact push services until a device is subscribed. <!-- claim:C170 --> The authenticated `push.test` operation sends an encrypted test notification to subscribed devices. <!-- claim:C172 -->
+
 ## The iPhone app
 
 The SwiftUI app and its tests are in `apps/ios`. <!-- claim:C15 --> It targets iOS 17 or newer. <!-- claim:C15 --> To build it, run `xcodegen generate` in `apps/ios` and build the `Cortex` scheme. <!-- claim:C15 -->
@@ -127,7 +133,8 @@ Anyone who can reach the host and has the token can start an agent there. <!-- c
 
 - Every `/v1` call needs a token. <!-- claim:C25 --> The token file is made readable by your user only. <!-- claim:C25 -->
 - The host refuses requests with a Host header outside its supported names. <!-- claim:C37 -->
-- The host has no telemetry, analytics or update check. <!-- claim:C26 --> Its outgoing requests go only to the model server endpoints you configure or the built-in Ollama and LM Studio addresses on this machine. <!-- claim:C26 --> In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected server. <!-- claim:C26 -->
+- The host has no telemetry, analytics or update check. <!-- claim:C26 --> The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. <!-- claim:C26 --> In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected server. <!-- claim:C26 -->
+- If you turn on notifications in the installed web app, the host sends an encrypted message with only the message type, session ID and approval ID to your browser’s push service when an approval is waiting. <!-- claim:C170 -->
 - Agent programs handle their own login. <!-- claim:C27 --> Cortex does not read, store or forward the login or start a sign-in. <!-- claim:C27 --> It starts the program with the host environment, plus any configured overrides. <!-- claim:C27 --> The program may send work to its vendor under your account. <!-- claim:C27 -->
 - For a model server you add, `api_key_env` names an environment variable the host reads and sends as a Bearer header to that server’s configured endpoints. <!-- claim:C28 --> The host does not write the header to session files. <!-- claim:C28 -->
 - By default, sessions are plain text files under `~/.cortex/host/sessions`, including `session.json` and `events.jsonl`. <!-- claim:C29 --> `CORTEX_HOST_HOME` changes the host folder. <!-- claim:C29 -->

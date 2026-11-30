@@ -12,4 +12,6 @@ Read the running host’s /llms.txt for its operations. The site publishes a [co
 
 Use HTTP for live event feeds. MCP and cortex-host call expose the request-and-reply operations.
 
+If you turn on notifications in the installed web app, the host sends an encrypted message with only the message type, session ID and approval ID to your browser’s push service when an approval is waiting.
+
 [Main page](/) · [Markdown](/index.md)

@@ -11,6 +11,7 @@ export const SITE_GUIDE = [
   ['C5', 'The [replay](/demo/) plays a recorded session. No agent runs and nothing is sent. If you press Deny the replay stops. That branch is not in the recording.'],
   ['C18', 'Read the running host’s /llms.txt for its operations. The site publishes a [copy of the host guide](/cortex-host.llms.txt) and [OpenAPI document](/openapi.json) generated from the same operations list.'],
   ['C14', 'Use HTTP for live event feeds. MCP and cortex-host call expose the request-and-reply operations.'],
+  ['C170', 'If you turn on notifications in the installed web app, the host sends an encrypted message with only the message type, session ID and approval ID to your browser’s push service when an approval is waiting.'],
 ];
 
 export function siteLlmsTxt() {
@@ -78,7 +79,9 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p();
   p('By default, sessions are plain text files under `~/.cortex/host/sessions/<id>/`, including `session.json` and `events.jsonl`. `CORTEX_HOST_HOME` changes the host folder.');
   p();
-  p('The host has no telemetry, analytics or update check. Its outgoing requests go only to the model server endpoints you configure or the built-in Ollama and LM Studio addresses on this machine. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected model server.');
+  p('The host has no telemetry, analytics or update check. The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected model server.');
+  p();
+  p('If you turn on notifications in the installed web app, the host sends an encrypted message with only the message type, session ID and approval ID to your browser’s push service when an approval is waiting.');
   p();
   p('Agent programs handle their own login. Cortex does not read, store or forward the login or start a sign-in. It starts the program with the host environment, plus any configured overrides. The program may send work to its vendor under your account. For a model server you add, `api_key_env` names an environment variable the host reads and sends as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.');
   p();
@@ -90,7 +93,7 @@ export function openapi() {
   for (const op of OPS) {
     const params = [], props = {}, required = [];
     for (const [name, rule] of fields(op)) {
-      const schema = { type: rule.type };
+      const schema = { type: rule.type, ...rule.schema };
       if (rule.type === 'array') schema.items = { type: 'string' };
       if (rule.enum) schema.enum = rule.enum;
       if (rule.default !== undefined) schema.default = rule.default;

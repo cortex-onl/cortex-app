@@ -10,7 +10,7 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 |---|---|---|---|---|
 | 1 | Local models | Uses a built-in tool loop with Ollama, LM Studio or a configured OpenAI-compatible endpoint. A configured server can require an API key. | FAQ: "Does T3 Code support local models? No." (`docs/user/faq.md`) | Test "a local model reads a file through the built-in tools, with no account anywhere"; `docs/shots/ios-race.png` shows a real Ollama run |
 | 2 | Safe default | New sessions start in `ask`. The built-in model loop asks about edits and commands unless a tool was allowed for the session. Claude Code and ACP ask about actions they would prompt for. Codex uses its sandbox. | New threads default to Full access (`docs/user/permission-modes.md`) | `mode` default in `packages/host/src/ops.js`; test "in ask mode an edit waits for the person" |
-| 3 | Telemetry | None. No analytics, no update check | On by default, with an opt-out variable (`docs/user/telemetry.md`) | `rg -n -F "fetch(" packages/host/src` lists four call sites. Three are model server discovery or completions, and one is the CLI and MCP client talking to the host. |
+| 3 | Telemetry | None. No analytics, no update check | On by default, with an opt-out variable (`docs/user/telemetry.md`) | `rg -n -F "fetch(" packages/host/src` shows model server discovery and completions, the CLI and MCP client talking to the host, and opt-in Web Push delivery. |
 | 4 | One surface for people and agents | Routes, the host’s `/llms.txt`, OpenAPI and MCP tools use one operations list. MCP and `cortex-host call` expose request-and-reply operations. Live event feeds use HTTP. | Outside agents can connect over MCP (`docs/user/outside-agents.md`). An agent guide and OpenAPI document: not assessed | Test "llms.txt, openapi.json and MCP are generated from the one operations list" |
 | 5 | Refusals an agent can act on | API refusals carry `code`, `message` and `fix`, with `field` for field errors. | Not assessed | Test "every refusal names the field and says how to fix it" |
 | 6 | Race | Same task to several agents at once, a local model included, compared side by side | Not found in the docs we read | Test "a race gives the same task to several agents"; `docs/shots/web-desktop-race.png` |
@@ -27,6 +27,7 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 | 12 | MIT license | Yes |
 | 13 | Approvals reach the phone while the app is open | Yes |
 | 20 | Rollback | Checkpoints per turn, per-turn diffs and restore. Checks “two turns restore files without changing the project repository state” and “per-turn changes compare only that turn and retain patch limits” in `packages/host/test/checkpoints.test.js`. |
+| 17 | Notifications while the phone sleeps | T3 Code has mobile push. Cortex sends Web Push to the installed web app on supported phones. The native iPhone app has no push. Tests "approval push sends one encrypted POST per device with only the approval identifiers" and "the worker shows fixed notification text and sends only explicit allow or deny to the host" use a loopback push service and a simulated worker. |
 
 ## Behind today
 
@@ -35,7 +36,6 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 | 14 | iPhone app people can install | SwiftUI source and tests. Simulator screenshots in this repository. | In the App Store | App icon, export-compliance answer, App Store record, TestFlight, review |
 | 15 | Android | None | Google Play | A second client on the same operations |
 | 16 | Desktop app and installers | A Node program and a browser tab that can be installed as a web app | macOS, Windows, Linux apps; brew, winget, scoop and others | A packaged binary and one install command |
-| 17 | Notifications while the phone sleeps | None | Mobile push | Apple push plus a small relay the person can self-host |
 | 18 | Pairing | Paste a link | QR, LAN pairing, scoped tokens, optional device approval | QR on the host page and in the terminal; per-device tokens |
 | 19 | Reach from outside the house | Bring your own private network | A managed tunnel, a Tailscale guide, managed SSH hosts | A guide first, then a built-in peer-to-peer path |
 | 21 | Pull requests | None | Commit, push, open and review pull requests in the app | Operations for commit, push, open; a review screen |

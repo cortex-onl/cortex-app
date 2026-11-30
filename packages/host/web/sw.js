@@ -1,9 +1,67 @@
+import { readPushState } from './push-state.js';
+
 // Keeps the app shell available when the host is briefly unreachable. Never caches /v1 data.
-const SHELL = ['/', '/app.js', '/app.css', '/tokens.css', '/icon.svg', '/manifest.webmanifest'];
+const SHELL = ['/', '/app.js', '/app.css', '/push-settings.js', '/push-state.js', '/tokens.css', '/icon.svg', '/manifest.webmanifest'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open('cortex-shell-1').then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.pathname.startsWith('/v1') || !SHELL.includes(url.pathname)) return;
   e.respondWith(fetch(e.request).then((res) => { const copy = res.clone(); caches.open('cortex-shell-1').then((c) => c.put(e.request, copy)); return res; }).catch(() => caches.match(e.request)));
+});
+
+function approval(data) {
+  return data?.type === 'approval_waiting' &&
+    typeof data.session_id === 'string' && typeof data.permission_id === 'string' &&
+    /^ses_[a-f0-9]{12}$/.test(data.session_id) && /^perm_[a-f0-9]{12}$/.test(data.permission_id);
+}
+
+self.addEventListener('push', (event) => {
+  let data;
+  try { data = event.data?.json(); } catch { return; }
+  if (data?.type === 'test') {
+    event.waitUntil(self.registration.showNotification('Cortex test notification', { icon: '/icon.svg' }));
+  } else if (approval(data)) {
+    const actions = [{ action: 'allow', title: 'Allow' }, { action: 'deny', title: 'Deny' }];
+    const maxActions = self.Notification?.maxActions ?? actions.length;
+    event.waitUntil(self.registration.showNotification('Approval waiting', {
+      icon: '/icon.svg', data, actions: actions.slice(0, maxActions),
+    }));
+  }
+});
+
+async function openSession(id) {
+  const url = new URL(`/#/s/${id}`, self.location.origin);
+  for (const client of await self.clients.matchAll({ type: 'window', includeUncontrolled: true })) {
+    const current = new URL(client.url);
+    if (current.origin !== url.origin || current.pathname !== '/') continue;
+    try {
+      const target = client.url === url.href ? client : await client.navigate(url.href);
+      if (target) return await target.focus();
+    } catch { /* Open the session in a new window if this client is gone. */ }
+  }
+  return self.clients.openWindow(url.href);
+}
+
+async function handleClick(action, data) {
+  if (!approval(data)) return;
+  if (action === 'allow' || action === 'deny') {
+    try {
+      const { token } = await readPushState() || {};
+      if (token) {
+        const res = await fetch(`/v1/permissions/${data.permission_id}`, {
+          method: 'POST', redirect: 'error',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ decision: action }),
+        });
+        if (res.ok) return;
+      }
+    } catch { /* Open the session so the person can review the request in the app. */ }
+  }
+  return openSession(data.session_id);
+}
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(handleClick(event.action, event.notification.data));
 });

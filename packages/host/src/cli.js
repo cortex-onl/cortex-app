@@ -3,7 +3,7 @@
 // operation sent to a running host, so a script or an agent can do anything the apps can.
 import { OPS } from './ops.js';
 import { callOp, hostHome, baseUrl, readToken } from './client.js';
-import { VERSION } from './util.js';
+import { ApiError, VERSION } from './util.js';
 
 const argv = process.argv.slice(2);
 const cmd = argv[0];
@@ -77,7 +77,16 @@ try {
     case 'token': print(readToken()); break;
     case 'url': print(`${baseUrl()}/#token=${readToken()}`); break;
     case 'ops': print(asJson ? OPS.map(({ name, method, path, summary }) => ({ name, method, path, summary })) : OPS.map((o) => `${o.name.padEnd(20)} ${o.method.padEnd(6)} ${o.path.padEnd(30)} ${o.summary}`).join('\n')); break;
-    case 'call': print(await callOp(words[0], flags)); break;
+    case 'call': {
+      const op = OPS.find(({ name }) => name === words[0]);
+      for (const [field, rule] of Object.entries(op?.input || {})) {
+        if (rule.type !== 'object' || typeof flags[field] !== 'string') continue;
+        try { flags[field] = JSON.parse(flags[field]); }
+        catch { throw new ApiError(400, 'bad_field', `"${field}" must be an object.`, `Pass --${field} a quoted JSON object.`, field); }
+      }
+      print(await callOp(words[0], flags));
+      break;
+    }
     case 'agents': {
       const { agents } = await callOp('agents.list', flags);
       print(asJson ? { agents } : agents.map((a) => `${a.available ? 'detected   ' : 'unavailable'} ${a.id.padEnd(12)} ${a.label.padEnd(26)} ${a.runs.padEnd(9)} ${a.version || ''}${a.models.length ? `  [${a.models.join(', ')}]` : ''}`).join('\n'));

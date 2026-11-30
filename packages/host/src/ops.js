@@ -56,11 +56,21 @@ export const OPS = [
     } },
   { name: 'races.list', method: 'GET', path: '/v1/races', summary: 'Races on this host, newest first.', input: {} },
   { name: 'races.get', method: 'GET', path: '/v1/races/{id}', summary: 'One race with the state and last message of each racer.', input: { id: ID('race') } },
+  { name: 'push.key', method: 'GET', path: '/v1/push/key', summary: 'Get the base64url VAPID public key for browser push.', input: {} },
+  { name: 'push.subscribe', method: 'POST', path: '/v1/push/subscriptions', summary: 'Register a device for approval notifications.', input: {
+    endpoint: { type: 'string', required: true, description: 'The browser push subscription endpoint.' },
+    keys: { type: 'object', required: true, description: 'The browser subscription keys as an object with base64url p256dh and auth fields.',
+      schema: { properties: { p256dh: { type: 'string' }, auth: { type: 'string' } }, required: ['p256dh', 'auth'] } },
+    name: { type: 'string', description: 'An optional name for the device.' },
+  } },
+  { name: 'push.list', method: 'GET', path: '/v1/push/subscriptions', summary: 'List subscription IDs, endpoint origins and device names.', input: {} },
+  { name: 'push.unsubscribe', method: 'DELETE', path: '/v1/push/subscriptions/{id}', summary: 'Remove a device from push notifications.', input: { id: ID('push subscription') } },
+  { name: 'push.test', method: 'POST', path: '/v1/push/test', summary: 'Send a test notification to registered devices and count delivery outcomes.', input: {} },
   { name: 'events.feed', method: 'GET', path: '/v1/events', stream: true, streamOnly: true, summary: 'An HTTP-only live stream (text/event-stream) of new stored events across sessions.', input: {} },
 ];
 
 /** Bind each operation name to the function that performs it. */
-export function bindOps({ hub, adapters, config }) {
+export function bindOps({ hub, adapters, config, push }) {
   /** A local agent named without a model gets the largest one installed. Vendor agents choose their own. */
   async function defaultModel(agentId) {
     const adapter = adapters.get(agentId);
@@ -112,6 +122,11 @@ export function bindOps({ hub, adapters, config }) {
       }
       return hub.createRace({ ...input, agents });
     },
+    'push.key': () => push.key(),
+    'push.subscribe': (input) => push.subscribe(input),
+    'push.list': () => push.list(),
+    'push.unsubscribe': ({ id }) => push.unsubscribe(id),
+    'push.test': () => push.test(),
     'races.list': async () => ({ races: hub.listRaces() }),
     'races.get': async ({ id }) => hub.getRace(id),
   };

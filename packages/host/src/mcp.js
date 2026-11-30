@@ -8,7 +8,7 @@ const toolName = (op) => `cortex_${op.name.replace('.', '_')}`;
 const TOOLS = OPS.filter((op) => !op.streamOnly).map((op) => {
   const properties = {}, required = [];
   for (const [name, rule] of Object.entries(op.input || {})) {
-    properties[name] = { type: rule.type, description: rule.description };
+    properties[name] = { type: rule.type, description: rule.description, ...rule.schema };
     if (rule.type === 'array') properties[name].items = { type: 'string' };
     if (rule.enum) properties[name].enum = rule.enum;
     if (rule.required) required.push(name);

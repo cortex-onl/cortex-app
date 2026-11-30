@@ -1060,6 +1060,224 @@
     }
    }
   },
+  "/v1/push/key": {
+   "get": {
+    "operationId": "push.key",
+    "summary": "Get the base64url VAPID public key for browser push.",
+    "parameters": [],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/push/subscriptions": {
+   "post": {
+    "operationId": "push.subscribe",
+    "summary": "Register a device for approval notifications.",
+    "parameters": [],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "endpoint": {
+          "type": "string",
+          "description": "The browser push subscription endpoint."
+         },
+         "keys": {
+          "type": "object",
+          "properties": {
+           "p256dh": {
+            "type": "string"
+           },
+           "auth": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "p256dh",
+           "auth"
+          ],
+          "description": "The browser subscription keys as an object with base64url p256dh and auth fields."
+         },
+         "name": {
+          "type": "string",
+          "description": "An optional name for the device."
+         }
+        },
+        "required": [
+         "endpoint",
+         "keys"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "operationId": "push.list",
+    "summary": "List subscription IDs, endpoint origins and device names.",
+    "parameters": [],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/push/subscriptions/{id}": {
+   "delete": {
+    "operationId": "push.unsubscribe",
+    "summary": "Remove a device from push notifications.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The push subscription id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/push/test": {
+   "post": {
+    "operationId": "push.test",
+    "summary": "Send a test notification to registered devices and count delivery outcomes.",
+    "parameters": [],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/v1/events": {
    "get": {
     "operationId": "events.feed",
