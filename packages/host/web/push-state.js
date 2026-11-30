@@ -3,7 +3,15 @@ async function withPushState(mode, action, isCurrent) {
   const db = await new Promise((resolve, reject) => {
     const open = indexedDB.open('cortex-push', 1);
     open.onupgradeneeded = () => open.result.createObjectStore('settings');
-    open.onsuccess = () => resolve(open.result);
+    let blocked = false;
+    open.onblocked = () => {
+      blocked = true;
+      reject(new Error('Close other Cortex tabs to reconnect notifications.'));
+    };
+    open.onsuccess = () => {
+      if (blocked) open.result.close();
+      else resolve(open.result);
+    };
     open.onerror = () => reject(open.error);
   });
   try {

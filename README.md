@@ -71,8 +71,8 @@ The host needs Node 22 or newer and uses the Node standard library. <!-- claim:C
 ## What you can do with it
 
 - **Start a session** with one agent in one folder and follow it live. <!-- claim:C20 -->
-- **Answer approvals.** The browser and iPhone can show commands and available text diff previews in approval requests. <!-- claim:C6 --> The built-in model loop includes removed and added lines for text replacements that fit in the preview. <!-- claim:C6 --> Choose an available answer. <!-- claim:C22 --> Cortex relays supported Codex app-server approvals with complete previews. <!-- claim:C4 -->
-- **Review the changes.** See files changed since the last git commit, including new files, and a patch marked when incomplete. <!-- claim:C7 -->
+- **Answer approvals.** The browser and iPhone can show commands and available text diff previews in approval requests. <!-- claim:C6 --> The built-in model loop includes removed and added lines for text replacements that fit in the preview. <!-- claim:C6 --> Choose an available answer. <!-- claim:C22 --> When Codex uses its app server in ask or edits, Cortex relays supported approval requests with complete previews. <!-- claim:C4 --> The exec JSON fallback uses the sandbox for the mode without Cortex approval prompts. <!-- claim:C4 --> Full runs without an approval wait. <!-- claim:C4 -->
+- **Review the changes.** See files changed since the last git commit, including new files, and a patch marked when incomplete. <!-- claim:C7 --> The working-tree comparison uses raw file contents and skips submodule diffs. <!-- claim:C7 -->
 - **Race agents.** Give the same task to several agents and compare the answers side by side. <!-- claim:C8 --> In `edits` and `full`, each racer gets its own worktree when the git repository has a commit, Git identifies its primary checkout, and the host worktree directory is outside every checkout and Git metadata. <!-- claim:C8 --> In `ask`, racers share the folder and use their usual approval rules. <!-- claim:C8 -->
 - **Race, then merge.** In the browser, compare bounded worktree racer snapshots against their common base and select changes file by file. <!-- claim:C240 --> On iPhone, pick one racer’s changes. <!-- claim:C240 --> Review the resulting patch on a separate branch, then request approval that shows the checkout and pinned patch. <!-- claim:C241 --> Applying always needs approval, including in `full`, and conservatively checks for ordinary and index-hidden checkout changes. <!-- claim:C242 -->
 - **Stop, continue, close.** You can interrupt a turn, send a follow-up to an idle session or close it and keep the log. <!-- claim:C35 --> On macOS and Linux, that stop kills a running built-in model command and its process group. <!-- claim:C35 --> A process that leaves the group can keep running. <!-- claim:C35 -->
@@ -200,17 +200,19 @@ The iPhone app has no background push. <!-- claim:C16 -->
 
 ## Pairing a phone
 
-Start the host on an address the phone can reach, such as a LAN address or an HTTPS address on your private network. <!-- claim:C36 --> Open the host page at that address with the owner token and choose **Devices**, then **Pair a device**. <!-- claim:C181 -->
+Use HTTPS when pairing over a network. <!-- claim:C181 --> HTTP sends the pairing code, device token and host traffic in plaintext. <!-- claim:C181 --> An observer can read that traffic, and someone able to modify the network path can alter it. <!-- claim:C181 --> At a reverse proxy, preserve the public Host and Origin headers and allow the public host name with `--allow-host`. <!-- claim:C181 --> Check that the invitation uses the HTTPS address before opening or sharing it. <!-- claim:C181 --> Open the host page at that address with the owner token and choose **Devices**, then **Pair a device**. <!-- claim:C181 -->
 
 You can also use the CLI with `CORTEX_HOST_URL` set to that reachable address. <!-- claim:C181 -->
 
 ```sh
-CORTEX_HOST_URL=http://your-computer.local:7717 node packages/host/src/cli.js pair --scopes read,approve --name "Phone"
+CORTEX_HOST_URL=https://cortex.example node packages/host/src/cli.js pair --scopes read,approve --name "Phone"
 ```
 
-Scan the QR with the iPhone Camera app to open the pairing link in Cortex, or paste the phone link into Cortex. <!-- claim:C181 --> For a browser, open the browser link. <!-- claim:C181 --> Each invitation expires and works once across both links. <!-- claim:C182 -->
+Scan the QR with the iPhone Camera app to open the pairing link in Cortex, or paste the phone link into Cortex. <!-- claim:C181 --> An iPhone invitation must include `read`. <!-- claim:C181 --> For a browser, open the browser link. <!-- claim:C181 --> Each invitation expires and works once across both links. <!-- claim:C182 -->
 
-The default scopes let the device view sessions and answer approvals. <!-- claim:C182 --> Add `control` to let it start, prompt, interrupt and close sessions, start races, or restore checkpoints. <!-- claim:C182 --> Give `admin` to devices that should list, revoke or pair devices. <!-- claim:C182 --> Request `git` by name to grant commit, push and pull request creation. <!-- claim:C254 --> Select `terminal` explicitly to run shells as the host account, which can read that account’s files and owner credentials. <!-- claim:C256 --> Revoking that device invalidates its device token, not credentials the shell could read. <!-- claim:C256 --> An admin device can grant only scopes it holds. <!-- claim:C182 --> Use **Devices** to revoke a paired token, close its streams and stop future push deliveries. <!-- claim:C183 -->
+The default scopes let the device view sessions and answer approvals. <!-- claim:C182 --> Treat `control` as trust in the host account. <!-- claim:C182 --> It can start and prompt agents in `full`, which can run actions under the host account without an approval wait. <!-- claim:C182 --> It also lets a device interrupt and close sessions, start races, and restore checkpoints. <!-- claim:C182 --> Give `admin` to devices that should list, revoke or pair devices. <!-- claim:C182 --> Request `git` by name to grant commit, push and pull request creation. <!-- claim:C254 --> Select `terminal` explicitly to run shells as the host account, which can read that account’s files and owner credentials. <!-- claim:C256 --> Revoking that device invalidates its device token, not credentials the shell could read. <!-- claim:C256 --> An admin device can grant only scopes it holds. <!-- claim:C182 --> Use **Devices** to revoke a paired token, disconnect its event streams and stop future push deliveries. <!-- claim:C183 -->
+
+Use one running host per `CORTEX_HOST_HOME`. <!-- claim:C183 -->
 
 ## Memory proposals
 

@@ -4,7 +4,7 @@ Run supported coding agents on your own machine. <!-- claim:C1 --> Answer approv
 
 Cortex is built and tested. <!-- claim:C35 --> The source is unreleased. <!-- claim:C17 --> The code carries the MIT license. <!-- claim:C32 -->
 
-Cortex starts supported coding CLIs and can use a model server you provide. <!-- claim:C1 --> Cortex relays supported Codex app-server approvals with complete previews. <!-- claim:C4 --> In `ask`, the built-in model loop asks about edits and commands until you allow that tool for the session. <!-- claim:C3 --> Claude Code asks about the actions it would prompt for itself. <!-- claim:C3 -->
+Cortex starts supported coding CLIs and can use a model server you provide. <!-- claim:C1 --> When Codex uses its app server in ask or edits, Cortex relays supported approval requests with complete previews. <!-- claim:C4 --> The exec JSON fallback uses the sandbox for the mode without Cortex approval prompts. <!-- claim:C4 --> Full runs without an approval wait. <!-- claim:C4 --> In `ask`, the built-in model loop asks about edits and commands until you allow that tool for the session. <!-- claim:C3 --> Claude Code asks about the actions it would prompt for itself. <!-- claim:C3 -->
 
 - [Replay a recorded session](https://www.cortex.onl/demo/). <!-- claim:C5 --> Allow plays the recorded decision. <!-- claim:C5 --> Deny simulates a refusal and stops the playback. <!-- claim:C5 --> Before the recorded edit, the Changes view is reconstructed. <!-- claim:C5 --> After the edit, the saved patch is shown for that session only. <!-- claim:C5 --> No agent runs or receives input from the replay. <!-- claim:C5 -->
 - [Guide for agents](https://www.cortex.onl/llms.txt)
@@ -12,7 +12,7 @@ Cortex starts supported coding CLIs and can use a model server you provide. <!--
 ## What you do with it
 
 - **Approve.** The browser and iPhone can show commands and available text diff previews in approval requests. <!-- claim:C6 --> Choose an available answer. <!-- claim:C22 -->
-- **Review.** See files changed since the last git commit, including new files, and a patch marked when incomplete. <!-- claim:C7 --> An agent can request the same patch. <!-- claim:C7 --> The clients commit named staged or worktree versions without repository hooks or filters, push one fixed branch ref to one unrewritten remote URL without a repository Git proxy or repository HTTP proxy and extra-header settings, and open a pull request only after confirming its published head. <!-- claim:C250 --><!-- claim:C251 --><!-- claim:C252 --> Branch review covers the whole repository. <!-- claim:C253 -->
+- **Review.** See files changed since the last git commit, including new files, and a patch marked when incomplete. <!-- claim:C7 --> The working-tree comparison uses raw file contents and skips submodule diffs. <!-- claim:C7 --> An agent can request the same patch. <!-- claim:C7 --> The clients commit named staged or worktree versions without repository hooks or filters, push one fixed branch ref to one unrewritten remote URL without a repository Git proxy or repository HTTP proxy and extra-header settings, and open a pull request only after confirming its published head. <!-- claim:C250 --><!-- claim:C251 --><!-- claim:C252 --> Branch review covers the whole repository. <!-- claim:C253 -->
 - **Race.** Give one task to several agents at once and compare. <!-- claim:C8 --> In the recorded run Claude Code and Codex were right and Ollama was wrong. <!-- claim:C9 -->
 
 ## What works today

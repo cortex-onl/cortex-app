@@ -69,7 +69,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p('## Rules for agents');
   p();
   p('- The person decides approvals. Do not call `permissions.decide` with `allow` or `allow_session` unless the person told you to approve that action or that kind of action.');
-  p('- Start in `ask` unless the person requested `edits` or `full`. The built-in model loop asks about edits and commands in `ask`. Claude Code asks about actions it would prompt for itself. The host skips prompts in `full` and for tools allowed for the session. Cortex relays supported Codex app-server approvals with complete previews. The Codex exec JSON fallback uses its sandbox without Cortex approval prompts.');
+  p('- Start in `ask` unless the person requested `edits` or `full`. The built-in model loop asks about edits and commands in `ask`. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. The host skips prompts in `full` and for tools allowed for the session. When Codex uses its app server in ask or edits, Cortex relays supported approval requests with complete previews. The exec JSON fallback uses the sandbox for the mode without Cortex approval prompts. Full runs without an approval wait.');
   p('- Use an agent the person named. If they named none, list the available ones and ask.');
   p('- Do not point a session at a folder the person did not mention.');
   p('- Tell the person which model server or vendor CLI you will use. Check the configured model server address before treating it as local.');
@@ -166,7 +166,10 @@ export function openapi() {
     const described = op.name === 'sessions.events'
       ? `application/json returns events and next_after. Accept text/event-stream for the live stream. ${framing}`
       : 'OK';
-    const entry = { operationId: op.name, summary: op.summary, parameters: params, security: isPairingClaim(op) ? [] : [{ bearer: [] }], 'x-cortex-scope': op.scope,
+    const auth = isPairingClaim(op)
+      ? { security: [], description: 'Authenticate with the pairing code in the JSON body.' }
+      : { security: [{ bearer: [] }], 'x-cortex-scope': op.scope };
+    const entry = { operationId: op.name, summary: op.summary, parameters: params, ...auth,
       responses: { 200: { description: described, content }, default: { description: 'Error', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } } } };
     if (Object.keys(props).length) entry.requestBody = { required: required.length > 0, content: { 'application/json': { schema: { type: 'object', properties: props, required } } } };
     (paths[op.path] ||= {})[op.method.toLowerCase()] = entry;

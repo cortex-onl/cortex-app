@@ -111,8 +111,8 @@ enum PairingStore {
             status = SecItemAdd(add as CFDictionary, nil)
         }
         guard status == errSecSuccess else {
-            throw ApiFailure(code: "keychain_error", message: "Cortex could not save the host token.",
-                             fix: "Unlock this iPhone and try pairing again.", field: nil)
+            throw ApiFailure(code: "keychain_write_failed", message: "The app could not save the host token.",
+                             fix: "Unlock the phone and check that Keychain is available. Ask for a new invitation if you used a pairing code.", field: nil)
         }
         var saved = hosts
         saved.removeAll { $0.id == pairing.id }
@@ -185,11 +185,23 @@ struct HostClient {
         }
     }
 
+    struct PairingClaim: Decodable {
+        let token: String
+        let scopes: [String]
+
+        func pairing(at url: URL) throws -> Pairing {
+            guard scopes.contains("read") else {
+                throw ApiFailure(code: "scope_missing", message: "The iPhone app requires the read scope.",
+                                 fix: "Ask the host to make a new invitation with read enabled.", field: nil)
+            }
+            return Pairing(url: url, token: token)
+        }
+    }
+
     static func claim(_ invite: PairingInvite) async throws -> Pairing {
-        struct Claim: Decodable { let token: String }
         let client = HostClient(base: invite.url, token: "")
-        let reply: Claim = try await client.send("POST", "/v1/pair", body: ["code": invite.code])
-        return Pairing(url: invite.url, token: reply.token)
+        let reply: PairingClaim = try await client.send("POST", "/v1/pair", body: ["code": invite.code])
+        return try reply.pairing(at: invite.url)
     }
 
     private static let session: URLSession = {

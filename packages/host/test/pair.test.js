@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
 import { createECDH, createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, statSync, chmodSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, statSync, chmodSync, renameSync, rmSync } from 'node:fs';
 import { once } from 'node:events';
 import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -14,6 +14,7 @@ import { deflateSync } from 'node:zlib';
 import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
 import { OPS } from '../src/ops.js';
 import { createHost } from '../src/server.js';
+import { which } from '../src/util.js';
 
 process.env.CORTEX_HOST_MOCK = '1';
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
@@ -64,9 +65,26 @@ async function setup(t, push) {
   const device = async (scopes) => claim((await pair({ scopes })).code);
   return {
     home, project, call, ok, pair, claim, device,
-    get base() { return base; }, get env() { return env; },
+    get base() { return base; }, get env() { return env; }, get server() { return host.server; }, get hub() { return host.hub; },
     restart: async () => { await stop(); await start(); },
   };
+}
+
+async function expectRevokedStream(reader) {
+  let trailing = '';
+  const decoder = new TextDecoder();
+  while (true) {
+    let chunk;
+    try { chunk = await reader.read(); }
+    catch (error) {
+      assert.equal(error?.cause?.code, 'UND_ERR_SOCKET', String(error));
+      break;
+    }
+    if (chunk.done) break;
+    trailing += decoder.decode(chunk.value, { stream: true });
+  }
+  trailing += decoder.decode();
+  assert.match(trailing, /^(?:: keep-alive\n\n)*$/, 'Unexpected data on the revoked event stream');
 }
 
 test('revoking a device returns 401 on every operation with its token and closes its streams', async (t) => {
@@ -92,7 +110,7 @@ test('revoking a device returns 401 on every operation with its token and closes
   }
   const revoked = await host.ok('DELETE', `/v1/devices/${device.id}`);
   assert.ok(revoked.revoked_at);
-  for (const reader of readers) assert.equal((await reader.read()).done, true);
+  for (const reader of readers) await expectRevokedStream(reader);
   for (const op of OPS) {
     const path = op.path.replace('{id}', session.id);
     const response = await host.call(op.method, path, op.method === 'POST' ? {} : undefined, { token: device.token });
@@ -103,6 +121,120 @@ test('revoking a device returns 401 on every operation with its token and closes
   await host.restart();
   assert.equal((await host.call('GET', '/v1/sessions', undefined, { token: device.token })).status, 401);
   assert.ok((await host.ok('GET', '/v1/devices')).devices[0].revoked_at);
+});
+
+test('one host owns a home until it shuts down', async (t) => {
+  const host = await setup(t);
+  const competing = await exec(process.execPath, ['--input-type=module', '-e', `
+    import { createHost } from './packages/host/src/server.js';
+    try { createHost({ home: process.env.CORTEX_HOST_HOME }); console.log('opened'); }
+    catch (error) { console.log(error.code); }
+  `], { cwd: fileURLToPath(new URL('../../..', import.meta.url)), env: host.env });
+  assert.equal(competing.stdout.trim(), 'host_home_in_use');
+  assert.throws(() => createHost({ home: host.home }), { code: 'host_home_in_use' });
+  const device = await host.device(['read']);
+  await host.ok('DELETE', '/v1/devices/' + device.id);
+  await host.restart();
+  assert.equal((await host.call('GET', '/v1/sessions', undefined, { token: device.token })).status, 401);
+});
+
+test('revocation detaches the event listener before destroying the response', async (t) => {
+  const host = await setup(t);
+  const { id, token } = await host.device(['read']);
+  const listenerCount = host.hub.listenerCount('event');
+  let response;
+  let countAtDestroy;
+  const writes = [];
+  host.server.prependListener('request', (req, res) => {
+    if (req.url !== '/v1/events') return;
+    response = res;
+    const write = res.write;
+    res.write = function (chunk, ...args) {
+      writes.push(String(chunk));
+      return write.call(this, chunk, ...args);
+    };
+    const destroy = res.destroy;
+    res.destroy = function (...args) {
+      countAtDestroy = host.hub.listenerCount('event');
+      host.hub.emit('event', { type: 'turn.completed', seq: 1, data: {} });
+      return destroy.apply(this, args);
+    };
+  });
+  const res = await fetch(host.base + '/v1/events', {
+    headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000),
+  });
+  const reader = res.body.getReader();
+  assert.match(Buffer.from((await reader.read()).value).toString(), /: ready/);
+  assert.equal(host.hub.listenerCount('event'), listenerCount + 1);
+  await host.ok('DELETE', '/v1/devices/' + id);
+  assert.equal(countAtDestroy, listenerCount);
+  assert.equal(response.writableEnded, false);
+  assert.deepEqual(writes, [': ready\n\n']);
+  await expectRevokedStream(reader);
+});
+
+test('device activity is best effort and pairing mutations fail cleanly on storage errors', async (t) => {
+  const host = await setup(t);
+  const clock = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: clock });
+  const { token, id } = await host.device(['read']);
+  const { code } = await host.pair();
+  const file = join(host.home, 'devices.json');
+  renameSync(file, file + '.saved');
+  mkdirSync(file);
+  t.mock.timers.setTime(clock + 1100);
+  assert.equal((await host.call('GET', '/v1/sessions', undefined, { token })).status, 200);
+  const claim = () => host.call('POST', '/v1/pair', { code }, { token: null });
+  const revoke = () => host.call('DELETE', '/v1/devices/' + id);
+  for (const call of [claim, revoke]) {
+    const refused = await call();
+    assert.equal(refused.status, 503);
+    assert.equal(refused.data.error.code, 'device_storage_unavailable');
+    assert.ok(refused.data.error.fix);
+    assert.ok(!JSON.stringify(refused.data).includes(host.home));
+  }
+  assert.equal((await host.call('GET', '/v1/sessions', undefined, { token })).status, 200);
+  rmSync(file, { recursive: true });
+  renameSync(file + '.saved', file);
+  assert.equal((await claim()).status, 200);
+  assert.equal((await revoke()).status, 200);
+  assert.equal((await host.call('GET', '/v1/sessions', undefined, { token })).status, 401);
+});
+
+test('working tree review uses a raw diff with a read token', async (t) => {
+  const host = await setup(t);
+  const git = (...args) => exec('git', ['-C', host.project, ...args]);
+  await git('init', '-q');
+  writeFileSync(join(host.project, '.gitattributes'), '*.txt -diff filter=fixture\n');
+  writeFileSync(join(host.project, 'tracked.txt'), 'old line\n');
+  await git('add', '.');
+  await git('-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'initial');
+  await git('config', 'filter.fixture.required', 'true');
+  writeFileSync(join(host.project, 'tracked.txt'), 'new line\n');
+  const session = await host.ok('POST', '/v1/sessions', { agent: 'mock', cwd: host.project });
+  const { token } = await host.device(['read']);
+  const bin = join(host.home, 'review-bin');
+  const trace = join(host.home, 'review-git.log');
+  const realGit = which('git');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'git'), `#!/usr/bin/env node
+    const { appendFileSync } = require('node:fs');
+    const { spawnSync } = require('node:child_process');
+    appendFileSync(${JSON.stringify(trace)}, String('CORTEX_HOST_TOKEN' in process.env) + String.fromCharCode(10));
+    process.exit(spawnSync(${JSON.stringify(realGit)}, process.argv.slice(2), { stdio: 'inherit' }).status ?? 1);
+  `, { mode: 0o700 });
+  const { PATH, CORTEX_HOST_TOKEN } = process.env;
+  process.env.PATH = bin + ':' + PATH;
+  process.env.CORTEX_HOST_TOKEN = 'test fixture';
+  t.after(() => {
+    process.env.PATH = PATH;
+    if (CORTEX_HOST_TOKEN === undefined) delete process.env.CORTEX_HOST_TOKEN;
+    else process.env.CORTEX_HOST_TOKEN = CORTEX_HOST_TOKEN;
+  });
+  const diff = await host.ok('GET', '/v1/sessions/' + session.id + '/changes', undefined, { token });
+  assert.match(diff.patch, /-old line\n\+new line/);
+  assert.equal(diff.truncated, false);
+  assert.match(readFileSync(trace, 'utf8'), /^(false\n)+$/);
 });
 
 test('read alone lists sessions and cannot approve, control or administer devices', async (t) => {
@@ -276,7 +408,10 @@ test('pairing operations are generated for OpenAPI, the host guide, MCP and the 
   for (const op of OPS) {
     assert.ok(['read', 'approve', 'control', 'admin', 'git', 'terminal'].includes(op.scope), op.name);
     const shape = openapi.paths[op.path][op.method.toLowerCase()];
-    assert.equal(shape['x-cortex-scope'], op.scope);
+    if (op.name === 'devices.claim') {
+      assert.equal(Object.hasOwn(shape, 'x-cortex-scope'), false);
+      assert.match(shape.description, /pairing code in the JSON body/);
+    } else assert.equal(shape['x-cortex-scope'], op.scope);
     assert.deepEqual(shape.security, op.name === 'devices.claim' ? [] : [{ bearer: [] }]);
     if (!op.name.startsWith('devices.')) continue;
     assert.match(guide, new RegExp(`### ${op.name.replace('.', '\\.')}\n`));
@@ -347,16 +482,19 @@ async function browser(host, url, saved = '', settings) {
       setAttribute(key, value) { attrs.set(key, value); if (key === 'value') this.value = value; if (key === 'checked') this.checked = true; },
       addEventListener(type, listener) { this.handlers[type] = listener; },
       append(...children) { this.children.push(...children); },
+      prepend(...children) { this.children.unshift(...children); },
       replaceChildren(...children) { this.children = children; },
     };
   }
   const source = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8')
     .replaceAll("import('./push-settings.js')", 'loadPushSettings()');
   await runInNewContext(source, {
-    document: { getElementById: () => app, createElement: element, createTextNode: (text) => element('#text', text), documentElement: { dataset: {} } },
+    document: { getElementById: () => app, createElement: element, createTextNode: (text) => element('#text', text), documentElement: { dataset: {} },
+      querySelector: (selector) => selector === '.mainpane .scroll' ? find(app, (node) => node.attrs.get('class')?.split(' ').includes('scroll')) : null },
+    setTimeout: settings?.setTimeout,
     window: settings?.window || {}, navigator: settings?.navigator || {}, location, addEventListener() {},
     matchMedia: () => ({ matches: true }), AbortController,
-    loadPushSettings: () => settings ? import('../web/push-settings.js') : Promise.resolve({ pushSettings: () => null }),
+    loadPushSettings: settings?.loadPushSettings || (() => settings ? import('../web/push-settings.js') : Promise.resolve({ pushSettings: () => null })),
     localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
     history: { replaceState: (_, __, path) => { location.href = new URL(path, location).href; } },
     fetch: (path, request) => {
@@ -396,6 +534,49 @@ test('the browser claims a fragment without the saved token and stores the new d
   const token = view.storage.get('cortex.token');
   assert.notEqual(token, host.env.CORTEX_HOST_TOKEN);
   assert.equal((await host.call('GET', '/v1/sessions', undefined, { token })).status, 200);
+});
+
+test('browser pairing keeps the new credential when notification storage fails', async (t) => {
+  const host = await setup(t);
+  const invite = await host.pair();
+  const owner = host.env.CORTEX_HOST_TOKEN;
+  const view = await browser(host, invite.browser_url, owner, {
+    window: { indexedDB: {} },
+    setTimeout: () => {},
+    loadPushSettings: async () => ({
+      resetPushSettings: async () => { throw new Error('IndexedDB unavailable'); },
+      pushSettings: () => null,
+    }),
+  });
+  const token = view.storage.get('cortex.token');
+  assert.ok(token && token !== owner);
+  assert.equal((await host.call('GET', '/v1/sessions', undefined, { token })).status, 200);
+  assert.ok(view.requests.some(({ path, request }) => path === '/v1' && request.headers.authorization === 'Bearer ' + token));
+  await view.waitFor((node) => node.text === 'Pairing saved. Open notification settings to reconnect notifications.');
+});
+
+test('public pairing guidance describes HTTPS and the authority of a scoped device', () => {
+  const readme = readFileSync(new URL('../../../README.md', import.meta.url), 'utf8');
+  const cliSource = readFileSync(cli, 'utf8');
+  assert.match(readme, /Use HTTPS when pairing over a network/);
+  assert.match(readme, /HTTP sends the pairing code, device token and host traffic in plaintext/);
+  assert.match(readme, /preserve the public Host and Origin/);
+  assert.match(readme, /Treat `control` as trust in the host account/);
+  assert.match(cliSource, /device token with control can start agents.*Approve can allow requested agent actions/);
+});
+
+test('Codex approval copy identifies the app server, fallback and full mode', async (t) => {
+  const host = await setup(t);
+  const guide = await host.ok('GET', '/llms.txt');
+  const api = await host.ok('GET', '/openapi.json');
+  const mode = api.paths['/v1/sessions'].post.requestBody.content['application/json'].schema.properties.mode.description;
+  const files = ['README.md', 'site/index.html', 'site/index.md', 'docs/SUPERIORITY.md'];
+  const publicText = files.map((file) => readFileSync(new URL('../../../' + file, import.meta.url), 'utf8'));
+  for (const copy of [guide, mode, ...publicText]) {
+    assert.match(copy, /When Codex uses its app server in ask or edits, Cortex relays supported approval requests with complete previews/);
+    assert.match(copy, /The exec JSON fallback uses the sandbox for the mode without Cortex approval prompts/);
+    assert.match(copy, /Full runs without an approval wait/);
+  }
 });
 
 test('the browser Devices view lists, displays the pairing QR and revokes', async (t) => {
@@ -660,6 +841,8 @@ test('paired push uses the device token for worker approvals and stops at revoca
   for (let i = 0; i < 100 && deliveries.length < 3; i++) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.deepEqual(deliveries.slice(1).sort(), ['/paired', '/previous']);
 
+  // The worker decision can return before the final session event reaches the live stream.
+  assert.equal((await host.ok('GET', `/v1/sessions/${session.id}/wait?timeout_s=15`)).reason, 'turn_completed');
   const stream = await fetch(host.base + '/v1/events', {
     headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000),
   });
@@ -667,7 +850,7 @@ test('paired push uses the device token for worker approvals and stops at revoca
   const reader = stream.body.getReader();
   assert.match(Buffer.from((await reader.read()).value).toString(), /: ready/);
   await host.ok('DELETE', `/v1/devices/${pairedDevice.id}`);
-  assert.equal((await reader.read()).done, true);
+  await expectRevokedStream(reader);
   await host.restart();
   assert.deepEqual(await host.ok('POST', '/v1/push/test', {}), { sent: 1, removed: 0, failed: 0 });
 

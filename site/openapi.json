@@ -330,7 +330,7 @@
            "full"
           ],
           "default": "ask",
-          "description": "For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. The host skips these prompts in full or for tools allowed for the session. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. Cortex relays supported approval requests with complete previews and declines explicit patch requests in edits. Trusted Codex commands can run without asking. The exec JSON fallback uses the sandbox for the mode without Cortex approval prompts."
+          "description": "For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. The host skips these prompts in full or for tools allowed for the session. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. When Codex uses its app server in ask or edits, Cortex relays supported approval requests with complete previews. Cortex declines explicit patch requests in edits. Trusted Codex commands can run without asking. The exec JSON fallback uses the sandbox for the mode without Cortex approval prompts. Full runs without an approval wait."
          },
          "title": {
           "type": "string",
@@ -806,7 +806,7 @@
   "/v1/sessions/{id}/changes": {
    "get": {
     "operationId": "sessions.changes",
-    "summary": "List changes since the last git commit or between two checkpoints, which can include edits from outside the turn. Return a bounded patch and explain when it is incomplete.",
+    "summary": "List changes since the last git commit or between two checkpoints, which can include edits from outside the turn. Return a bounded patch and explain when it is incomplete. A working-tree comparison uses raw file contents and skips submodule diffs.",
     "parameters": [
      {
       "name": "id",
@@ -2915,7 +2915,7 @@
            "read",
            "approve"
           ],
-          "description": "Scopes to grant. A device can grant only scopes it holds. Request git explicitly for Git writes. Terminal runs as the host account and can read that account’s files and owner credentials; revoking the device invalidates only its device token."
+          "description": "Scopes to grant. A device can grant only scopes it holds. Control grants host-account trust and can start agents in full mode. Approve can allow requested agent actions. Request git explicitly for Git writes. Terminal runs as the host account and can read that account’s files and owner credentials; revoking the device invalidates only its device token."
          },
          "ttl_s": {
           "type": "integer",
@@ -2938,7 +2938,7 @@
     "summary": "Exchange a pairing code for its device token and scopes once.",
     "parameters": [],
     "security": [],
-    "x-cortex-scope": "admin",
+    "description": "Authenticate with the pairing code in the JSON body.",
     "responses": {
      "200": {
       "description": "OK",
@@ -3024,7 +3024,7 @@
   "/v1/devices/{id}": {
    "delete": {
     "operationId": "devices.revoke",
-    "summary": "Revoke a device token and close its active event streams and stop its push deliveries.",
+    "summary": "Revoke a device token, disconnect its active event streams and stop future push deliveries.",
     "parameters": [
      {
       "name": "id",

@@ -146,7 +146,8 @@ function md(text) {
 }
 function toast(err) {
   const el = h('div', { class: 'card fail', role: 'alert' }, h('h3', null, err.message || String(err)), err.fix ? h('p', null, err.fix) : null);
-  document.querySelector('.mainpane .scroll')?.prepend(el); setTimeout(() => el.remove(), 9000);
+  (document.querySelector('.mainpane .scroll') ?? main)?.prepend(el);
+  setTimeout(() => el.remove(), 9000);
 }
 async function decide(id, decision, btn, isMerge) {
   if (btn) btn.disabled = true;
@@ -1142,14 +1143,14 @@ async function addPairing(link, name) {
 }
 
 async function acceptPairing(pairing) {
-  if (pairing.url === localOrigin && 'indexedDB' in window && store.get('cortex.token') !== pairing.token) {
-    // Fence older tabs before clearing their worker credential.
-    store.set('cortex.token', '');
-    const { resetPushSettings } = await import('./push-settings.js');
-    await resetPushSettings(() => !store.get('cortex.token'));
-  }
+  const resetLocal = pairing.url === localOrigin && 'indexedDB' in window && store.get('cortex.token') !== pairing.token;
+  // Save the one-time result before accessing the worker's separate storage.
   savePairing(pairing);
   state.token = pairing.token;
+  if (resetLocal) {
+    const { resetPushSettings } = await import('./push-settings.js');
+    await resetPushSettings(pairing.token, () => (store.get('cortex.token') ?? state.token) === pairing.token);
+  }
 }
 
 function renderHosts() {
@@ -1221,13 +1222,14 @@ function renderDevices(adminOnly = false) {
       result.replaceChildren(
         h('img', { class: 'pair-qr', width: 256, height: 256, alt: 'Phone pairing QR', src: `data:image/svg+xml,${encodeURIComponent(invite.qr_svg)}` }),
         h('p', { class: 'note' }, `Use one link before ${new Date(invite.expires_at).toLocaleTimeString()}.`),
+        invite.browser_url.startsWith('http:') && h('p', { class: 'note' }, 'Use an HTTPS host address when pairing over a network. HTTP sends the pairing code, device token and host traffic in plaintext.'),
         h('label', null, 'Phone link', h('input', { type: 'text', readonly: true, value: invite.phone_url })),
         h('label', null, 'Browser link', h('input', { type: 'text', readonly: true, value: invite.browser_url })));
     } catch (err) { toast(err); }
     finally { pairButton.disabled = false; }
   } }, h('label', null, 'Device name', name),
   h('fieldset', null, h('legend', null, 'Scopes'), scopes.map((input) => h('label', { class: 'check' }, input, input.value))),
-  h('p', { class: 'note' }, 'Terminal runs a shell as the host account. It can read that account’s files and owner credentials. Revoking this device invalidates only its device token.'),
+  h('p', { class: 'note' }, 'Control grants host-account trust. It can start agents and run in full mode. Approve can allow requested agent actions. Terminal runs a shell as the host account. It can read that account’s files and owner credentials. Revoking this device invalidates only its device token.'),
   pairButton);
 
   main.replaceChildren(h('header', { class: 'bar' },
@@ -1383,7 +1385,8 @@ async function open() {
     history.replaceState(null, '', location.pathname + location.search);
     try {
       const { token } = await api('POST', '/v1/pair', { code: decodeURIComponent(fragment) }, '', { url: localOrigin });
-      await acceptPairing(localPairing(token));
+      try { await acceptPairing(localPairing(token)); }
+      catch { return boot('Pairing saved. Open notification settings to reconnect notifications.'); }
       history.replaceState(null, '', location.pathname);
     } catch (err) { return boot(`${err.message} ${err.fix || ''}`.trim()); }
   }

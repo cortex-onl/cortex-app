@@ -29,14 +29,17 @@ export async function pushActive(token) {
   } catch { return false; }
 }
 
-export async function resetPushSettings(isCurrent) {
+export async function resetPushSettings(token, isCurrent) {
   const reset = async () => {
-    if (!await readPushState()) return;
+    if (!isCurrent()) return;
+    const saved = await readPushState();
+    if (!saved || saved.token === token) return;
+    if (saved.phase === 'enabling' && saved.credential === await fingerprint(token)) return;
     await writePushState(null, isCurrent);
     try {
       const registration = await navigator.serviceWorker?.getRegistration('/');
       const subscription = await registration?.pushManager.getSubscription();
-      await subscription?.unsubscribe();
+      if (isCurrent()) await subscription?.unsubscribe();
     } catch { /* The worker credential is already cleared. */ }
   };
   // Older browsers can still pair and clear state even if they cannot change push settings.

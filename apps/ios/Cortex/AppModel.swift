@@ -102,7 +102,7 @@ final class AppModel {
     func pair(link: String) async throws {
         if let invite = PairingInvite(link) {
             let candidate = try await HostClient.claim(invite)
-            try acceptPairing(candidate)
+            try acceptPairing(candidate, info: nil)
             return
         }
         guard var candidate = Pairing.parse(link) else {
@@ -112,13 +112,15 @@ final class AppModel {
         let probe = HostClient(base: candidate.url, token: candidate.token)
         let info: HostInfo = try await probe.send("GET", "/v1")
         candidate.name = info.machine
-        try acceptPairing(candidate)
+        try acceptPairing(candidate, info: info)
     }
 
-    private func acceptPairing(_ candidate: Pairing) throws {
-        try PairingStore.save(candidate)
+    func acceptPairing(_ candidate: Pairing, info: HostInfo?, save: (Pairing) throws -> Void = PairingStore.save) throws {
+        try Task.checkCancellation()
+        try save(candidate)
         pairings = PairingStore.loadAll()
         select(candidate)
+        if let info { self.info = info }
     }
 
     func select(_ candidate: Pairing?) {
@@ -162,13 +164,13 @@ final class AppModel {
     /// One long-lived stream of everything that happens on the host. Reconnects by itself.
     func connect() {
         feed?.cancel()
-        guard let client else { return }
+        guard let current = pairing, let client else { return }
         feed = Task { [weak self] in
             var delay: UInt64 = 1
             while !Task.isCancelled {
                 do {
                     for try await item in client.events(path: "/v1/events", after: 0) {
-                        guard let self, !Task.isCancelled else { return }
+                        guard let self, self.pairing == current, !Task.isCancelled else { return }
                         self.online = true
                         delay = 1
                         switch item {
@@ -180,7 +182,14 @@ final class AppModel {
                             self.refreshSoon()
                         }
                     }
-                } catch is CancellationError { return } catch { /* reconnect below */ }
+                } catch is CancellationError { return }
+                catch let error as ApiFailure where error.code == "http_403" {
+                    guard let self, self.pairing == current, !Task.isCancelled else { return }
+                    self.online = false
+                    self.failure = ApiFailure(code: "scope_missing", message: "The host refused the event feed.",
+                                              fix: "Ask the host to pair this phone with read enabled.", field: nil)
+                    return
+                } catch { /* reconnect below */ }
                 guard let self, !Task.isCancelled else { return }
                 self.online = false
                 try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
@@ -199,25 +208,25 @@ final class AppModel {
     }
 
     func refresh() async {
-        guard let client else { return }
+        guard let current = pairing, let client else { return }
         let source = connection
         do {
             async let info: HostInfo = client.send("GET", "/v1")
             async let list: SessionList = client.send("GET", "/v1/sessions")
             async let perms: PermissionList = client.send("GET", "/v1/permissions")
             let (i, l, p) = try await (info, list, perms)
-            guard source == connection, !Task.isCancelled else { return }
+            guard source == connection, self.pairing == current, !Task.isCancelled else { return }
             self.info = i; self.sessions = l.sessions; self.permissions = p.permissions
             self.online = true
         } catch let error as ApiFailure {
-            if source == connection && !Task.isCancelled && error.code == "unauthorized" { failure = error; unpair() }
+            if source == connection && self.pairing == current && !Task.isCancelled && error.code == "unauthorized" { failure = error; unpair() }
         } catch {}
     }
 
     func loadAgents() async {
-        guard let client else { return }
+        guard let current = pairing, let client else { return }
         let source = connection
-        if let list: AgentList = try? await client.send("GET", "/v1/agents"), source == connection && !Task.isCancelled { agents = list.agents }
+        if let list: AgentList = try? await client.send("GET", "/v1/agents"), source == connection && self.pairing == current && !Task.isCancelled { agents = list.agents }
     }
 
     func session(_ id: String) -> Session? { sessions.first { $0.id == id } }

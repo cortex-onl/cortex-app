@@ -41,7 +41,8 @@ export class Devices {
       if (err.code !== 'EEXIST') {
         try { rmSync(tmp, { force: true }); } catch { /* Keep the original write error. */ }
       }
-      throw err;
+      throw new ApiError(503, 'device_storage_unavailable', 'The host could not save paired devices.',
+        'Check the host folder permissions and available disk space, then retry.');
     }
   }
 
@@ -62,7 +63,10 @@ export class Devices {
   }
 
   seen(device) {
-    if (device?.id && Date.now() - Date.parse(device.last_seen_at) >= 1000) this.#update(device, { last_seen_at: now() });
+    if (device?.id && Date.now() - Date.parse(device.last_seen_at) >= 1000) {
+      try { this.#update(device, { last_seen_at: now() }); }
+      catch { /* Activity is optional. Keep the previously persisted value on failure. */ }
+    }
   }
 
   #unexpired(at) {

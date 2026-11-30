@@ -73,7 +73,7 @@ try {
         console.log(`cortex-host ${VERSION} on http://${listen}:${port}`);
         console.log(`open:   http://${listen === '0.0.0.0' ? '127.0.0.1' : listen}:${port}/#token=${host.token}`);
         console.log(`agents: http://${listen === '0.0.0.0' ? '127.0.0.1' : listen}:${port}/llms.txt`);
-        if (listen !== '127.0.0.1') console.log('note:   this address is reachable from other machines. Anyone with the owner token can run agents here.');
+        if (listen !== '127.0.0.1') console.log('note:   this address can be reachable from other machines. The owner token or a device token with control can start agents here. Approve can allow requested agent actions.');
       });
       let stopping = false;
       const stop = async () => {

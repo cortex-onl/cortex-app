@@ -47,6 +47,7 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
 }
 
 function buildHost({ home, port, listen, allowHosts }, release) {
+  let closed = false;
   const config = loadConfig(home);
   const token = loadToken(home);
   const origins = new Set(Array.isArray(config.browser_origins) ? config.browser_origins.map(httpOrigin).filter(Boolean) : []);
@@ -56,7 +57,10 @@ function buildHost({ home, port, listen, allowHosts }, release) {
   const streams = new Map();
   const inFlight = new Map();
   const devices = new Devices(home, token, (id) => {
-    for (const response of streams.get(id) || []) response.end();
+    for (const entry of streams.get(id) || []) {
+      if (typeof entry === 'function') entry();
+      else entry.end();
+    }
     streams.delete(id);
     for (const controller of inFlight.get(id) || []) controller.abort();
     inFlight.delete(id);
@@ -156,23 +160,35 @@ function buildHost({ home, port, listen, allowHosts }, release) {
 
   function stream(res, sessionId, after, deviceId) {
     streamHeaders(res);
+    const write = (text) => { if (!res.destroyed && !res.writableEnded) res.write(text); };
     const send = (ev) => {
-      if (!res.writableEnded) res.write(`${ev.ephemeral ? '' : `id: ${ev.seq}\n`}event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`);
+      write(`${ev.ephemeral ? '' : `id: ${ev.seq}\n`}event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`);
     };
     if (sessionId) {
       for (const ev of hub.replay(sessionId, after, 1e9)) send(ev);
       const partial = hub.partial(sessionId);
       if (partial) send({ session_id: sessionId, seq: hub.must(sessionId).seq, type: 'message.delta', ephemeral: true, data: { text: partial, snapshot: true } });
     }
-    res.write(': ready\n\n');
+    write(': ready\n\n');
     const onEvent = (ev) => { if (sessionId ? ev.session_id === sessionId : !ev.ephemeral) send(ev); };
     hub.on('event', onEvent);
-    const beat = setInterval(() => res.write(': keep-alive\n\n'), 15000);
-    if (deviceId) trackStream(res, deviceId);
-    res.on('close', () => {
+    const beat = setInterval(() => write(': keep-alive\n\n'), 15000);
+    function detach() {
       clearInterval(beat);
       hub.off('event', onEvent);
-    });
+      const active = streams.get(deviceId);
+      active?.delete(cancel);
+      if (active?.size === 0) streams.delete(deviceId);
+    }
+    function cancel() {
+      detach();
+      res.destroy();
+    }
+    if (deviceId) {
+      if (!streams.has(deviceId)) streams.set(deviceId, new Set());
+      streams.get(deviceId).add(cancel);
+    }
+    res.once('close', detach);
   }
 
   function terminalStream(res, terminal, deviceId) {
@@ -200,8 +216,13 @@ function buildHost({ home, port, listen, allowHosts }, release) {
     return true;
   }
 
+  function requireOpen() {
+    if (closed) throw new ApiError(503, 'host_closed', 'This host has shut down.', 'Start a new host.');
+  }
+
   async function handle(req, res) {
     try {
+      requireOpen();
       const host = String(req.headers.host || '');
       if (!allowed().has(host)) {
         throw new ApiError(421, 'host_not_allowed', `This host does not answer to the name "${host}".`,
@@ -248,6 +269,7 @@ function buildHost({ home, port, listen, allowHosts }, release) {
         }
       }
       const body = ['POST', 'PUT', 'DELETE'].includes(req.method) ? await readBody(req) : {};
+      requireOpen();
       if (needsToken) requireToken(identity);
       // Pairing codes belong in the body so they do not enter request URLs.
       const raw = byCode ? body : { ...(op.bodyOnly ? {} : Object.fromEntries(url.searchParams)), ...body, ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, decodeURIComponent(v)])) };
@@ -313,6 +335,7 @@ function buildHost({ home, port, listen, allowHosts }, release) {
   const stopped = Promise.withResolvers();
   let terminalsStopped = Promise.resolve();
   server.once('close', () => {
+    closed = true;
     push.close();
     Promise.allSettled([terminalsStopped, hub.shutdown(), ...requests]).then(() => {
       try { release(); stopped.resolve(); } catch (err) { stopped.reject(err); }
