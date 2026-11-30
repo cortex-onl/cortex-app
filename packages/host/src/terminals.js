@@ -1,20 +1,23 @@
-import { execFile, spawn } from 'node:child_process';
-import { accessSync, constants, statSync } from 'node:fs';
-import { delimiter, isAbsolute, join, resolve } from 'node:path';
-import { StringDecoder } from 'node:string_decoder';
+import { spawn } from 'node:child_process';
+import { accessSync, constants, lstatSync, realpathSync, statSync } from 'node:fs';
+import { delimiter, dirname, isAbsolute, join, parse } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { ApiError, newId } from './util.js';
 
-const exec = promisify(execFile);
 const inputLimit = 64 * 1024;
 const replayLimit = 256 * 1024;
 const linux = process.platform === 'linux';
 const mac = process.platform === 'darwin';
+const worker = fileURLToPath(new URL('./terminal-worker.js', import.meta.url));
 const quote = (arg) => "'" + arg.replaceAll("'", "'\\''") + "'";
 const macRelay = 'exec 3<&0; /bin/cat <&3 3<&- | { "$0" -q /dev/null /bin/sh -c "$1" 3<&-; s=$?; /usr/bin/pkill -P $$ -x cat 2>/dev/null; exit "$s"; }';
 const unavailable = () => new ApiError(501, 'terminal_unavailable', 'The system script program could not start an interactive terminal.',
   'Use macOS with BSD script or Linux with util-linux script on PATH, then open a new terminal.');
+
+function running(pid) {
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
+}
 
 function executable(file) {
   try {
@@ -23,81 +26,80 @@ function executable(file) {
   } catch { return false; }
 }
 
-function systemScript() {
+function systemScripts() {
   // Resolve before changing to the project directory. Ignore relative PATH entries.
   return (process.env.PATH ?? '/usr/bin:/bin').split(delimiter).filter(isAbsolute)
-    .map((dir) => join(dir, 'script')).find(executable);
+    .map((dir) => join(dir, 'script')).filter((file, index, all) => executable(file) && all.indexOf(file) === index);
 }
 
-function signal(pid, name) {
-  try { process.kill(pid, name); }
-  catch (error) { if (error.code !== 'ESRCH') throw error; }
+function directoryIdentity(path) {
+  const stat = lstatSync(path, { bigint: true });
+  if (!stat.isDirectory()) throw new Error('not a directory');
+  return `${stat.dev}:${stat.ino}`;
 }
 
-async function terminalProcesses({ child, shellPid, exited }) {
-  const fields = ['pid=', 'ppid=', 'pgid=', ...(linux ? ['sid='] : []), 'stat='];
-  const { stdout } = await exec('/bin/ps', ['-ax', ...fields.flatMap((field) => ['-o', field])], {
-    encoding: 'utf8', timeout: 1500, maxBuffer: 4 * 1024 * 1024,
-  });
-  const rows = stdout.trim().split('\n').map((line) => {
-    const [pid, parent, group, ...rest] = line.trim().split(/\s+/);
-    return { pid: Number(pid), parent: Number(parent), group: Number(group),
-      session: linux ? Number(rest[0]) : null, zombie: rest.at(-1)?.startsWith('Z') };
-  });
-  const pids = new Set(shellPid ? [shellPid] : []);
-  if (!exited) pids.add(child.pid);
-  // Job control puts jobs in separate groups. On Linux, the PTY session also
-  // identifies jobs that have been reparented after the shell exits.
-  for (const row of rows) {
-    if (shellPid && (row.session === shellPid || row.group === shellPid)) pids.add(row.pid);
+function physicalPath(input) {
+  const absolute = isAbsolute(input) ? input : `${process.cwd()}/${input}`;
+  let current = parse(absolute).root;
+  for (const part of absolute.slice(current.length).split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') current = dirname(current);
+    else current = realpathSync(join(current, part));
   }
-  for (let size = -1; size !== pids.size;) {
-    size = pids.size;
-    for (const row of rows) if (pids.has(row.parent)) pids.add(row.pid);
+  return current;
+}
+
+function shellEnv(cols, rows) {
+  const env = {};
+  for (const name of ['HOME', 'USER', 'LOGNAME', 'PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TZ']) {
+    if (process.env[name] !== undefined) env[name] = process.env[name];
   }
-  return rows.filter((row) => pids.has(row.pid) && !row.zombie);
+  return { ...env, SHELL: '/bin/sh', TERM: 'xterm-256color', COLUMNS: String(cols), LINES: String(rows) };
 }
 
 async function terminate(terminal) {
   const { child } = terminal;
-  if (!child.pid) return;
-  try {
-    // Stop jobs first so their parents can reap them. Keep script alive to reap the shell.
-    for (const name of ['SIGTERM', 'SIGKILL']) {
-      const rows = await terminalProcesses(terminal);
-      const parents = new Map(rows.map(({ pid, parent }) => [pid, parent]));
-      const wrappers = new Set([child.pid, terminal.shellPid]);
-      // BSD script can have a separate PTY relay parenting the shell.
-      for (let pid = parents.get(terminal.shellPid); parents.has(pid) && !wrappers.has(pid); pid = parents.get(pid)) {
-        wrappers.add(pid);
-      }
-      const jobs = rows.filter(({ pid }) => !wrappers.has(pid));
-      if (!jobs.length) break;
-      const groups = new Set(rows.filter(({ pid }) => wrappers.has(pid)).map(({ group }) => group));
-      const targets = new Set(jobs.map(({ pid, group }) => name === 'SIGKILL' && group > 1 && !groups.has(group) ? -group : pid));
-      for (const target of targets) signal(target, name);
-      await delay(60);
-    }
-  } finally {
-    try {
-      if (terminal.shellPid) {
-        signal(-terminal.shellPid, 'SIGKILL');
-        signal(terminal.shellPid, 'SIGKILL');
-      }
-    } finally {
-      if (terminal.shellPid && !terminal.exited) await Promise.race([terminal.done, delay(250)]);
-      if (!terminal.exited) {
-        signal(-child.pid, 'SIGKILL');
-        await Promise.race([terminal.done, delay(250)]);
-      }
-    }
+  if (!child.pid || terminal.exited) return;
+  child.kill('SIGTERM');
+  await Promise.race([terminal.done, delay(1800)]);
+  if (!terminal.exited) child.kill('SIGKILL');
+  await Promise.race([terminal.done, delay(300)]);
+  if (!terminal.exited) {
+    throw new ApiError(409, 'terminal_close_failed', 'The terminal supervisor did not stop.',
+      'Retry terminals.close while the terminal is still listed.', 'id');
+  }
+}
+
+function consumeControl(state, byte) {
+  const char = String.fromCharCode(byte);
+  const cancel = byte === 0x18 || byte === 0x1a;
+  if (state.mode === 'osc' || state.mode === 'string' || state.mode.endsWith('-escape')) {
+    if (cancel || byte === 0x9c || (state.mode.startsWith('osc') && byte === 7)
+      || (state.mode.endsWith('-escape') && char === '\\')) state.mode = 'text';
+    else if (byte === 0x1b) state.mode = state.mode.startsWith('osc') ? 'osc-escape' : 'string-escape';
+    else if (state.mode.endsWith('-escape')) state.mode = state.mode.split('-')[0];
+    return;
+  }
+  if (byte === 0x1b) { state.mode = 'escape'; return; }
+  if (state.mode === 'escape' && char === '[') { state.mode = 'csi'; state.sequence = ''; return; }
+  if (state.mode === 'escape' && char === ']') { state.mode = 'osc'; return; }
+  if (state.mode === 'escape' && 'PX^_'.includes(char)) { state.mode = 'string'; return; }
+  if (state.mode === 'escape' || state.mode === 'intermediate') {
+    state.mode = byte >= 0x20 && byte <= 0x2f ? 'intermediate' : 'text';
+    return;
+  }
+  if (state.mode === 'csi' || state.mode === 'csi-discard') {
+    if (byte >= 0x40 && byte <= 0x7e || cancel) state.mode = 'text';
+    else if (state.sequence.length >= 128) state.mode = 'csi-discard';
+    else if (state.mode === 'csi') state.sequence += char;
   }
 }
 
 class Terminal {
   replay = Buffer.allocUnsafe(replayLimit);
   bytes = 0;
-  offset = 0;
+  startOffset = 0;
+  replayState = { mode: 'text', sequence: '' };
   listeners = new Set();
   exited = false;
 
@@ -133,7 +135,10 @@ class Terminal {
           this.shellPid = pid;
           this.append(Buffer.from(prefix.slice(match[0].length), 'latin1'));
           prefix = '';
-          finish();
+          // The supervisor can take longer than the window to exit after the shell does (on macOS it
+          // relays through cat and lists processes first), so also ask whether the shell is still there.
+          Promise.race([this.done.then(() => false), delay(350).then(() => running(pid))])
+            .then((alive) => finish(alive ? undefined : unavailable()));
         } else if (prefix.length > 1024 || prefix.includes('\n')) finish(unavailable());
       };
       const timer = setTimeout(() => finish(unavailable()), 3000);
@@ -146,28 +151,42 @@ class Terminal {
 
   append(chunk) {
     if (!chunk.length || this.closing) return;
-    const keep = chunk.subarray(-replayLimit);
-    const first = Math.min(keep.length, replayLimit - this.offset);
-    keep.copy(this.replay, this.offset, 0, first);
+    let keep = chunk;
+    if (chunk.length >= replayLimit) {
+      this.#consumeReplay(this.bytes);
+      for (const byte of chunk.subarray(0, chunk.length - replayLimit)) consumeControl(this.replayState, byte);
+      this.startOffset = 0;
+      this.bytes = 0;
+      keep = chunk.subarray(-replayLimit);
+    } else {
+      const drop = Math.max(0, this.bytes + chunk.length - replayLimit);
+      this.#consumeReplay(drop);
+    }
+    const offset = (this.startOffset + this.bytes) % replayLimit;
+    const first = Math.min(keep.length, replayLimit - offset);
+    keep.copy(this.replay, offset, 0, first);
     keep.copy(this.replay, 0, first);
-    this.offset = (this.offset + keep.length) % replayLimit;
-    this.bytes = Math.min(this.bytes + keep.length, replayLimit);
+    this.bytes += keep.length;
     for (const listener of this.listeners) listener(chunk);
   }
 
+  #consumeReplay(count) {
+    for (let i = 0; i < count; i++) consumeControl(this.replayState, this.replay[(this.startOffset + i) % replayLimit]);
+    this.startOffset = (this.startOffset + count) % replayLimit;
+    this.bytes -= count;
+  }
+
   follow(send, end) {
-    const decoder = new StringDecoder('utf8');
     const listener = (chunk) => {
-      const text = chunk ? decoder.write(chunk) : decoder.end();
-      if (text) send(text);
+      if (chunk?.length) send(chunk);
       if (!chunk) end();
     };
     this.listeners.add(listener);
-    if (this.bytes === replayLimit) {
-      listener(this.replay.subarray(this.offset));
-      if (this.offset) listener(this.replay.subarray(0, this.offset));
-    } else if (this.bytes) {
-      listener(this.replay.subarray(0, this.bytes));
+    if (this.bytes) {
+      const state = { ...this.replayState };
+      const first = Math.min(this.bytes, replayLimit - this.startOffset);
+      send(this.replay.subarray(this.startOffset, this.startOffset + first), state);
+      if (first < this.bytes) send(this.replay.subarray(0, this.bytes - first));
     }
     return () => this.listeners.delete(listener);
   }
@@ -186,38 +205,49 @@ export class Terminals {
   #defaults = { cols: 80, rows: 24 };
   #stopping = false;
 
-  async open({ cwd, session_id, cols = this.#defaults.cols, rows = this.#defaults.rows }) {
+  async open({ cwd, session_id, workspace, cols = this.#defaults.cols, rows = this.#defaults.rows }) {
     if (this.#stopping) throw new ApiError(503, 'terminal_stopping', 'The host is stopping.', 'Start the host again, then retry.');
     try {
       if (!cwd || !statSync(cwd).isDirectory()) throw new Error();
-      cwd = resolve(cwd);
+      cwd = physicalPath(cwd);
+      const identity = directoryIdentity(cwd);
+      if (workspace && workspace !== identity) throw new Error();
     } catch {
       throw new ApiError(422, 'terminal_bad_cwd', 'The terminal needs an existing folder.', 'Send cwd as a folder path on this host, or send session_id.', 'cwd');
     }
-    const script = (linux || mac) && systemScript();
-    if (!script) throw unavailable();
+    const scripts = (linux || mac) ? systemScripts() : [];
+    if (!scripts.length) throw unavailable();
     const candidate = process.env.SHELL;
     const shell = candidate && isAbsolute(candidate) && executable(candidate) ? candidate : '/bin/sh';
-    const bootstrap = `test -t 0 && test -t 1 || exit 1; printf 'cortex-pty:%s\\n' "$$"; export SHELL=${quote(shell)}; exec ${quote(shell)} -i`;
-    // BSD script stops unless reading terminal settings from its input fails with ENOTTY, and Node's
-    // pipes are sockets (EOPNOTSUPP). On macOS, cat relays input through a real pipe and is stopped
-    // when script exits, so the host sees the terminal close.
-    const [program, args] = linux ? [script, ['-qfec', bootstrap, '/dev/null']]
-      : ['/bin/sh', ['-c', macRelay, script, bootstrap]];
-    const child = spawn(program, args, { cwd, detached: true, env: {
-      ...process.env, SHELL: '/bin/sh', TERM: 'xterm-256color', COLUMNS: String(cols), LINES: String(rows),
-    } });
-    const id = newId('term');
-    const terminal = new Terminal({ id, cwd, shell, cols, rows, ...(session_id ? { session_id } : {}) }, child);
-    this.#active.set(id, terminal);
-    child.once('close', () => this.#close(terminal).catch(() => {}));
-    try { await terminal.start(); }
-    catch (error) {
-      await this.#close(terminal).catch(() => {});
-      throw error;
+    const bootstrap = `test -t 0 && test -t 1 || exit 1; /bin/stty cols "$COLUMNS" rows "$LINES" || exit 1; printf 'cortex-pty:%s\\n' "$$"; export SHELL=${quote(shell)}; exec ${quote(shell)} -i`;
+    for (const script of scripts) {
+      // BSD script stops unless reading terminal settings from its input fails with ENOTTY, and Node's
+      // pipes are sockets (EOPNOTSUPP). On macOS, cat relays input through a real pipe.
+      const [program, args] = linux ? [script, ['-qfec', bootstrap, '/dev/null']]
+        : ['/bin/sh', ['-c', macRelay, script, bootstrap]];
+      const config = Buffer.from(JSON.stringify({
+        program, args, identity: directoryIdentity(cwd), env: shellEnv(cols, rows),
+      })).toString('base64url');
+      const child = spawn(process.execPath, [worker, config], {
+        cwd, detached: true, stdio: ['pipe', 'pipe', 'pipe'], env: shellEnv(cols, rows),
+      });
+      const id = newId('term');
+      const terminal = new Terminal({ id, cwd, shell, cols, rows, ...(session_id ? { session_id } : {}) }, child);
+      this.#active.set(id, terminal);
+      child.once('close', () => this.#ended(terminal));
+      try {
+        await terminal.start();
+        if (this.#stopping) {
+          await this.#close(terminal);
+          throw new ApiError(503, 'terminal_stopping', 'The host is stopping.', 'Start the host again, then retry.');
+        }
+        return { id, cwd, shell, pid: terminal.shellPid, cols, rows };
+      } catch (error) {
+        await this.#close(terminal);
+        if (error instanceof ApiError && error.code === 'terminal_stopping') throw error;
+      }
     }
-    if (this.#stopping) throw new ApiError(503, 'terminal_stopping', 'The host is stopping.', 'Start the host again, then retry.');
-    return { id, cwd, shell, pid: terminal.shellPid };
+    throw unavailable();
   }
 
   #must(id) {
@@ -261,12 +291,19 @@ export class Terminals {
 
   #close(terminal) {
     if (terminal.closing) return terminal.closing;
-    this.#active.delete(terminal.meta.id);
     terminal.finish();
-    const closing = terminate(terminal).finally(() => this.#closing.delete(closing));
+    const closing = terminate(terminal).then(() => {
+      this.#active.delete(terminal.meta.id);
+    }).finally(() => this.#closing.delete(closing));
     terminal.closing = closing;
     this.#closing.add(closing);
     return closing;
+  }
+
+  #ended(terminal) {
+    if (terminal.closing) return;
+    this.#active.delete(terminal.meta.id);
+    terminal.finish();
   }
 
   shutdown() {

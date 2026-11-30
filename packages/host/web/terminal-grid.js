@@ -1,7 +1,8 @@
 // A pure VT100 subset. State includes partial escape sequences across chunks.
 const blank = (cols) => Array(cols).fill(null);
 function screen(cols, rows) {
-  return { x: 0, y: 0, wrap: false, fg: null, bg: null, cells: Array.from({ length: rows }, () => blank(cols)) };
+  return { x: 0, y: 0, wrap: false, fg: null, bg: null, applicationCursor: false,
+    cells: Array.from({ length: rows }, () => blank(cols)) };
 }
 export function terminalGrid(cols = 80, rows = 24) {
   return { cols, rows, ...screen(cols, rows), main: null, mode: 'text', sequence: '' };
@@ -29,8 +30,8 @@ function sgr(grid, args) {
 
 function alternate(grid, on) {
   if (on && !grid.main) {
-    const { x, y, wrap, fg, bg, cells } = grid;
-    grid.main = { x, y, wrap, fg, bg, cells };
+    const { x, y, wrap, fg, bg, applicationCursor, cells } = grid;
+    grid.main = { x, y, wrap, fg, bg, applicationCursor, cells };
     Object.assign(grid, screen(grid.cols, grid.rows));
   } else if (!on && grid.main) {
     Object.assign(grid, { ...grid.main, main: null });
@@ -39,6 +40,10 @@ function alternate(grid, on) {
 
 function erase(grid, from, to) {
   const empty = grid.bg === null ? null : { text: ' ', fg: null, bg: grid.bg };
+  const first = grid.cells[Math.floor(from / grid.cols)]?.[from % grid.cols];
+  if (first?.continuation && from % grid.cols) from--;
+  const last = grid.cells[Math.floor(to / grid.cols)]?.[to % grid.cols];
+  if (last?.width === 2 && to % grid.cols < grid.cols - 1) to++;
   for (let at = from; at <= to;) {
     const row = Math.floor(at / grid.cols);
     const nextRow = (row + 1) * grid.cols;
@@ -49,7 +54,9 @@ function erase(grid, from, to) {
 
 function csi(grid, params, command) {
   if ((command === 'h' || command === 'l') && /^\?(?:\d+;)*\d+$/.test(params)) {
-    if (params.slice(1).split(';').some((flag) => ['47', '1047', '1049'].includes(flag))) alternate(grid, command === 'h');
+    const flags = params.slice(1).split(';');
+    if (flags.includes('1')) grid.applicationCursor = command === 'h';
+    if (flags.some((flag) => ['47', '1047', '1049'].includes(flag))) alternate(grid, command === 'h');
     return;
   }
   if (!/^\d*(?:;\d*)*$/.test(params)) return;
@@ -89,11 +96,36 @@ function nextLine(grid) {
   grid.wrap = false;
 }
 
+function width(char) {
+  if (/[\p{Mark}\u200c\u200d\ufe00-\ufe0f]/u.test(char)) return 0;
+  const code = char.codePointAt(0);
+  return code >= 0x1100 && (
+    code <= 0x115f || code === 0x2329 || code === 0x232a
+    || (code >= 0x2e80 && code <= 0xa4cf && code !== 0x303f)
+    || (code >= 0xac00 && code <= 0xd7a3) || (code >= 0xf900 && code <= 0xfaff)
+    || (code >= 0xfe10 && code <= 0xfe19) || (code >= 0xfe30 && code <= 0xfe6f)
+    || (code >= 0xff00 && code <= 0xff60) || (code >= 0xffe0 && code <= 0xffe6)
+    || (code >= 0x1f300 && code <= 0x1faff) || (code >= 0x20000 && code <= 0x3fffd)
+  ) ? 2 : 1;
+}
+
+function clearWide(grid, x, y) {
+  const row = grid.cells[y];
+  const cell = row[x];
+  if (cell?.continuation && x > 0) {
+    row[x - 1] = null;
+    row[x] = null;
+  } else if (cell?.width === 2) {
+    row[x] = null;
+    if (x + 1 < grid.cols) row[x + 1] = null;
+  }
+}
+
 function consume(grid, char) {
   const code = char.codePointAt(0);
   const { mode } = grid;
   if (mode === 'osc' || mode === 'string' || mode.endsWith('-escape')) {
-    if (code === 0x9c || (mode.startsWith('osc') && code === 7) || (mode.endsWith('-escape') && char === '\\')) grid.mode = 'text';
+    if (code === 0x18 || code === 0x1a || code === 0x9c || (mode.startsWith('osc') && code === 7) || (mode.endsWith('-escape') && char === '\\')) grid.mode = 'text';
     else if (code === 0x1b) grid.mode = mode.startsWith('osc') ? 'osc-escape' : 'string-escape';
     else if (mode.endsWith('-escape')) grid.mode = mode.split('-')[0];
     return;
@@ -120,16 +152,34 @@ function consume(grid, char) {
   else if (char === '\b') { grid.x = Math.max(0, grid.x - 1); grid.wrap = false; }
   else if (char === '\t') { grid.x = Math.min(grid.cols - 1, grid.x + 8 - grid.x % 8); grid.wrap = false; }
   else if (code >= 0x20 && !(code >= 0x7f && code <= 0x9f)) {
+    const columns = width(char);
+    if (columns === 0) {
+      let x = grid.x - 1, y = grid.y;
+      if (x < 0 && y > 0) { y--; x = grid.cols - 1; }
+      if (grid.cells[y]?.[x]?.continuation) x--;
+      const cell = grid.cells[y]?.[x];
+      if (cell) cell.text += char;
+      return;
+    }
     if (grid.wrap) { grid.x = 0; nextLine(grid); }
-    grid.cells[grid.y][grid.x] = { text: char, fg: grid.fg, bg: grid.bg };
-    if (grid.x === grid.cols - 1) grid.wrap = true;
-    else grid.x++;
+    if (columns === 2 && grid.x === grid.cols - 1) { grid.x = 0; nextLine(grid); }
+    clearWide(grid, grid.x, grid.y);
+    if (grid.x > 0 && grid.cells[grid.y][grid.x - 1]?.width === 2) clearWide(grid, grid.x - 1, grid.y);
+    grid.cells[grid.y][grid.x] = { text: char, fg: grid.fg, bg: grid.bg, ...(columns === 2 ? { width: 2 } : {}) };
+    if (columns === 2) grid.cells[grid.y][grid.x + 1] = { text: '', fg: grid.fg, bg: grid.bg, continuation: true };
+    if (grid.x + columns >= grid.cols) { grid.x = grid.cols - 1; grid.wrap = true; }
+    else grid.x += columns;
   }
 }
 
+export function terminalReplayState(previous, state) {
+  return { ...previous, mode: state?.mode || 'text', sequence: state?.sequence || '' };
+}
+
 export function parseTerminal(previous, text) {
-  const grid = { ...previous, cells: previous.cells.map((row) => row.slice()),
-    main: previous.main && { ...previous.main, cells: previous.main.cells.map((row) => row.slice()) } };
+  const copy = (cells) => cells.map((row) => row.map((cell) => cell && { ...cell }));
+  const grid = { ...previous, cells: copy(previous.cells),
+    main: previous.main && { ...previous.main, cells: copy(previous.main.cells) } };
   for (const char of text) consume(grid, char);
   return grid;
 }

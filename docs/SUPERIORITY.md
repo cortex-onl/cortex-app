@@ -36,7 +36,7 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 | 23 | Worktree per session | T3 Code lets each thread have its own. Cortex sessions can create a worktree from HEAD outside the repository’s checkouts and Git metadata. Edits and full races use separate worktrees on the same conditions. Check `session worktrees isolate agent edits and preserve the checkout`. |
 | 27 | Work across machines | The clients can switch among saved hosts. Cortex delegates sessions to a named peer with a scoped device token. Check `node --test packages/host/test/peers.test.js` for browser pairing, delegation, revocation and scope enforcement. T3 Code offers linked machines and delegated tasks. |
 | 21 | Pull requests | Commit selected staged or worktree files without repository hooks or filters, push one fixed branch ref to one unrewritten remote URL, and open a draft or ready pull request after confirming its published head. The browser lists branch commits and shows a repository-wide diff against a base. Check `node --test packages/host/test/gitops.test.js`. |
-| 22 | Terminal | In-app terminals. Cortex’s browser has a VT100 subset and its iPhone shows plain text. Check `node --test packages/host/test/terminals.test.js`. |
+| 22 | Terminal | In-app terminals. Cortex’s browser has a width-aware VT100 subset and its iPhone shows escape-stripped text; both follow application cursor-key mode. Close manages the PTY process group, but an independently re-sessioned job may outlive it. Check `node --test packages/host/test/terminals.test.js`. |
 
 ## Behind today
 

@@ -1,13 +1,12 @@
-import { parseTerminal, terminalGrid } from './terminal-grid.js';
+import { parseTerminal, terminalGrid, terminalReplayState } from './terminal-grid.js';
 
 const keys = {
   Escape: '\x1b', Enter: '\r', Backspace: '\x7f', Tab: '\t',
-  ArrowUp: '\x1b[A', ArrowDown: '\x1b[B', ArrowRight: '\x1b[C', ArrowLeft: '\x1b[D',
 };
 const touchKeys = [
   ['Esc', 'Escape', keys.Escape], ['Tab', 'Tab', keys.Tab], ['Ctrl-C', 'Control-C', '\x03'],
-  ['←', 'Left arrow', keys.ArrowLeft], ['↑', 'Up arrow', keys.ArrowUp],
-  ['↓', 'Down arrow', keys.ArrowDown], ['→', 'Right arrow', keys.ArrowRight],
+  ['←', 'Left arrow', 'ArrowLeft'], ['↑', 'Up arrow', 'ArrowUp'],
+  ['↓', 'Down arrow', 'ArrowDown'], ['→', 'Right arrow', 'ArrowRight'],
 ];
 const themeColors = [
   'var(--bg)', 'var(--danger)', 'var(--success)', 'var(--warning)', 'var(--accent)',
@@ -60,6 +59,9 @@ export function terminalView({ h, api, sse, sessionId, signal }) {
   const error = (e) => { if (!signal.aborted) status.textContent = [e.message, e.fix].filter(Boolean).join(' '); };
   let active, stream, frame, grid = terminalGrid(), terminals = [], writing = Promise.resolve();
   const path = (id, suffix = '') => `/v1/terminals/${encodeURIComponent(id)}${suffix}`;
+  const keyData = (key) => key.startsWith('Arrow')
+    ? `\x1b${grid.applicationCursor ? 'O' : '['}${{ ArrowUp: 'A', ArrowDown: 'B', ArrowRight: 'C', ArrowLeft: 'D' }[key]}`
+    : keys[key];
 
   function paint() {
     if (frame !== undefined) return;
@@ -74,7 +76,7 @@ export function terminalView({ h, api, sse, sessionId, signal }) {
   }
 
   const buttons = touchKeys.map(([text, label, data]) => h('button', {
-    class: 'btn quiet', type: 'button', 'aria-label': label, onclick: () => write(data),
+    class: 'btn quiet', type: 'button', 'aria-label': label, onclick: () => write(data.startsWith('Arrow') ? keyData(data) : data),
   }, text));
   function controls() {
     select.disabled = !terminals.length;
@@ -88,18 +90,24 @@ export function terminalView({ h, api, sse, sessionId, signal }) {
     active = terminals.find((terminal) => terminal.id === id);
     controls();
     select.value = active?.id || '';
-    grid = terminalGrid();
+    grid = terminalGrid(active?.cols || 80, active?.rows || 24);
     paint();
     if (!active) { status.textContent = 'No terminal selected.'; return; }
     const ctl = new AbortController();
     stream = ctl;
     status.textContent = 'Connecting…';
+    const decoder = new TextDecoder();
     (async () => {
       try {
         for await (const data of sse(path(id, '/output'), ctl.signal)) {
           if (ctl.signal.aborted) break;
           if (data?.type === '_ready') status.textContent = 'Connected.';
-          else if (typeof data === 'string') { grid = parseTerminal(grid, data); paint(); }
+          else if (data?.encoding === 'base64' && typeof data.data === 'string') {
+            if (data.state) grid = terminalReplayState(grid, data.state);
+            const bytes = Uint8Array.from(atob(data.data), (char) => char.charCodeAt(0));
+            const text = decoder.decode(bytes, { stream: true });
+            if (text) { grid = parseTerminal(grid, text); paint(); }
+          }
         }
         if (!ctl.signal.aborted) status.textContent = 'Output disconnected. Reconnect or open a new terminal.';
       } catch (e) { if (!ctl.signal.aborted) error(e); }
@@ -143,7 +151,7 @@ export function terminalView({ h, api, sse, sessionId, signal }) {
     if (event.isComposing || event.altKey || event.metaKey || (event.shiftKey && event.key === 'Tab')) return;
     const { key } = event;
     const data = event.ctrlKey ? { c: '\x03', d: '\x04' }[key.toLowerCase()]
-      : Object.hasOwn(keys, key) ? keys[key] : [...key].length === 1 ? key : undefined;
+      : Object.hasOwn(keys, key) || key.startsWith('Arrow') ? keyData(key) : [...key].length === 1 ? key : undefined;
     if (data === undefined) return;
     event.preventDefault();
     event.stopPropagation();

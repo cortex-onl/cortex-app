@@ -23,11 +23,12 @@ struct TerminalView: View {
     @State private var output = ""
     @State private var status = "Choose or open a terminal."
     @State private var busy = false
+    @State private var applicationCursor = false
 
     private let keys = [
         ("Esc", "Escape", "\u{1b}"), ("Tab", "Tab", "\t"), ("Ctrl-C", "Control-C", "\u{03}"),
-        ("←", "Left arrow", "\u{1b}[D"), ("↑", "Up arrow", "\u{1b}[A"),
-        ("↓", "Down arrow", "\u{1b}[B"), ("→", "Right arrow", "\u{1b}[C")
+        ("←", "Left arrow", "ArrowLeft"), ("↑", "Up arrow", "ArrowUp"),
+        ("↓", "Down arrow", "ArrowDown"), ("→", "Right arrow", "ArrowRight")
     ]
 
     var body: some View {
@@ -79,7 +80,7 @@ struct TerminalView: View {
                 HStack(spacing: HouseTheme.Space.xxs) {
                     ForEach(keys.indices, id: \.self) { index in
                         let (title, label, data) = keys[index]
-                        Button(title) { write(data) }
+                        Button(title) { write(keyData(data)) }
                             .buttonStyle(HouseButton(look: .plain))
                             .accessibilityLabel(label)
                     }
@@ -144,6 +145,12 @@ struct TerminalView: View {
         }
     }
 
+    private func keyData(_ key: String) -> String {
+        let suffix = ["ArrowUp": "A", "ArrowDown": "B", "ArrowRight": "C", "ArrowLeft": "D"][key]
+        guard let suffix else { return key }
+        return "\u{1b}\(applicationCursor ? "O" : "[")\(suffix)"
+    }
+
     private func follow(_ terminal: Terminal) async {
         guard let client = model.client else { return }
         status = "Connecting…"
@@ -154,8 +161,10 @@ struct TerminalView: View {
                 guard !Task.isCancelled else { return }
                 switch item {
                 case .ready: status = "Connected."
-                case .output(let text):
-                    output += plain.strip(text)
+                case .output(let data, let mode, let sequence):
+                    if let mode { plain.beginReplay(mode: mode, sequence: sequence ?? "") }
+                    output += plain.strip(data)
+                    applicationCursor = plain.applicationCursor
                     let limit = 64 * 1024
                     if output.utf8.count > limit { output = String(decoding: output.utf8.suffix(limit), as: UTF8.self) }
                 }
@@ -173,36 +182,66 @@ struct TerminalView: View {
 private struct PlainTerminalOutput {
     private enum Mode { case text, escape, intermediate, csi, osc, string, oscEnd, stringEnd }
     private var mode = Mode.text
+    private var sequence = ""
+    private var pending = Data()
+    private(set) var applicationCursor = false
 
-    mutating func strip(_ text: String) -> String {
+    mutating func beginReplay(mode value: String, sequence: String) {
+        mode = [
+            "text": .text, "escape": .escape, "intermediate": .intermediate, "csi": .csi,
+            "osc": .osc, "string": .string, "osc-escape": .oscEnd, "string-escape": .stringEnd
+        ][value] ?? .text
+        self.sequence = sequence
+    }
+
+    mutating func strip(_ data: Data) -> String {
+        pending.append(data)
+        var cut = pending.count
+        var continuation = 0
+        while continuation < min(3, cut), pending[cut - continuation - 1] & 0xc0 == 0x80 { continuation += 1 }
+        if continuation < cut {
+            let lead = pending[cut - continuation - 1]
+            let needed = lead & 0xe0 == 0xc0 ? 1 : lead & 0xf0 == 0xe0 ? 2 : lead & 0xf8 == 0xf0 ? 3 : 0
+            if needed > continuation { cut -= continuation + 1 }
+        }
+        let text = String(decoding: pending.prefix(cut), as: UTF8.self)
+        pending.removeFirst(cut)
         var result = ""
         for scalar in text.unicodeScalars {
             let code = scalar.value
             switch mode {
             case .osc, .string, .oscEnd, .stringEnd:
                 let osc = mode == .osc || mode == .oscEnd
-                if code == 0x9c || (osc && code == 7) || ((mode == .oscEnd || mode == .stringEnd) && code == 0x5c) {
+                if code == 0x18 || code == 0x1a || code == 0x9c || (osc && code == 7) || ((mode == .oscEnd || mode == .stringEnd) && code == 0x5c) {
                     mode = .text
                 } else if code == 0x1b { mode = osc ? .oscEnd : .stringEnd }
                 else { mode = osc ? .osc : .string }
             default:
                 switch code {
                 case 0x1b: mode = .escape
-                case 0x9b: mode = .csi
+                case 0x9b: mode = .csi; sequence = ""
                 case 0x9d: mode = .osc
                 case 0x90, 0x98, 0x9e, 0x9f: mode = .string
                 default:
                     switch mode {
                     case .escape:
                         switch code {
-                        case 0x5b: mode = .csi
+                        case 0x5b: mode = .csi; sequence = ""
                         case 0x5d: mode = .osc
                         case 0x50, 0x58, 0x5e, 0x5f: mode = .string
                         case 0x20...0x2f: mode = .intermediate
                         default: mode = .text
                         }
                     case .intermediate: if !(0x20...0x2f).contains(code) { mode = .text }
-                    case .csi: if (0x40...0x7e).contains(code) || code == 0x18 || code == 0x1a { mode = .text }
+                    case .csi:
+                        if (0x40...0x7e).contains(code) {
+                            if sequence == "?1" && (code == 0x68 || code == 0x6c) { applicationCursor = code == 0x68 }
+                            mode = .text
+                        } else if code == 0x18 || code == 0x1a {
+                            mode = .text
+                        } else if sequence.count < 128 {
+                            sequence.unicodeScalars.append(scalar)
+                        }
                     case .text:
                         if code == 9 || code == 10 || (code >= 0x20 && !(0x7f...0x9f).contains(code)) {
                             result.unicodeScalars.append(scalar)

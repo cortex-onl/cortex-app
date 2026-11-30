@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -71,7 +71,8 @@ async function setup(t) {
     assert.match(res.headers.get('content-type'), /^text\/event-stream/);
     assert.match(res.headers.get('cache-control'), /no-store/);
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-    let buffer = '', output = '', replay;
+    let buffer = '', output = '', replay, raw = Buffer.alloc(0), replayBytes, replayState;
+    const decoder = new TextDecoder();
     async function pump() {
       const { value, done } = await reader.read();
       if (done) return false;
@@ -79,14 +80,24 @@ async function setup(t) {
       for (let end; (end = buffer.indexOf('\n\n')) >= 0;) {
         const frame = buffer.slice(0, end);
         buffer = buffer.slice(end + 2);
-        if (frame === ': ready') replay = output;
-        else if (frame.startsWith('event: output\ndata: ')) output += JSON.parse(frame.slice('event: output\ndata: '.length));
+        if (frame === ': ready') { replay = output; replayBytes = raw; }
+        else if (frame.startsWith('event: output\ndata: ')) {
+          const item = JSON.parse(frame.slice('event: output\ndata: '.length));
+          assert.equal(item.encoding, 'base64');
+          const chunk = Buffer.from(item.data, 'base64');
+          raw = Buffer.concat([raw, chunk]);
+          output += decoder.decode(chunk, { stream: true });
+          if (item.state) replayState = item.state;
+        }
       }
       return true;
     }
     while (replay === undefined) assert.ok(await pump(), 'stream closed before replay finished');
     return {
       replay,
+      replayBytes,
+      replayState,
+      currentBytes: () => raw,
       async until(pattern) {
         while (!pattern.test(output)) assert.ok(await pump(), `stream closed waiting for ${pattern}`);
         return output;
@@ -114,6 +125,20 @@ test('a terminal runs in its folder with a real TTY and streams live output', as
   assert.match(text, /cortex-42/);
   assert.ok(text.split(/\r?\n/).some((line) => line.endsWith(h.project)));
   await out.stop();
+});
+
+test('terminal shells do not inherit host-only environment variables', async (t) => {
+  const h = await setup(t);
+  process.env.CORTEX_HOST_TOKEN = 'host-secret-marker';
+  process.env.CORTEX_PRIVATE_MARKER = 'private-environment-marker';
+  t.after(() => {
+    delete process.env.CORTEX_HOST_TOKEN;
+    delete process.env.CORTEX_PRIVATE_MARKER;
+  });
+  const { id } = await h.open();
+  const out = await h.stream(id);
+  await h.write(id, 'printf "token:%s marker:%s\\n" "${CORTEX_HOST_TOKEN-unset}" "${CORTEX_PRIVATE_MARKER-unset}"\n');
+  assert.match(await out.until(/token:unset marker:unset/), /token:unset marker:unset/);
 });
 
 test('the default device lacks terminal scope on every terminal operation', async (t) => {
@@ -186,6 +211,21 @@ test('the VT100 parser handles controls, colors, cursor moves, erases and altern
   assert.equal(blank.cells.flat().every((cell) => cell === null), true, 'parsing leaves its input unchanged');
 });
 
+test('the VT100 parser counts combining and wide glyphs as terminal columns', async () => {
+  const { parseTerminal, terminalGrid } = await import('../web/terminal-grid.js');
+  const grid = parseTerminal(terminalGrid(40, 2), 'e\u0301\bX界A\x1b[1;4HX');
+  assert.equal(grid.cells[0].map((cell) => cell?.text ?? '').join(''), 'X界X');
+});
+
+test('the VT100 parser cancels escape strings and tracks application cursor mode', async () => {
+  const { parseTerminal, terminalGrid } = await import('../web/terminal-grid.js');
+  let grid = parseTerminal(terminalGrid(40, 2), '\x1b]title\x18visible\x1bPignored\x1avisible\x1b[?1h');
+  assert.equal(grid.applicationCursor, true);
+  assert.match(grid.cells.flat().map((cell) => cell?.text ?? '').join(''), /visiblevisible/);
+  grid = parseTerminal(grid, '\x1b[?1l');
+  assert.equal(grid.applicationCursor, false);
+});
+
 test('session-linked terminal input and output stay out of every session log', async (t) => {
   const h = await setup(t);
   const sessions = await Promise.all([h.project, h.cwd].map((cwd) => h.ok('POST', '/v1/sessions', { cwd, agent: 'mock' })));
@@ -200,6 +240,31 @@ test('session-linked terminal input and output stay out of every session log', a
   await h.ok('DELETE', `${root}/${id}`);
   assert.deepEqual(readLogs(), before);
   await out.ended();
+});
+
+test('a caller folder with a symlink and dot-dot opens its physical directory', async (t) => {
+  const h = await setup(t);
+  const actual = join(h.home, 'actual');
+  const child = join(actual, 'child');
+  mkdirSync(child, { recursive: true });
+  symlinkSync(child, join(h.project, 'link'));
+  const canonical = await h.open({ cwd: `${h.project}/link/..` });
+  assert.equal(canonical.cwd, realpathSync(actual));
+  const out = await h.stream(canonical.id);
+  await h.write(canonical.id, 'pwd\n');
+  assert.match(await out.until(new RegExp(actual.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))), new RegExp(actual));
+});
+
+test('a replaced session folder is refused before terminal startup', async (t) => {
+  const h = await setup(t);
+  const actual = join(h.home, 'actual');
+  mkdirSync(actual);
+  const session = await h.ok('POST', '/v1/sessions', { cwd: h.project, agent: 'mock' });
+  const moved = h.project + '-moved';
+  renameSync(h.project, moved);
+  symlinkSync(actual, h.project);
+  const error = await h.refuse(422, 'terminal_bad_cwd', 'POST', root, { session_id: session.id });
+  assert.equal(error.field, 'cwd');
 });
 
 test('terminal output replays exactly the latest 256 KiB and closes on revocation', async (t) => {
@@ -221,15 +286,48 @@ test('terminal output replays exactly the latest 256 KiB and closes on revocatio
   await live.stop();
 });
 
-test('terminal resize records dimensions for future shells without typing into the active shell', async (t) => {
+test('terminal output transports non-UTF-8 bytes without server replacement', async (t) => {
+  const h = await setup(t);
+  const { id } = await h.open();
+  const live = await h.stream(id);
+  // Markers appear only in output, never in the echo of the typed command.
+  await h.write(id, "printf '\\377\\376byte%s\\n' sentinel\n");
+  await live.until(/bytesentinel/);
+  assert.notEqual(live.currentBytes().indexOf(Buffer.from([0xff, 0xfe])), -1);
+  await live.stop();
+});
+
+test('terminal replay carries control state when its byte window starts inside a string', async (t) => {
+  const h = await setup(t);
+  const { id } = await h.open();
+  const live = await h.stream(id);
+  await h.write(id, 'stty -echo; echo quiet-$((1+1))\n');
+  await live.until(/quiet-2/);
+  const command = `${JSON.stringify(process.execPath)} -e "const b=Buffer.alloc(270000,120);process.stdout.write(Buffer.concat([Buffer.from([27,93,48,59]),b,Buffer.from('hidden'),Buffer.from([27,92]),Buffer.from('visi'+'ble'),Buffer.from([10])]))"\n`;
+  await h.write(id, command);
+  await live.until(/visible/);
+  const replay = await h.stream(id);
+  assert.equal(replay.replayBytes.length, 256 * 1024);
+  assert.equal(replay.replayState.mode, 'osc');
+  const { parseTerminal, terminalGrid, terminalReplayState } = await import('../web/terminal-grid.js');
+  let grid = terminalReplayState(terminalGrid(80, 24), replay.replayState);
+  grid = parseTerminal(grid, new TextDecoder().decode(replay.replayBytes));
+  const shown = grid.cells.flat().map((cell) => cell?.text ?? '').join('');
+  assert.match(shown, /visible/);
+  assert.doesNotMatch(shown, /hidden/);
+  await Promise.all([live.stop(), replay.stop()]);
+});
+
+test('terminal resize sets the PTY and records dimensions for future shells without input', async (t) => {
   const h = await setup(t);
   const first = await h.open({ cwd: h.project, cols: 81, rows: 25 });
   const out = await h.stream(first.id);
   assert.deepEqual(await h.ok('POST', `${root}/${first.id}/size`, { cols: 100, rows: 40 }), { cols: 100, rows: 40 });
-  const check = 'echo size-$COLUMNS,$LINES\n';
+  const check = 'stty size; echo size-$COLUMNS,$LINES\n';
   await h.write(first.id, check);
   const oldText = await out.until(/size-81,25/);
-  assert.ok(!oldText.includes('stty'));
+  assert.match(oldText, /25 81/);
+  assert.ok(!oldText.includes('cols 100 rows 40'));
   const second = await h.open();
   const next = await h.stream(second.id);
   await h.write(second.id, check);
@@ -259,6 +357,38 @@ test('a missing script program refuses terminal open with a fix', async (t) => {
   } finally { process.env.PATH = path; }
 });
 
+test('terminal startup tries a later compatible launcher', async (t) => {
+  const h = await setup(t);
+  const path = process.env.PATH;
+  const shell = process.env.SHELL;
+  const badBin = join(h.home, 'bad-bin');
+  mkdirSync(badBin);
+  writeFileSync(join(badBin, 'script'), '#!/bin/sh\nexit 64\n');
+  chmodSync(join(badBin, 'script'), 0o755);
+  process.env.PATH = `${badBin}:/usr/bin:/bin`;
+  try {
+    const opened = await h.open();
+    assert.ok(opened.pid > 1);
+    await h.ok('DELETE', `${root}/${opened.id}`);
+  } finally {
+    process.env.PATH = path;
+    process.env.SHELL = shell;
+  }
+});
+
+test('terminal startup refuses a shell that exits immediately', async (t) => {
+  const h = await setup(t);
+  const shell = process.env.SHELL;
+  const dead = join(h.home, 'dead-shell');
+  writeFileSync(dead, '#!/bin/sh\nexit 17\n');
+  chmodSync(dead, 0o755);
+  process.env.SHELL = dead;
+  try {
+    await h.refuse(501, 'terminal_unavailable', 'POST', root, { cwd: h.project });
+    assert.deepEqual(await h.ok('GET', root), { terminals: [] });
+  } finally { process.env.SHELL = shell; }
+});
+
 test('terminal operations are documented over HTTP and callable from MCP and CLI where applicable', async (t) => {
   const h = await setup(t);
   const api = await h.ok('GET', '/openapi.json');
@@ -277,15 +407,60 @@ test('terminal operations are documented over HTTP and callable from MCP and CLI
     assert.ok(guide.includes(`### terminals.${name}\n`));
     assert.equal(tools.some((tool) => tool.name === `cortex_terminals_${name}`), name !== 'output');
   }
-  assert.equal(api.paths[root + '/{id}/output'].get.responses[200].content['text/event-stream'].schema.type, 'string');
+  assert.equal(api.paths[root + '/{id}/output'].get.responses[200].content['text/event-stream'].schema.type, 'object');
   const scopes = api.paths['/v1/devices/pairings'].post.requestBody.content['application/json'].schema.properties.scopes;
   assert.ok(scopes.items.enum.includes('terminal'));
   assert.deepEqual(scopes.default, ['read', 'approve']);
   const { stdout } = await promisify(execFile)(process.execPath, [cli, 'call', 'terminals.list'], { env, timeout: 5000 });
   assert.deepEqual(JSON.parse(stdout), { terminals: [] });
+  const terminal = await h.open();
+  const literal = await promisify(execFile)(process.execPath,
+    [cli, 'call', 'terminals.write', '--id', terminal.id, '--data=--help'], { env, timeout: 5000 });
+  assert.deepEqual(JSON.parse(literal.stdout), { written: 6 });
+  await h.ok('DELETE', `${root}/${terminal.id}`);
 });
 
-test('the browser terminal draws output and sends keyboard and touch input in order', async (t) => {
+test('the CLI accepts a literal terminal value beginning with two hyphens', async (t) => {
+  const h = await setup(t);
+  const terminal = await h.open();
+  const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+  const env = { ...process.env, CORTEX_HOST_URL: h.base, CORTEX_HOST_TOKEN: h.token };
+  const literal = await promisify(execFile)(process.execPath,
+    [cli, 'call', 'terminals.write', '--id', terminal.id, '--data=--help'], { env, timeout: 5000 });
+  assert.deepEqual(JSON.parse(literal.stdout), { written: 6 });
+});
+
+test('the pairing view warns that terminal is host-account access', () => {
+  const app = readFileSync(fileURLToPath(new URL('../web/app.js', import.meta.url)), 'utf8');
+  const readme = readFileSync(fileURLToPath(new URL('../../../README.md', import.meta.url)), 'utf8');
+  assert.match(app, /Terminal runs a shell as the host account/);
+  assert.match(app, /Revoking this device invalidates only its device token/);
+  assert.match(readme, /owner credentials/);
+});
+
+test('the iPhone terminal cancels strings and follows application cursor mode', () => {
+  const swift = readFileSync(fileURLToPath(new URL('../../../apps/ios/Cortex/Views/TerminalView.swift', import.meta.url)), 'utf8');
+  const client = readFileSync(fileURLToPath(new URL('../../../apps/ios/Cortex/HostClient.swift', import.meta.url)), 'utf8');
+  assert.match(swift, /code == 0x18 \|\| code == 0x1a/);
+  assert.match(swift, /applicationCursor = code == 0x68/);
+  assert.match(swift, /applicationCursor \? "O" : "\["/);
+  assert.match(client, /Data\(base64Encoded: encoded\)/);
+});
+
+test('terminal close documents its managed-process limit', async () => {
+  const { summary } = (await import('../src/ops.js')).OPS.find(({ name }) => name === 'terminals.close');
+  assert.match(summary, /managed PTY process group/);
+  assert.match(summary, /independent session may outlive/);
+});
+
+test('terminal teardown targets its supervisor handle instead of a reaped shell PID', () => {
+  const source = readFileSync(fileURLToPath(new URL('../src/terminals.js', import.meta.url)), 'utf8');
+  assert.match(source, /child\.kill\('SIGTERM'\)/);
+  assert.doesNotMatch(source, /signal\(-?terminal\.shellPid/);
+  assert.doesNotMatch(source, /child\.once\('close', \(\) => this\.#close/);
+});
+
+test('the browser terminal uses its PTY size and application cursor keys', async (t) => {
   const { terminalView } = await import('../web/terminal-view.js');
   function h(tag, attrs = {}, ...children) {
     return { tag, attrs: attrs || {}, children: children.flat(Infinity).filter(Boolean), style: {}, handlers: {}, value: '',
@@ -307,7 +482,7 @@ test('the browser terminal draws output and sends keyboard and touch input in or
   async function api(method, path, body) {
     calls.push({ method, path, body });
     if (method === 'GET') return { terminals: [] };
-    if (path === root) return { id, cwd: '/working', shell: '/bin/sh', pid: 100 };
+    if (path === root) return { id, cwd: '/working', shell: '/bin/sh', pid: 100, cols: 13, rows: 4 };
     return {};
   }
   let streamSignal;
@@ -315,7 +490,8 @@ test('the browser terminal draws output and sends keyboard and touch input in or
     assert.equal(path, `${root}/${id}/output`);
     streamSignal = signal;
     yield { type: '_ready' };
-    yield '\x1b[31mready\x1b[0m';
+    const text = '\x1b[?1h\x1b[31mready\x1b[0m';
+    yield { encoding: 'base64', data: Buffer.from(text).toString('base64') };
   }
   const view = terminalView({ h, api, sse, sessionId, signal: ctl.signal });
   const [open, , , screen, input, buttons] = view.children;
@@ -325,20 +501,47 @@ test('the browser terminal draws output and sends keyboard and touch input in or
   assert.deepEqual(calls[1], { method: 'POST', path: root, body: { session_id: sessionId } });
   assert.equal(screen.children[0].children[0], 'ready');
   assert.equal(screen.children[0].style.color, 'var(--danger)');
+  assert.equal(screen.children.filter((child) => child === '\n').length, 3);
 
   const key = (value, extra) => screen.handlers.keydown({ ...event, key: value, ...extra });
   key('q'); key('Enter'); key('Backspace'); key('Tab'); key('ArrowUp');
   key('c', { ctrlKey: true }); key('d', { ctrlKey: true }); key('Tab', { shiftKey: true });
   buttons.children[0].attrs.onclick(); // Esc
+  buttons.children[4].attrs.onclick(); // application Up
   input.children[0].value = 'echo hello';
   input.attrs.onsubmit(event);
   await new Promise(setImmediate);
   const writes = calls.slice(2);
   assert.ok(writes.every(({ method, path }) => method === 'POST' && path === `${root}/${id}/input`));
-  assert.deepEqual(writes.map(({ body }) => body.data), ['q', '\r', '\x7f', '\t', '\x1b[A', '\x03', '\x04', '\x1b', 'echo hello\r']);
+  assert.deepEqual(writes.map(({ body }) => body.data), ['q', '\r', '\x7f', '\t', '\x1bOA', '\x03', '\x04', '\x1b', '\x1bOA', 'echo hello\r']);
   assert.equal(input.children[0].value, '');
   ctl.abort();
   assert.equal(streamSignal.aborted, true);
+});
+
+test('a killed host leaves its terminal supervisor to reap the PTY', async (t) => {
+  const h = await setup(t);
+  await h.stop();
+  const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+  const port = new URL(h.base).port;
+  const host = spawn(process.execPath, [cli, 'serve', '--port', port], {
+    env: process.env, stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  const exited = once(host, 'exit');
+  try {
+    await once(host.stdout, 'data', { signal: AbortSignal.timeout(5000) });
+    host.stdout.resume();
+    const { id, pid } = await h.open();
+    const out = await h.stream(id);
+    await h.write(id, 'sleep 1000 & echo child-$!\n');
+    const child = Number(/child-(\d+)/.exec(await out.until(/child-\d+/))[1]);
+    assert.equal(host.kill('SIGKILL'), true);
+    assert.deepEqual(await exited, [null, 'SIGKILL']);
+    await Promise.all([out.ended().catch(() => {}), gone(pid), gone(child)]);
+  } finally {
+    if (host.exitCode === null && host.signalCode === null) host.kill('SIGKILL');
+    await exited;
+  }
 });
 
 test('the serve command waits for terminal teardown on SIGTERM', async (t) => {

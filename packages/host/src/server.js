@@ -167,11 +167,13 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
     streamHeaders(res, 'no-store, no-transform');
     trackStream(res, deviceId);
     const beat = setInterval(() => { if (!res.writableEnded) res.write(': keep-alive\n\n'); }, 15000);
-    const unfollow = terminal.follow((data) => {
+    const unfollow = terminal.follow((data, state) => {
       if (res.writableEnded || res.destroyed) return;
       // A slow client can attach again and replay the latest output.
       if (res.writableLength > 2 * 1024 * 1024) return res.destroy();
-      res.write(`event: output\ndata: ${JSON.stringify(data)}\n\n`);
+      res.write(`event: output\ndata: ${JSON.stringify({
+        encoding: 'base64', data: data.toString('base64'), ...(state ? { state } : {}),
+      })}\n\n`);
     }, () => res.end());
     if (!res.destroyed) res.write(': ready\n\n');
     res.on('close', () => { clearInterval(beat); unfollow(); });

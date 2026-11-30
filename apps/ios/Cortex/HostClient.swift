@@ -171,7 +171,7 @@ enum StreamItem {
 
 enum TerminalStreamItem {
     case ready
-    case output(String)
+    case output(Data, mode: String?, sequence: String?)
 }
 
 struct HostClient {
@@ -278,13 +278,17 @@ struct HostClient {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    let decoder = JSONDecoder()
                     try await readSSE(path: "/v1/terminals/\(id)/output") { message in
                         guard let message else { continuation.yield(.ready); return }
-                        if message.event == "output", let text = try? decoder.decode(String.self, from: Data(message.data.utf8)) {
-                            continuation.yield(.output(text))
+                        guard message.event == "output",
+                              let object = try? JSONSerialization.jsonObject(with: Data(message.data.utf8)) as? [String: Any],
+                              object["encoding"] as? String == "base64",
+                              let encoded = object["data"] as? String,
+                              let data = Data(base64Encoded: encoded) else { return }
+                        let state = object["state"] as? [String: Any]
+                        continuation.yield(.output(data, mode: state?["mode"] as? String,
+                                                   sequence: state?["sequence"] as? String))
                         }
-                    }
                     continuation.finish()
                 } catch { continuation.finish(throwing: error) }
             }

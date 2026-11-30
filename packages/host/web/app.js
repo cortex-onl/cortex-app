@@ -1160,7 +1160,9 @@ function renderDevices(adminOnly = false) {
     } catch (err) { toast(err); }
     finally { pairButton.disabled = false; }
   } }, h('label', null, 'Device name', name),
-  h('fieldset', null, h('legend', null, 'Scopes'), scopes.map((input) => h('label', { class: 'check' }, input, input.value))), pairButton);
+  h('fieldset', null, h('legend', null, 'Scopes'), scopes.map((input) => h('label', { class: 'check' }, input, input.value))),
+  h('p', { class: 'note' }, 'Terminal runs a shell as the host account. It can read that account’s files and owner credentials. Revoking this device invalidates only its device token.'),
+  pairButton);
 
   main.replaceChildren(h('header', { class: 'bar' },
     adminOnly ? h('a', { class: 'btn quiet', href: '#/hosts' }, 'Hosts')

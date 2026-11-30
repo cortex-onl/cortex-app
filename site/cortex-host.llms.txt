@@ -340,8 +340,8 @@ Required scope: `approve`.
 Required scope: `terminal`.
 - `session_id` (string, optional): Open in a session running on this host. Takes precedence over cwd.
 - `cwd` (string, optional): An existing folder on the host. Required when session_id is omitted.
-- `cols` (integer, optional): Columns to record and pass to a new shell as COLUMNS.
-- `rows` (integer, optional): Rows to record and pass to a new shell as LINES.
+- `cols` (integer, optional): Columns to set on a new PTY and pass to its shell as COLUMNS.
+- `rows` (integer, optional): Rows to set on a new PTY and pass to its shell as LINES.
 
 ### terminals.write
 
@@ -352,21 +352,21 @@ Required scope: `terminal`.
 
 ### terminals.output
 
-`GET /v1/terminals/{id}/output` Stream terminal output over HTTP as text/event-stream with JSON-escaped data strings. Replays up to the last 256 KiB, then streams live output.
+`GET /v1/terminals/{id}/output` Stream terminal output over HTTP as text/event-stream with base64 data objects. Replays up to the last 256 KiB, then streams live output.
 Required scope: `terminal`.
 - `id` (string, required, in the path): The terminal id.
 
 ### terminals.resize
 
-`POST /v1/terminals/{id}/size` Record the size. Resize applies to new terminals opened without explicit dimensions, using COLUMNS and LINES.
+`POST /v1/terminals/{id}/size` Record the size. Resize applies to new terminals opened without explicit dimensions; open sets the PTY and COLUMNS and LINES.
 Required scope: `terminal`.
 - `id` (string, required, in the path): The terminal id.
-- `cols` (integer, required): Columns to record and pass to a new shell as COLUMNS.
-- `rows` (integer, required): Rows to record and pass to a new shell as LINES.
+- `cols` (integer, required): Columns to set on a new PTY and pass to its shell as COLUMNS.
+- `rows` (integer, required): Rows to set on a new PTY and pass to its shell as LINES.
 
 ### terminals.close
 
-`DELETE /v1/terminals/{id}` Close an open terminal and end its shell and jobs.
+`DELETE /v1/terminals/{id}` Close an open terminal and end its managed PTY process group and discoverable descendants. A job that creates an independent session may outlive it.
 Required scope: `terminal`.
 - `id` (string, required, in the path): The terminal id.
 
@@ -380,7 +380,7 @@ Required scope: `terminal`.
 `POST /v1/devices/pairings` Create an expiring, single-use pairing code, phone and browser links, and a QR for the phone link.
 Required scope: `admin`.
 - `name` (string, optional): A label for the device.
-- `scopes` (array, optional, default ["read","approve"]): Scopes to grant. A device can grant only scopes it holds. Request git explicitly for Git writes and terminal explicitly for shell access.
+- `scopes` (array, optional, default ["read","approve"]): Scopes to grant. A device can grant only scopes it holds. Request git explicitly for Git writes. Terminal runs as the host account and can read that account’s files and owner credentials; revoking the device invalidates only its device token.
 - `ttl_s` (integer, optional, default 600): How many seconds the pairing code is valid.
 
 ### devices.claim

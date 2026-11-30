@@ -37,8 +37,8 @@ const PLAN_STEP = {
 const terminalSize = (description) => ({ type: 'integer', strict: true, minimum: 1, maximum: 1000, description,
   fix: 'Send a whole number between 1 and 1000.' });
 const TERMINAL_SIZE = {
-  cols: terminalSize('Columns to record and pass to a new shell as COLUMNS.'),
-  rows: terminalSize('Rows to record and pass to a new shell as LINES.'),
+  cols: terminalSize('Columns to set on a new PTY and pass to its shell as COLUMNS.'),
+  rows: terminalSize('Rows to set on a new PTY and pass to its shell as LINES.'),
 };
 
 export const OPS = [
@@ -170,17 +170,17 @@ export const OPS = [
     } },
   { name: 'terminals.write', method: 'POST', scope: 'terminal', path: '/v1/terminals/{id}/input', bodyOnly: true, summary: 'Send up to 64 KiB of UTF-8 input to an open terminal.',
     input: { id: ID('terminal'), data: { type: 'string', strict: true, allowEmpty: true, required: true, description: 'Terminal input in the JSON body.', fix: 'Send data as a JSON string.' } } },
-  { name: 'terminals.output', method: 'GET', scope: 'terminal', path: '/v1/terminals/{id}/output', stream: true, streamOnly: true, response: { type: 'string' }, summary: 'Stream terminal output over HTTP as text/event-stream with JSON-escaped data strings. Replays up to the last 256 KiB, then streams live output.',
+  { name: 'terminals.output', method: 'GET', scope: 'terminal', path: '/v1/terminals/{id}/output', stream: true, streamOnly: true, response: { type: 'object' }, summary: 'Stream terminal output over HTTP as text/event-stream with base64 data objects. Replays up to the last 256 KiB, then streams live output.',
     input: { id: ID('terminal') } },
-  { name: 'terminals.resize', method: 'POST', scope: 'terminal', path: '/v1/terminals/{id}/size', summary: 'Record the size. Resize applies to new terminals opened without explicit dimensions, using COLUMNS and LINES.',
+  { name: 'terminals.resize', method: 'POST', scope: 'terminal', path: '/v1/terminals/{id}/size', summary: 'Record the size. Resize applies to new terminals opened without explicit dimensions; open sets the PTY and COLUMNS and LINES.',
     input: { id: ID('terminal'), cols: { ...TERMINAL_SIZE.cols, required: true }, rows: { ...TERMINAL_SIZE.rows, required: true } } },
-  { name: 'terminals.close', method: 'DELETE', scope: 'terminal', path: '/v1/terminals/{id}', summary: 'Close an open terminal and end its shell and jobs.',
+  { name: 'terminals.close', method: 'DELETE', scope: 'terminal', path: '/v1/terminals/{id}', summary: 'Close an open terminal and end its managed PTY process group and discoverable descendants. A job that creates an independent session may outlive it.',
     input: { id: ID('terminal') } },
   { name: 'terminals.list', method: 'GET', scope: 'terminal', path: '/v1/terminals', summary: 'List the open terminals on this host.',
     input: {} },
   { name: 'devices.pair', method: 'POST', scope: 'admin', path: '/v1/devices/pairings', summary: 'Create an expiring, single-use pairing code, phone and browser links, and a QR for the phone link.',
     input: { name: { type: 'string', description: 'A label for the device.' },
-      scopes: { type: 'array', items: { type: 'string', enum: DEVICE_SCOPES }, default: ['read', 'approve'], description: 'Scopes to grant. A device can grant only scopes it holds. Request git explicitly for Git writes and terminal explicitly for shell access.' },
+      scopes: { type: 'array', items: { type: 'string', enum: DEVICE_SCOPES }, default: ['read', 'approve'], description: 'Scopes to grant. A device can grant only scopes it holds. Request git explicitly for Git writes. Terminal runs as the host account and can read that account’s files and owner credentials; revoking the device invalidates only its device token.' },
       ttl_s: { type: 'integer', minimum: 1, maximum: 3600, default: 600, description: 'How many seconds the pairing code is valid.' } } },
   { name: 'devices.claim', method: 'POST', scope: 'admin', path: '/v1/pair', summary: 'Exchange a pairing code for its device token and scopes once.',
     input: { code: { type: 'string', required: true, description: 'The single-use pairing code.' }, name: { type: 'string', description: 'A label for the device that is claiming the code.' } } },
@@ -299,7 +299,7 @@ export function bindOps({ hub, adapters, config, push, devices, peers, delegated
         throw new ApiError(403, 'op_not_forwardable', 'This session runs on another host.',
           'Connect to the host running the session and open its terminal there.', 'session_id');
       }
-      return terminals.open({ ...input, cwd: session.cwd });
+      return terminals.open({ ...input, cwd: session.cwd, workspace: session.checkpoint_workspace });
     },
     'terminals.write': (input) => terminals.write(input),
     'terminals.output': ({ id }) => terminals.output(id),
