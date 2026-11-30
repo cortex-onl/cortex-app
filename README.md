@@ -114,7 +114,7 @@ The host exposes `sessions.checkpoints`, `sessions.restore`, `sessions.purge_che
 | `edits` | Edits go ahead. <!-- claim:C3 --> Commands ask unless allowed for the session. <!-- claim:C3 --> |
 | `full` | The host skips approval prompts and records each action it auto-allows. <!-- claim:C3 --> |
 
-Cortex relays Claude Code requests and ACP requests with supported approval choices. <!-- claim:C3 --> ACP one-time approval requires the agent to offer a one-time choice. <!-- claim:C3 -->
+Cortex relays Claude Code requests. <!-- claim:C3 --> Usable ACP requests follow the host mode and can become prompts; automatic one-time approval requires the agent to offer a one-time choice. <!-- claim:C3 -->
 
 With the Codex app server, `ask` starts read-only and offers one-time approval for eligible in-folder patches with complete previews. <!-- claim:C4 --> In `edits`, Codex can write within its workspace sandbox and Cortex declines explicit patch approval requests. <!-- claim:C4 --> Trusted Codex commands can run without asking in either mode. <!-- claim:C4 --> Supported command requests with complete previews can wait for your answer. <!-- claim:C4 --> Where Codex offers session approval for a plain command, Codex handles that decision. <!-- claim:C4 --> `full` runs unrestricted without Cortex approval prompts. <!-- claim:C4 -->
 

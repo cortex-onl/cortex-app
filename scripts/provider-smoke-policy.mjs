@@ -140,20 +140,54 @@ export function smokeDecision(work, editing, permission) {
 }
 
 const matches = (bytes, expected) => Buffer.isBuffer(bytes) && bytes.equals(Buffer.from(expected));
+const stamp = (work) => {
+  try {
+    const fields = (stat) => [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
+    const file = lstatSync(join(work.root, 'greet.py'));
+    const parent = lstatSync(work.root);
+    return {
+      file: fields(file), fileTime: file.ctimeMs,
+      parent: fields(parent), parentTime: parent.ctimeMs,
+    };
+  } catch { return null; }
+};
 
 export function editEvidence(work) {
-  let early = false, approved = false, answered = false;
+  const initial = stamp(work);
+  let early = !initial, approved = false, answered = false, verified = !!initial;
+  const observe = () => {
+    const current = stamp(work);
+    if (!current) { verified = false; early = true; return null; }
+    if (current.file !== initial.file || current.parent !== initial.parent) early = true;
+    return current;
+  };
   return {
     beforeDecision(decision, kind) {
-      if (!answered || (decision === 'allow' && kind === 'edit')) early ||= !matches(readGreeting(work), ORIGINAL);
+      if (!answered || (decision === 'allow' && kind === 'edit')) {
+        observe();
+        early ||= !matches(readGreeting(work), ORIGINAL);
+      }
       answered = true;
     },
-    afterDecision(decision, kind) { approved ||= decision === 'allow' && kind === 'edit'; },
+    afterDecision(decision, kind, resolved) {
+      approved ||= decision === 'allow' && kind === 'edit';
+      // The host records decided_at before it releases the adapter to answer the native agent.
+      // A metadata change no later than that timestamp happened before the answer.
+      const current = stamp(work);
+      const decided = Date.parse(resolved?.decided_at);
+      if (!current) { verified = false; early = true; }
+      else if (Number.isFinite(decided)) {
+        if (current.file !== initial.file && current.fileTime > 0 && current.fileTime <= decided) early = true;
+        if (current.parent !== initial.parent && current.parentTime > 0 && current.parentTime <= decided) early = true;
+      }
+    },
     result(reason, events) {
       const exact = matches(readGreeting(work), EXPECTED);
-      const skipped = events?.some((ev) => ev.type === 'permission.skipped' && ev.data?.kind === 'edit');
-      const ok = reason === 'turn_completed' && approved && !early && exact && skipped === false;
-      return { ok, early, approved, exact, skipped };
+      const skipped = events?.some((ev) => ev.type === 'permission.skipped'
+        && (ev.data?.kind === 'edit' || ev.data?.kind === 'execute'));
+      verified &&= Array.isArray(events);
+      const ok = reason === 'turn_completed' && approved && verified && !early && exact && skipped === false;
+      return { ok, early, approved, exact, skipped, verified };
     },
   };
 }

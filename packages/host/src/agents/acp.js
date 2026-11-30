@@ -34,6 +34,7 @@ export const ACP_REGISTRY_AGENTS = [
 const KIND = { __proto__: null, read: 'read', search: 'read', think: 'read', edit: 'edit', delete: 'edit', move: 'edit', execute: 'execute', fetch: 'fetch' };
 
 const MODE_TIMEOUT_MS = 5000;
+const CANCEL_TIMEOUT_MS = 1000;
 const detail = (err) => err?.rpc?.data?.message || err?.rpc?.data?.details || err?.message || 'no detail given';
 const textOf = (content) => content?.type === 'text' && typeof content.text === 'string' ? content.text : '';
 function outputOf(u) {
@@ -49,7 +50,8 @@ function outputOf(u) {
 class AcpRun {
   constructor(def, session, io, cfg) {
     this.def = def; this.session = session; this.io = io; this.cfg = cfg;
-    this.nextId = 1; this.waiting = new Map(); this.tools = new Map(); this.asked = new Set(); this.warned = new Set();
+    this.nextId = 1; this.waiting = new Map(); this.tools = new Map();
+    this.asked = new Set(); this.allowed = new Set(); this.warned = new Set();
     this.text = ''; this.prompting = false;
   }
 
@@ -195,11 +197,19 @@ class AcpRun {
   #remember(u) {
     if (typeof u.toolCallId !== 'string' || !u.toolCallId) return;
     const call = this.tools.get(u.toolCallId) || { files: new Map() };
-    for (const key of ['title', 'kind', 'rawInput']) if (u[key] != null) call[key] = u[key];
+    for (const key of ['title', 'kind']) if (u[key] != null) call[key] = u[key];
+    if (u.rawInput != null) {
+      call.rawInputs ??= [];
+      if (!call.rawInputs.some((input) => JSON.stringify(input) === JSON.stringify(u.rawInput))) call.rawInputs.push(u.rawInput);
+      call.rawInput = u.rawInput;
+    }
     if (u.locations != null) {
       call.locations = [...(call.locations ?? []), ...locationEntries(u.locations)];
+      if (!Array.isArray(u.locations)) call.inputIncomplete = true;
     }
-    mergePreviews(call.files, u.content);
+    const extra = [];
+    if (mergePreviews(call.files, u.content, extra)) call.inputIncomplete = true;
+    if (extra.length) call.extraContent = [...(call.extraContent ?? []), ...extra];
     this.tools.set(u.toolCallId, call);
   }
 
@@ -210,20 +220,19 @@ class AcpRun {
     }
   }
 
-  /**
-   * An edit or command that finished without an approval request, in a mode where the host would have
-   * asked. The agent's own settings allowed it; the host can only record it (the turn's start
-   * checkpoint can put the files back).
-   */
+  /** Record an action the approval flow did not authorize. The host cannot stop a native ACP process. */
   #unasked(u) {
     const known = this.tools.get(u.toolCallId) || {};
     const kind = KIND[u.kind || known.kind];
     const wouldAsk = this.session.mode === 'ask' ? kind === 'edit' || kind === 'execute' : this.session.mode === 'edits' && kind === 'execute';
-    if (!wouldAsk || this.asked.has(u.toolCallId) || this.warned.has(u.toolCallId)) return;
+    if (!wouldAsk || this.allowed.has(u.toolCallId) || this.warned.has(u.toolCallId)) return;
     this.warned.add(u.toolCallId);
+    const note = this.asked.has(u.toolCallId)
+      ? `${this.def.label} completed this after its approval request was denied or cancelled. The host could not stop it.`
+      : `${this.def.label} did this without asking through Cortex: no usable approval request reached the host policy. The host could not stop it.`;
     this.io.emit('permission.skipped', {
       id: u.toolCallId, kind, title: u.title || known.title || u.kind || 'tool',
-      note: `${this.def.label} did this without asking for approval. Its own settings allow that; the host could not stop it.`,
+      note,
     });
   }
 
@@ -237,7 +246,6 @@ class AcpRun {
     if (!this.prompting || turn.signal.aborted || params.sessionId !== this.sessionId) return this.#respondPermission(id);
     const call = params.toolCall;
     if (typeof call?.toolCallId !== 'string' || !call.toolCallId) return this.#respondPermission(id);
-    this.asked.add(call.toolCallId);
     const options = arrayOf(params.options).filter((o) => typeof o?.optionId === 'string' && o.optionId);
     if (!options.some((o) => ['allow_once', 'allow_always', 'reject_once', 'reject_always'].includes(o.kind))
       || new Set(options.map((option) => option.optionId)).size !== options.length) {
@@ -251,17 +259,22 @@ class AcpRun {
     const kind = KIND[tool] || 'other';
     const input = approvalInput(call, known);
     this.#remember(call);
+    this.asked.add(call.toolCallId);
     const answer = await this.io.permission({
       tool, title: call.title || known.title || 'Action', kind, input,
       decisions, signal: turn.signal, autoOnce: true, denyCancels: !choices.deny,
+      decisionScopes: choices.allow_session ? { allow_session: 'persistent' } : undefined,
     });
+    if (!turn.signal.aborted && !answer.cancelled && ['allow', 'allow_session'].includes(answer.decision)) {
+      this.allowed.add(call.toolCallId);
+    }
     if (this.proc === proc) this.#respondPermission(id, turn.signal.aborted || answer.cancelled ? null : choices[answer.decision]);
   }
 
   async prompt(text) {
     const turn = this.turn = new AbortController();
     this.text = ''; this.lastFailure = null;
-    this.tools.clear(); this.asked.clear(); this.warned.clear();
+    this.tools.clear(); this.asked.clear(); this.allowed.clear(); this.warned.clear();
     try {
       if (!this.proc) {
         await this.stopping;
@@ -282,9 +295,14 @@ class AcpRun {
       this.#flush();
       return { stop_reason: turn.signal.aborted ? 'cancelled' : res.stopReason || 'end_turn' };
     } catch (err) {
-      if (turn.signal.aborted) return { stop_reason: 'cancelled' };
+      if (turn.signal.aborted) {
+        await this.stopping;
+        return { stop_reason: 'cancelled' };
+      }
       throw err;
     } finally {
+      clearTimeout(this.cancelTimer);
+      this.cancelTimer = null;
       this.prompting = false;
       this.turn = null;
       turn.abort('The ACP turn ended.');
@@ -294,7 +312,12 @@ class AcpRun {
   interrupt() {
     this.turn?.abort('Interrupted.');
     if (!this.prompting) this.#kill();
-    else this.#write({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: this.sessionId } });
+    else {
+      this.#write({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: this.sessionId } });
+      clearTimeout(this.cancelTimer);
+      this.cancelTimer = setTimeout(() => this.#kill(), CANCEL_TIMEOUT_MS);
+      this.cancelTimer.unref?.();
+    }
   }
 
   #disconnect(proc, err) {
@@ -305,6 +328,8 @@ class AcpRun {
   }
 
   #kill() {
+    clearTimeout(this.cancelTimer);
+    this.cancelTimer = null;
     const proc = this.proc;
     if (!proc) return this.stopping;
     this.#disconnect(proc, new Error('The ACP session closed.'));
@@ -324,7 +349,7 @@ export function acpAdapter(def) {
   return {
     id: def.id, label: def.label, vendor: def.vendor || null, runs: def.runs || 'frontier', transport: 'Agent Client Protocol',
     support: def.support || 'run',
-    approvals: 'Every action the agent asks permission for is sent to you.',
+    approvals: 'Supported approval requests use the session’s Cortex approval policy.',
     async detect(cfg = {}) {
       const found = await cliVersion(cfg.command || def.command);
       if (!found?.ok) return null;

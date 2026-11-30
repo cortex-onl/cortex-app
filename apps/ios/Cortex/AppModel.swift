@@ -375,13 +375,17 @@ final class TimelineModel {
                 switch data["decision"]?.string {
                 case "deny": answer = "Denied."
                 case "cancelled": answer = "Cancelled. \(data["note"]?.string ?? "")"
-                case "allow_session": answer = "Allowed for this session."
+                case "allow_session":
+                    answer = permission.decisionScopes?["allow_session"] == "persistent"
+                        ? "Persistent approval sent to the agent." : "Allowed for this session."
                 default: answer = "Allowed."
                 }
                 items[index].entry = .approval(permission, answer: answer)
             }
         case "permission.auto":
-            items.append(.init(id: key, entry: .note("Allowed without asking: \(data["title"]?.string ?? "") (\(data["rule"]?.string ?? "rule")).")))
+            let cancelled = data["decision"]?.string == "cancelled"
+            let text = "\(cancelled ? "Cancelled" : "Allowed") without asking: \(data["title"]?.string ?? "") (\(data["rule"]?.string ?? "rule"))."
+            items.append(.init(id: key, entry: cancelled ? .warning(text) : .note(text)))
         case "permission.skipped":
             items.append(.init(id: key, entry: .warning("Not asked: \(data["title"]?.string ?? ""). \(data["note"]?.string ?? "")")))
         case "plan.updated":

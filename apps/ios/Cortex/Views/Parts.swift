@@ -110,6 +110,22 @@ struct ApprovalBody: View {
     }
     /// The title usually names the file already; saying it twice is noise.
     private var titleNamesPath: Bool { path.map { permission.title.hasSuffix($0) } ?? false }
+    private var incomplete: Bool {
+        if case .bool(true)? = permission.input?["acp_input_incomplete"] { return true }
+        return false
+    }
+    private var locations: [String] {
+        (permission.input?["acp_locations"]?.array ?? []).map { $0.string ?? $0.pretty }
+    }
+    private var extraContext: JSONValue? {
+        guard let input = permission.input, case .object(let fields) = input else { return nil }
+        let shown = Set([
+            "path", "file_path", "notebook_path", "diff", "old_string", "new_string", "content", "edits",
+            "reported_paths", "acp_diff_paths", "acp_locations", "acp_input_incomplete",
+        ])
+        let context = fields.filter { !shown.contains($0.key) }
+        return context.isEmpty ? nil : .object(context)
+    }
     private var diff: [DiffLine] {
         guard let input = permission.input else { return [] }
         if let patch = input["diff"]?.string {
@@ -143,6 +159,10 @@ struct ApprovalBody: View {
             }
         } else if let path {
             let reported = permission.input?["reported_paths"]?.array?.compactMap(\.string) ?? []
+            if incomplete {
+                Text("Preview context is incomplete. Cancel unless the visible details are sufficient to review this action.")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(Theme.Palette.danger)
+            }
             if !titleNamesPath || !reported.isEmpty {
                 Text(path).font(.footnote.monospaced()).foregroundStyle(Theme.Palette.ink)
             }
@@ -150,6 +170,11 @@ struct ApprovalBody: View {
                 Text("Agent-reported targets: " + reported.joined(separator: ", "))
                     .font(.footnote.monospaced()).foregroundStyle(Theme.Palette.ink)
             }
+            if !locations.isEmpty {
+                Text("Agent-reported locations: " + locations.joined(separator: ", "))
+                    .font(.footnote.monospaced()).foregroundStyle(Theme.Palette.ink)
+            }
+            if let extraContext { CodeBlock(text: extraContext.pretty) }
             if !diff.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(diff) { line in
@@ -197,10 +222,12 @@ struct ApprovalCard: View {
                     }
                 }
                 if permission.kind != "merge" && permission.offers("allow_session") {
-                    Button("Allow for this session") { decide("allow_session") }.buttonStyle(HouseButton())
+                    let persistent = permission.decisionScopes?["allow_session"] == "persistent"
+                    Button(persistent ? "Allow persistently" : "Allow for this session") { decide("allow_session") }.buttonStyle(HouseButton())
                         .accessibilityHint(permission.decisions == nil
                             ? "Stops asking about this tool until the session ends"
-                            : "Asks the agent to remember this approval for its session")
+                            : (persistent ? "Asks the agent to remember this approval without a session limit from Cortex"
+                                : "Asks the agent to remember this approval for its session"))
                 }
             }
         }

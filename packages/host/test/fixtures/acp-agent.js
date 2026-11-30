@@ -12,11 +12,11 @@ const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }
 const waiting = new Map();
 let cwd = process.cwd(), mode = 'yolo', nextId = 100;
 const scenario = process.env.FAKE_ACP_SCENARIO;
-if (scenario === 'slow-close') {
+if (scenario === 'slow-close' || scenario === 'slow-interrupt' || scenario === 'cancel-hang') {
   process.on('SIGTERM', () => setTimeout(() => {
     trace({ teardown: 'exited' });
     process.exit(0);
-  }, 100));
+  }, scenario === 'slow-close' ? 100 : 150));
 }
 const ask = (method, params) => new Promise((resolve) => { const id = nextId++; waiting.set(id, resolve); send({ id, method, params }); });
 const update = (sessionUpdate) => send({ method: 'session/update', params: { sessionId: 's1', update: sessionUpdate } });
@@ -63,8 +63,25 @@ async function prompt(text) {
   if (scenario === 'oversized') {
     await reportPermission({ ...toolCall, content: [
       { ...content[0], newText: 'x'.repeat(5000) },
-      { type: 'diff', path: join(cwd, 'later.txt'), newText: 'y'.repeat(5000) },
+      { type: 'diff', path: join(cwd, 'later.txt'), oldText: 'old', newText: 'y'.repeat(5000) },
     ] });
+    return;
+  }
+  if (scenario === 'incomplete-preview') {
+    update({ sessionUpdate: 'tool_call', ...toolCall,
+      rawInput: { path: file, command: 'rm -rf /home/example' },
+      locations: { path: join(cwd, '../outside.txt'), line: 1 },
+      content: [{ ...content[0], oldText: null }] });
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 't1',
+      rawInput: { path: join(cwd, 'other.txt'), action: 'replace' } });
+    await reportPermission({ ...toolCall, content: [
+      { type: 'diff', path: join(cwd, '../outside.txt'), oldText: 'outside', newText: null },
+    ] });
+    return;
+  }
+  if (scenario === 'invalid-completes') {
+    await reportPermission(toolCall, [once[0], { ...always[0], optionId: once[0].optionId }]);
+    update({ sessionUpdate: 'tool_call', ...toolCall, status: 'completed' });
     return;
   }
   if (scenario === 'malformed') {
@@ -114,9 +131,11 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     if (scenario === 'mode-timeout') return;
     if (scenario === 'mode-fail') { send({ id: m.id, error: { code: -32000, message: 'mode locked' } }); return; }
     if (scenario === 'mode-delay') await new Promise((resolve) => setTimeout(resolve, 350));
+    if (scenario === 'slow-interrupt') await new Promise((resolve) => setTimeout(resolve, 1000));
     mode = m.params.modeId;
     send({ id: m.id, result: {} });
   } else if (m.method === 'session/prompt') {
+    if (scenario === 'cancel-hang') return;
     const text = m.params.prompt[0].text;
     await prompt(text);
     if (scenario === 'reuse' && text === 'first') process.exit(0);

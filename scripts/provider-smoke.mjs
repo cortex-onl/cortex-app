@@ -5,8 +5,9 @@
 // session in a fresh scratch git folder holding greet.py.
 // The policy checks reported paths and literal viewer operands at approval time. Native
 // programs still run with their own settings and filesystem access.
-// In --edit, a pass requires a matching one-shot edit approval, the original at that
-// decision, the exact replacement at completion, and no recorded skipped edit.
+// In --edit, a pass requires a matching one-shot edit approval, unchanged file and
+// parent metadata through the recorded answer, the exact replacement at completion,
+// and no recorded skipped edit or command.
 // CORTEX_SMOKE_CONFIG=<file> copies host configuration into the temporary home.
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -79,7 +80,7 @@ async function runOne(agent, api, root) {
         evidence.beforeDecision(decision, p.kind);
         const resolved = await api('POST', `/v1/permissions/${p.id}`, { decision });
         answered.add(p.id);
-        if (resolved.state === 'allowed' && resolved.decision === 'allow') evidence.afterDecision(decision, p.kind);
+        evidence.afterDecision(decision, p.kind, resolved);
         if (decision === 'deny') denied.push(String(p.title || p.kind).slice(0, 80));
       }
     }
@@ -91,7 +92,7 @@ async function runOne(agent, api, root) {
       const events = await history(api, s.id, after);
       const proof = evidence.result(wait?.reason, events);
       ok = !cancel && proof.ok;
-      note = ` approvals: ${answered.size} (denied ${denied.length}), edit approved: ${proof.approved ? 'yes' : 'no'}, changed before approval: ${proof.early ? 'YES' : 'no'}, exact result: ${proof.exact ? 'yes' : 'no'}, skipped edits: ${proof.skipped ?? 'unknown'}`;
+      note = ` approvals: ${answered.size} (denied ${denied.length}), edit approved: ${proof.approved ? 'yes' : 'no'}, pre-answer history verified: ${proof.verified ? 'yes' : 'NO'}, changed before approval: ${proof.early ? 'YES' : 'no'}, exact result: ${proof.exact ? 'yes' : 'no'}, skipped edits/commands: ${proof.skipped ?? 'unknown'}`;
     }
     if (denied.length) note += ` denied: ${denied.slice(0, 3).join(' | ')}`;
     return { ok, reason: cancel ? 'cancelled' : wait?.reason, secs: Math.round((Date.now() - t0) / 1000), answer, err, note };

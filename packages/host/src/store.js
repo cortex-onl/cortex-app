@@ -1,8 +1,32 @@
 // Sessions live as plain files: one folder per session, with session.json and an append-only
 // events.jsonl. A person or an agent can read them with cat. Nothing is held in memory but the
 // session summaries, so the host stays the same size however long the history gets.
-import { mkdirSync, writeFileSync, renameSync, readFileSync, appendFileSync, readdirSync, existsSync } from 'node:fs';
+import {
+  appendFileSync, closeSync, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync,
+  readFileSync, readSync, readdirSync, renameSync, writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
+
+function repairAppendBoundary(file) {
+  let fd;
+  try { fd = openSync(file, 'r+'); }
+  catch (err) { if (err.code === 'ENOENT') return; throw err; }
+  try {
+    let end = fstatSync(fd).size;
+    if (!end) return;
+    const chunk = Buffer.alloc(4096);
+    while (end > 0) {
+      const start = Math.max(0, end - chunk.length);
+      const length = end - start;
+      readSync(fd, chunk, 0, length, start);
+      if (end === fstatSync(fd).size && chunk[length - 1] === 0x0a) return;
+      const newline = chunk.subarray(0, length).lastIndexOf(0x0a);
+      if (newline >= 0) { ftruncateSync(fd, start + newline + 1); return; }
+      end = start;
+    }
+    ftruncateSync(fd, 0);
+  } finally { closeSync(fd); }
+}
 
 export class Store {
   constructor(dir) {
@@ -29,7 +53,9 @@ export class Store {
   }
 
   append(sessionId, event) {
-    appendFileSync(join(this.sessionDir(sessionId), 'events.jsonl'), JSON.stringify(event) + '\n', { mode: 0o600 });
+    const file = join(this.sessionDir(sessionId), 'events.jsonl');
+    repairAppendBoundary(file);
+    appendFileSync(file, JSON.stringify(event) + '\n', { mode: 0o600 });
   }
 
   saveRaces(races) {

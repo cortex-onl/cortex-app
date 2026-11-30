@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { createHost } from '../src/server.js';
 
 const command = fileURLToPath(new URL('./fixtures/acp-agent.js', import.meta.url));
@@ -50,7 +51,7 @@ async function setup(t, { ask, askMode = 'default', scenario = '', native } = {}
     return session;
   };
   const events = async (id) => (await call('GET', `/v1/sessions/${id}/events`)).events;
-  return { work, call, wait, trace, start, events };
+  return { host, work, call, wait, trace, start, events };
 }
 
 test('an ACP agent is switched to its asking mode and its edit approval shows the diff it sent', async (t) => {
@@ -113,8 +114,55 @@ test('ACP keeps a structured path and notice when a combined diff exceeds the ap
   assert.deepEqual(Object.keys(perm.input), ['path', 'diff']);
   assert.equal(perm.input.path, join(h.work, 'greet.py'));
   assert.match(perm.input.diff, /too large to preview/);
+  assert.match(perm.input.diff, new RegExp(join(h.work, 'greet.py').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.match(perm.input.diff, new RegExp(join(h.work, 'later.txt').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.ok(JSON.stringify(perm.input).length <= 8000);
   await decide(h, perm, 'deny');
+});
+
+test('ACP exposes incomplete and conflicting preview context instead of inventing an empty-file diff', async (t) => {
+  const h = await setup(t, { scenario: 'incomplete-preview' });
+  const s = await h.start();
+  const { pending_permissions: [perm] } = await h.wait(s.id);
+  assert.equal(perm.input.acp_input_incomplete, true);
+  assert.deepEqual(perm.input.acp_locations, [{ path: join(h.work, '../outside.txt'), line: 1 }]);
+  assert.equal(perm.input.command, 'rm -rf /home/example');
+  assert.equal(perm.input.acp_raw_inputs.length, 2);
+  assert.match(perm.input.diff, /text diff is unavailable/i);
+  assert.doesNotMatch(perm.input.diff, /@@ -0,0/);
+  await decide(h, perm, 'deny');
+});
+
+test('ACP browser approval renders missing context, locations, raw fields and persistent scope', () => {
+  const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+  const renderer = app.slice(app.indexOf('function permBody('), app.indexOf('// ---- the session timeline'));
+  const flatten = (value) => Array.isArray(value) ? value.flat(Infinity).filter((part) => typeof part === 'string').join(' ') : String(value);
+  const card = runInNewContext(renderer + '\npermCard(p, true)', {
+    h: (tag, attrs, ...children) => [tag, children], folder: (cwd) => cwd.split('/').at(-1),
+    p: {
+      id: 'perm_1', agent: 'fake', cwd: '/work', title: 'Edit greet.py', kind: 'edit',
+      decisions: ['allow_session', 'deny'], decision_scopes: { allow_session: 'persistent' },
+      input: {
+        path: '/work/greet.py', diff: 'A text diff is unavailable.', acp_input_incomplete: true,
+        acp_locations: [{ path: '/outside.txt', line: 1 }], command: 'rm -rf /home/example',
+      },
+    },
+  });
+  const text = flatten(card);
+  assert.match(text, /incomplete/i);
+  assert.match(text, /outside\.txt/);
+  assert.match(text, /rm -rf/);
+  assert.match(text, /Allow persistently/);
+  assert.doesNotMatch(text, /Allow for this session/);
+  assert.match(app, /Persistent approval sent to the agent/);
+  const swift = readFileSync(new URL('../../../apps/ios/Cortex/Views/Parts.swift', import.meta.url), 'utf8');
+  assert.match(swift, /Allow persistently/);
+  assert.match(swift, /Preview context is incomplete/);
+  const model = readFileSync(new URL('../../../apps/ios/Cortex/AppModel.swift', import.meta.url), 'utf8');
+  assert.match(model, /Persistent approval sent to the agent/);
+  const adapter = readFileSync(new URL('../src/agents/acp.js', import.meta.url), 'utf8');
+  assert.match(adapter, /Supported approval requests use the session’s Cortex approval policy/);
+  assert.doesNotMatch(adapter, /Every action the agent asks permission for is sent to you/);
 });
 
 test('an ACP single-file diff keeps its own path and lists discrepant reported targets', async (t) => {
@@ -141,6 +189,25 @@ test('ACP handles malformed permission and update blocks without stopping the ho
   assert.deepEqual(h.trace().filter((m) => m.outcome).map((m) => m.outcome), [
     { outcome: 'selected', optionId: 'reject' }, { outcome: 'cancelled' }, { outcome: 'cancelled' },
   ]);
+});
+
+test('an unusable ACP request cannot suppress the unasked-action warning', async (t) => {
+  const h = await setup(t, { scenario: 'invalid-completes' });
+  const s = await h.start();
+  assert.equal((await h.wait(s.id)).reason, 'turn_completed');
+  const skipped = (await h.events(s.id)).filter((event) => event.type === 'permission.skipped');
+  assert.deepEqual(skipped.map((event) => event.data.id), ['t1']);
+  assert.match(skipped[0].data.note, /no usable approval request/i);
+});
+
+test('ACP summary persistence failure does not become an authentication failure', async (t) => {
+  const h = await setup(t, {});
+  const s = await h.call('POST', '/v1/sessions', { agent: 'fake', cwd: h.work, mode: 'full' });
+  h.host.hub.store.saveSession = () => { throw new Error('ENOSPC: summary'); };
+  await h.call('POST', `/v1/sessions/${s.id}/turns`, { text: 'hello' });
+  const done = await h.wait(s.id);
+  assert.equal(done.reason, 'turn_completed');
+  assert.equal(done.session.last_error, null);
 });
 
 test('ACP skips warnings for failed calls and warns once for each completed action the mode would ask about', async (t) => {
@@ -236,6 +303,44 @@ test('ACP one-shot decisions never select persistent options', async (t) => {
   assert.deepEqual(mixed.decisions, ['allow', 'allow_session', 'deny']);
   assert.deepEqual(persistent.decisions, ['allow_session', 'deny']);
   assert.equal(persistent.deny_cancels, true);
+  assert.equal(persistent.decision_scopes.allow_session, 'persistent');
+});
+
+test('ACP records an automatic cancellation when full cannot select a one-time allowance', async (t) => {
+  const h = await setup(t, { scenario: 'choices' });
+  const s = await h.start('full', 'always-only');
+  assert.equal((await h.wait(s.id)).reason, 'turn_completed');
+  const cancelled = (await h.events(s.id)).filter((event) =>
+    event.type === 'permission.auto' && event.data.decision === 'cancelled');
+  assert.equal(cancelled.length, 1);
+  assert.match(cancelled[0].data.rule, /one-time allowance/i);
+});
+
+test('interrupting ACP setup waits for child teardown before the turn completes', async (t) => {
+  const h = await setup(t, { scenario: 'slow-interrupt' });
+  const s = await h.start();
+  for (let i = 0; ; i++) {
+    if (h.trace().some((m) => m.method === 'session/set_mode')) break;
+    assert.ok(i < 200, 'agent started switching mode');
+    await delay(10);
+  }
+  await h.call('POST', `/v1/sessions/${s.id}/interrupt`);
+  assert.equal((await h.wait(s.id)).reason, 'turn_completed');
+  assert.deepEqual(h.trace().filter((m) => m.teardown), [{ teardown: 'exited' }]);
+});
+
+test('interrupting a hung ACP prompt falls back to bounded child teardown', async (t) => {
+  const h = await setup(t, { scenario: 'cancel-hang' });
+  const s = await h.start();
+  for (let i = 0; ; i++) {
+    if (h.trace().some((m) => m.method === 'session/prompt')) break;
+    assert.ok(i < 200, 'agent started prompting');
+    await delay(10);
+  }
+  await h.call('POST', `/v1/sessions/${s.id}/interrupt`);
+  const done = await h.call('GET', `/v1/sessions/${s.id}/wait?timeout_s=8`);
+  assert.equal(done.reason, 'turn_completed');
+  assert.deepEqual(h.trace().filter((m) => m.teardown), [{ teardown: 'exited' }]);
 });
 
 test('closing an ACP session waits for its child before removing the worktree', async (t) => {

@@ -189,7 +189,12 @@ struct Permission: Codable, Identifiable, Hashable {
     let kind: String?
     let input: JSONValue?
     let decisions: [String]?
-    enum CodingKeys: String, CodingKey { case id, agent, cwd, tool, title, kind, input, decisions; case sessionId = "session_id" }
+    let decisionScopes: [String: String]?
+    enum CodingKeys: String, CodingKey {
+        case id, agent, cwd, tool, title, kind, input, decisions
+        case sessionId = "session_id"
+        case decisionScopes = "decision_scopes"
+    }
     func offers(_ decision: String) -> Bool { decisions?.contains(decision) ?? true }
 
     var folder: String { (cwd ?? "").split(separator: "/").last.map(String.init) ?? "/" }

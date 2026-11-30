@@ -314,7 +314,7 @@ export class Hub extends EventEmitter {
       // Titles name files the way a person in that folder would: greet.js, not /Users/.../project/greet.js.
       emit: (type, data) => this.event(session, type, typeof data?.title === 'string' ? { ...data, title: short(session, data.title) } : data),
       permission: (req) => this.requestPermission(session, { ...req, title: short(session, req.title || req.tool) }),
-      save: () => this.#save(session),
+      save: () => this.#saveSummary(session),
       store: this.store,
     };
     const cfg = this.config.agents?.[session.agent] || {};
@@ -485,6 +485,10 @@ export class Hub extends EventEmitter {
     if (session.state === 'closed') return Promise.resolve({ decision: 'deny', cancelled: true });
     const base = { tool: req.tool, title: clip(req.title || req.tool, 300), kind: req.kind || 'other' };
     const auto = (rule) => { this.event(session, 'permission.auto', { ...base, decision: 'allow', rule }); return Promise.resolve({ decision: 'allow', auto: true }); };
+    const cancel = (rule) => {
+      this.event(session, 'permission.auto', { ...base, decision: 'cancelled', rule });
+      return Promise.resolve({ decision: 'deny', cancelled: true });
+    };
     const { decisions, signal } = req;
     if (signal?.aborted) return Promise.resolve({ decision: 'deny', cancelled: true });
     // Request-specific decisions belong to the adapter, including any session grant.
@@ -493,7 +497,7 @@ export class Hub extends EventEmitter {
         : session.mode === 'edits' && base.kind === 'edit' ? 'mode edits allows file edits'
           : session.allow_tools.includes(req.tool) ? `"${req.tool}" was allowed for this session` : null;
       if (rule) {
-        if (decisions && !decisions.includes('allow')) return Promise.resolve({ decision: 'deny', cancelled: true });
+        if (decisions && !decisions.includes('allow')) return cancel('the agent offered no one-time allowance for this automatic decision');
         return auto(rule);
       }
     }
@@ -501,6 +505,7 @@ export class Hub extends EventEmitter {
       id: newId('perm'), session_id: session.id, agent: session.agent, cwd: req.cwd ?? session.cwd,
       ...base, input: clip(req.input, APPROVAL_INPUT_LIMIT), state: 'pending', created_at: now(),
       ...(decisions && { decisions }),
+      ...(req.decisionScopes && { decision_scopes: req.decisionScopes }),
       ...(req.denyCancels && { deny_cancels: true }),
     };
     return new Promise((resolve) => {
@@ -528,7 +533,10 @@ export class Hub extends EventEmitter {
     perm.state = decision === 'deny' ? 'denied' : 'allowed';
     perm.decision = decision; perm.note = note || null; perm.decided_at = now();
     if (decision === 'allow_session' && !perm.decisions && !session.allow_tools.includes(perm.tool)) session.allow_tools.push(perm.tool);
-    this.event(session, 'permission.resolved', { id, tool: perm.tool, decision, note: perm.note });
+    this.event(session, 'permission.resolved', {
+      id, tool: perm.tool, decision, note: perm.note,
+      ...(perm.decision_scopes?.[decision] && { decision_scope: perm.decision_scopes[decision] }),
+    });
     perm._resolve({ decision, note: perm.note });
     return this.permView(perm);
   }

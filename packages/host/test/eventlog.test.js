@@ -4,7 +4,7 @@
 //   node --test packages/host/test/eventlog.test.js
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Hub } from '../src/hub.js';
@@ -135,6 +135,29 @@ test('an append failure still saves the completed turn for restart', async (t) =
   const restarted = new Hub({ store, adapters: new Map() });
   assert.equal(restarted.view(restarted.must(s.id)).last_turn, 'completed');
   assert.ok(!store.readEvents(s.id).some((e) => e.data.code === 'host_restarted'));
+});
+
+test('a torn append cannot consume the next successfully written event', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'cortex-eventlog-test-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = new Store(root);
+  const hub = new Hub({ store, adapters: new Map([['mock', { id: 'mock', label: 'Mock' }]]) });
+  const s = await hub.createSession({ cwd: root, agent: 'mock' });
+  const session = hub.must(s.id);
+  const append = store.append.bind(store);
+  let tear = true;
+  store.append = (id, event) => {
+    if (!tear) return append(id, event);
+    tear = false;
+    appendFileSync(join(store.sessionDir(id), 'events.jsonl'), JSON.stringify(event).slice(0, 24));
+    throw new Error('partial append');
+  };
+  hub.event(session, 'turn.started', { turn: 1, text: 'hello' });
+  hub.event(session, 'message.completed', { text: 'answer' });
+  hub.event(session, 'turn.completed', { turn: 1 });
+  assert.deepEqual(store.readEvents(s.id).map((event) => [event.seq, event.type]), [
+    [1, 'session.created'], [3, 'message.completed'], [4, 'turn.completed'],
+  ]);
 });
 
 test('restart replays the newer log before saving a summary or assigning recovery sequences', async (t) => {

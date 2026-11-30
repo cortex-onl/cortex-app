@@ -180,9 +180,19 @@ function permBody(p) {
     }
     const rel = p.cwd && path.startsWith(`${p.cwd}/`) ? path.slice(p.cwd.length + 1) : path;
     const reported = Array.isArray(i.reported_paths) && i.reported_paths.filter((target) => typeof target === 'string').join(', ');
+    const locations = Array.isArray(i.acp_locations) ? i.acp_locations : [];
+    const hidden = Object.fromEntries(Object.entries(i).filter(([key]) => ![
+      'path', 'file_path', 'notebook_path', 'diff', 'old_string', 'new_string', 'content', 'edits',
+      'reported_paths', 'acp_diff_paths', 'acp_locations', 'acp_input_incomplete',
+    ].includes(key)));
     return [
+      i.acp_input_incomplete ? h('p', { class: 'note warn', role: 'alert' },
+        'Preview context is incomplete. Cancel unless the visible details are sufficient to review this action.') : null,
       !reported && rel === p.title.replace(/^[^:]+: /, '') ? null : h('p', { class: 'path' }, rel),
       reported ? h('p', { class: 'path' }, `Agent-reported targets: ${reported}`) : null,
+      locations.length ? h('p', { class: 'path' }, `Agent-reported locations: ${locations.map((entry) =>
+        typeof entry === 'string' ? entry : JSON.stringify(entry)).join(', ')}`) : null,
+      Object.keys(hidden).length ? h('pre', null, JSON.stringify(hidden, null, 2)) : null,
       body.length ? h('pre', { class: 'diff' }, body) : null,
     ];
   }
@@ -191,6 +201,7 @@ function permBody(p) {
 }
 function permCard(p, withContext) {
   const can = (decision) => p.decisions?.includes(decision) ?? true;
+  const persistent = p.decision_scopes?.allow_session === 'persistent';
   const what = p.kind === 'edit' ? 'change a file' : p.kind === 'execute' ? 'run a command' : p.kind === 'fetch' ? 'reach the network' : 'do this';
   const isMerge = p.kind === 'merge';
   return h('div', { class: 'card need', 'data-perm': p.id, role: 'group', 'aria-label': `Approval: ${p.title}` },
@@ -199,7 +210,8 @@ function permCard(p, withContext) {
     permBody(p),
     h('div', { class: 'acts' },
       can('allow') && h('button', { class: 'btn primary', onclick: (e) => decide(p.id, 'allow', e.currentTarget, isMerge) }, 'Allow'),
-      !isMerge && can('allow_session') && h('button', { class: 'btn', onclick: (e) => decide(p.id, 'allow_session', e.currentTarget) }, 'Allow for this session'),
+      !isMerge && can('allow_session') && h('button', { class: 'btn', onclick: (e) => decide(p.id, 'allow_session', e.currentTarget) },
+        persistent ? 'Allow persistently' : 'Allow for this session'),
       can('deny') && h('button', { class: 'btn danger', onclick: (e) => decide(p.id, 'deny', e.currentTarget, isMerge) }, 'Deny')));
 }
 
@@ -264,10 +276,11 @@ class Timeline {
       case 'permission.requested': this.endLive(); this.add(permCard(d, false)); break;
       case 'permission.resolved': {
         const card = this.root.querySelector(`[data-perm="${d.id}"]`);
-        if (card) { card.classList.remove('need'); card.querySelector('.acts')?.replaceWith(h('p', null, d.decision === 'deny' ? 'Denied.' : d.decision === 'cancelled' ? `Cancelled. ${d.note || ''}` : d.decision === 'allow_session' ? 'Allowed for this session.' : 'Allowed.')); }
+        if (card) { card.classList.remove('need'); card.querySelector('.acts')?.replaceWith(h('p', null, d.decision === 'deny' ? 'Denied.' : d.decision === 'cancelled' ? `Cancelled. ${d.note || ''}` : d.decision === 'allow_session' && d.decision_scope === 'persistent' ? 'Persistent approval sent to the agent.' : d.decision === 'allow_session' ? 'Allowed for this session.' : 'Allowed.')); }
         break;
       }
-      case 'permission.auto': this.add(h('div', { class: 'note' }, `Allowed without asking: ${d.title} (${d.rule}).`)); break;
+      case 'permission.auto': this.add(h('div', { class: d.decision === 'cancelled' ? 'note warn' : 'note' },
+        d.decision === 'cancelled' ? `Cancelled without asking: ${d.title} (${d.rule}).` : `Allowed without asking: ${d.title} (${d.rule}).`)); break;
       case 'permission.skipped': this.add(h('div', { class: 'note warn', role: 'status' }, `Not asked: ${d.title}. ${d.note}`)); break;
       case 'plan.updated': this.add(h('div', { class: 'card' }, h('h3', null, 'Plan'), d.entries.map((e) => h('p', null, `${e.status === 'completed' ? '✓' : e.status === 'in_progress' ? '→' : '·'} ${e.content}`)))); break;
       case 'checkpoint.created': {

@@ -146,6 +146,26 @@ test('smoke edit proof requires a matching approved edit, the original at decisi
   assert.equal(attempt({ response: false }).ok, false);
   assert.equal(attempt({ events: null }).ok, false);
   assert.equal(attempt({ events: [{ type: 'permission.skipped', data: { kind: 'edit', title: 'greet.py' } }] }).ok, false);
+  assert.equal(attempt({ events: [{ type: 'permission.skipped', data: { kind: 'execute', title: 'command' } }] }).ok, false);
+
+  writeFileSync(greeting, ORIGINAL);
+  const restored = editEvidence(snapshot);
+  writeFileSync(greeting, EXPECTED);
+  writeFileSync(greeting, ORIGINAL);
+  restored.beforeDecision('allow', 'edit');
+  restored.afterDecision('allow', 'edit');
+  writeFileSync(greeting, EXPECTED);
+  assert.equal(restored.result('turn_completed', []).early, true, 'a restored pre-answer edit is still observed');
+
+  writeFileSync(greeting, ORIGINAL);
+  const parentChanged = editEvidence(snapshot);
+  const transient = join(snapshot.root, 'transient.txt');
+  writeFileSync(transient, 'changed\n');
+  rmSync(transient);
+  parentChanged.beforeDecision('allow', 'edit');
+  parentChanged.afterDecision('allow', 'edit');
+  writeFileSync(greeting, EXPECTED);
+  assert.equal(parentChanged.result('turn_completed', []).early, true, 'a parent-directory mutation is observed');
 });
 
 test('smoke initializes Git without caller overrides, template hooks, filters or signing', (t) => {
