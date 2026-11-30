@@ -74,6 +74,7 @@ pre.diff .more { color: var(--ink-muted); }
 .form label { font-size: var(--text-footnote); color: var(--ink-muted); display: flex; flex-direction: column; gap: var(--space-2xs); }
 .form input[type=text], .form textarea, .form select { min-height: var(--hit-touch); padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-md); border: 1px solid var(--border-strong); background: var(--surface); font-size: var(--text-callout); color: var(--ink); }
 .form textarea { min-height: 120px; resize: vertical; }
+.form label[hidden] { display: none; }
 .form label.check { flex-direction: row; align-items: center; gap: var(--space-sm); min-height: var(--hit-touch); color: var(--ink); font-size: var(--text-subheadline); cursor: pointer; }
 .form label.check input { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
 .form .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-sm); }

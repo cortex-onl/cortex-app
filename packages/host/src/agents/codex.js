@@ -1,7 +1,7 @@
 // Codex uses its app server when available. The exec transport also serves Codex on Ollama.
 import { statSync } from 'node:fs';
 import { execFile } from 'node:child_process';
-import { cliVersion, start } from './proc.js';
+import { cliVersion, start, stopChild } from './proc.js';
 import { CodexAppServerRun } from './codex-app-server.js';
 import { onLines, clip, which } from '../util.js';
 
@@ -67,7 +67,7 @@ class CodexRun {
     });
   }
   interrupt() { if (this.proc) { this.cancelled = true; this.proc.kill('SIGINT'); } }
-  close() { if (this.proc) { this.cancelled = true; this.proc.kill(); } }
+  close() { this.cancelled = true; return stopChild(this.proc); }
 }
 
 const approvals = 'Codex runs in its own sandbox: ask is read-only, edits may write inside the folder, full is unrestricted.';
@@ -142,7 +142,7 @@ export const codex = {
       },
       close() {
         cancelled = true;
-        run?.close();
+        return run?.close();
       },
     };
   },

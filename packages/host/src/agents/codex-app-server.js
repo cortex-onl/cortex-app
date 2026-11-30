@@ -1,6 +1,6 @@
 // Codex app-server v2 over newline-delimited JSON-RPC on stdio.
 import { isDeepStrictEqual } from 'node:util';
-import { start } from './proc.js';
+import { start, stopChild } from './proc.js';
 import { commandChoices, commandPermission, filePermission, validChanges, workspaceSnapshot } from './codex-approval.js';
 import { APPROVAL_INPUT_LIMIT, clip, onLines, VERSION } from '../util.js';
 
@@ -341,12 +341,12 @@ export class CodexAppServerRun {
     }
     this.requests.clear();
     this.#finish(err);
-    if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
-    proc.stdin.end();
-    proc.kill();
-    const kill = setTimeout(() => proc.kill('SIGKILL'), 1500);
-    kill.unref();
-    proc.once('close', () => clearTimeout(kill));
+    if (proc) {
+      proc.stdin.end();
+      this.stopping = stopChild(proc);
+      this.stopping?.catch(() => {}); // Disconnects can also originate in event handlers.
+    }
+    return this.stopping;
   }
 
   interrupt() {
@@ -367,6 +367,6 @@ export class CodexAppServerRun {
 
   close() {
     if (this.turn) this.turn.cancelled = true;
-    this.#disconnect(agentError('The Codex session closed.'));
+    return this.#disconnect(agentError('The Codex session closed.'));
   }
 }

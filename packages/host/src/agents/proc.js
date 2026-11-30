@@ -30,6 +30,26 @@ export function start(bin, args, { cwd, env } = {}) {
   return child;
 }
 
+/** Wait for the direct child to exit before a caller removes its working folder. */
+export function stopChild(child, { graceful = false } = {}) {
+  if (!child || child.exitCode !== null || child.signalCode !== null || !child.pid) return;
+  return new Promise((resolve, reject) => {
+    const exited = () => {
+      clearTimeout(kill);
+      clearTimeout(deadline);
+      resolve();
+    };
+    const kill = setTimeout(() => child.kill('SIGKILL'), 1500);
+    const deadline = setTimeout(() => {
+      child.off('exit', exited);
+      reject(new Error('The agent process did not exit.'));
+    }, 5000);
+    child.once('exit', exited);
+    if (graceful) child.stdin.end();
+    else child.kill();
+  });
+}
+
 /** Classify a tool name into the kinds the approval rules understand. */
 export function kindOf(name = '') {
   const n = name.toLowerCase();

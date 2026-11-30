@@ -22,7 +22,7 @@ Cortex starts supported coding CLIs and can use a model server you provide. <!--
 | Start, follow, stop and continue a session | Works <!-- claim:C35 --> |
 | Preview a requested edit or command in the browser or on iPhone | Works <!-- claim:C6 --> |
 | Review changes since the last git commit and see when the patch is incomplete | Works <!-- claim:C7 --> |
-| Race several agents on one task | In `edits` and `full`, each racer gets its own git worktree in a repository with a commit. <!-- claim:C8 --> In `ask`, racers share the folder and use their usual approval rules. <!-- claim:C8 --> |
+| Race several agents on one task | In `edits` and `full`, each racer gets its own worktree when the git repository has a commit and the host worktree directory is outside its checkouts and Git metadata. <!-- claim:C8 --> In `ask`, racers share the folder and use their usual approval rules. <!-- claim:C8 --> |
 | Built-in tool loop for Ollama, LM Studio and OpenAI-compatible model servers | Recorded on Ollama. <!-- claim:C10 --> |
 | Claude Code and Codex | Recorded turns completed. <!-- claim:C11 --> |
 | OpenCode, Grok Build, Cursor Agent and Gemini CLI | ACP adapters included. <!-- claim:C12 --> |

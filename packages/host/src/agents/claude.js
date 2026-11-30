@@ -1,7 +1,7 @@
 // Claude Code, driven through the CLI's own streaming JSON mode on the person's machine under
 // the person's login. One process stays alive for the whole session; approvals arrive as
 // control requests and are answered from whichever surface the person (or an agent) is on.
-import { cliVersion, start, kindOf, titleOf } from './proc.js';
+import { cliVersion, start, stopChild, kindOf, titleOf } from './proc.js';
 import { onLines, clip, newId } from '../util.js';
 
 const MODE = { ask: 'manual', edits: 'acceptEdits', full: 'bypassPermissions' };
@@ -102,7 +102,7 @@ class ClaudeRun {
   }
 
   interrupt() { this.send({ type: 'control_request', request_id: newId('int'), request: { subtype: 'interrupt' } }); }
-  close() { const p = this.proc; if (!p) return; try { p.stdin.end(); } catch { /* closed */ } setTimeout(() => { try { p.kill(); } catch { /* gone */ } }, 1500).unref(); }
+  close() { return stopChild(this.proc, { graceful: true }); }
 }
 
 export const claude = {

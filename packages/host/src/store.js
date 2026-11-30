@@ -48,7 +48,10 @@ export class Store {
   readJson(sessionId, name, fallback) {
     try { return JSON.parse(readFileSync(join(this.sessionDir(sessionId), name), 'utf8')); } catch { return fallback; }
   }
-  writeJson(sessionId, name, value) {
-    writeFileSync(join(this.sessionDir(sessionId), name), JSON.stringify(value), { mode: 0o600 });
+  writeJson(sessionId, name, value, { atomic = false } = {}) {
+    const path = join(this.sessionDir(sessionId), name);
+    const destination = atomic ? path + '.tmp' : path;
+    writeFileSync(destination, JSON.stringify(value), { mode: 0o600 });
+    if (atomic) renameSync(destination, path);
   }
 }

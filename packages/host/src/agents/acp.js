@@ -1,6 +1,6 @@
 // One adapter for every agent that speaks the Agent Client Protocol (JSON-RPC over stdio):
 // Grok Build, Cursor Agent, Gemini CLI, OpenCode, and any other ACP agent named in the config.
-import { cliVersion, start } from './proc.js';
+import { cliVersion, start, stopChild } from './proc.js';
 import { replacementDiff, APPROVAL_INPUT_LIMIT } from './local.js';
 import { onLines, clip, VERSION } from '../util.js';
 
@@ -236,7 +236,7 @@ class AcpRun {
   }
   interrupt() { if (this.sessionId) this.#write({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: this.sessionId } }); }
   #kill() { const p = this.proc; if (p) { try { p.kill(); } catch { /* gone */ } } }
-  close() { this.#kill(); }
+  close() { return stopChild(this.proc); }
 }
 
 export function acpAdapter(def) {

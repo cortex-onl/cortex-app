@@ -340,7 +340,7 @@ function renderSession(id) {
       h('button', { class: 'btn quiet only-phone', 'aria-label': 'Back to sessions', onclick: () => { location.hash = '#/'; } }, '‹ Back'),
       h('h1', null, h('span', { class: 't' }, s?.title || 'Session'), h('span', { class: 'sub' }, s ? `${s.agent_label}${s.model ? ` · ${s.model}` : ''}${s.profile ? ' · ' + s.profile : ''} · ${modeWord(s)} · ${s.cwd}${usageWord(s.usage)}` : id)),
       reviewBtn,
-      h('button', { class: 'btn quiet', onclick: async () => { if (!confirm('Close this session? The agent process stops. The log stays on the host.')) return; const remove = s?.worktree && confirm('Remove the worktree folder? The branch will be kept. Cancel keeps the folder.'); try { await api('DELETE', `/v1/sessions/${id}${remove ? '?worktree=remove' : ''}`); location.hash = '#/'; refresh(); } catch (e) { toast(e); } } }, 'Close')),
+      h('button', { class: 'btn quiet', onclick: () => closeSession(id, s) }, 'Close')),
     h('div', { class: 'scroll' }, timeline, memory, review),
     h('div', { class: 'composer' }, text, send, stopBtn));
   state.timeline?.stop();
@@ -348,8 +348,25 @@ function renderSession(id) {
   busy(s?.state === 'running' || s?.state === 'waiting', Boolean(s?.last_turn || s?.state === 'closed'));
 }
 
+async function closeSession(id, session) {
+  if (!confirm('Close this session? The agent process stops. The log stays on the host.')) return;
+  const remove = session?.worktree && !session.worktree_removed &&
+    confirm('Remove the worktree folder? Cancel keeps the folder.');
+  const path = '/v1/sessions/' + id + (remove ? '?worktree=remove' : '');
+  try {
+    try { await api('DELETE', path); }
+    catch (err) {
+      if (!remove || !['worktree_dirty', 'worktree_has_submodules'].includes(err.code)) throw err;
+      if (!confirm('Discard the local files and changes in this worktree, including ignored files and submodules?')) return;
+      await api('DELETE', path + '&force=true');
+    }
+    location.hash = '#/';
+    refresh();
+  } catch (err) { toast(err); }
+}
+
 function renderNew() {
-  const recent = [...new Set(state.sessions.map((s) => s.cwd))].slice(0, 12);
+  const recent = [...new Set(state.sessions.map((s) => s.worktree?.repo || s.cwd))].slice(0, 12);
   const ready = state.agents.filter((a) => a.runs !== 'test' || a.available);
   const agentNotes = { local: 'Local option', hosted: 'Configured model server', test: 'Scripted test agent' };
   const pick = (a, type) => h('label', { class: 'pick' }, h('input', { type, name: 'agent', value: a.id, disabled: !a.available }), h('b', null, a.label), h('span', null, a.available ? (agentNotes[a.runs] || 'Uses the agent’s own login') : 'Unavailable on this host'));
@@ -403,12 +420,21 @@ function renderNew() {
     profiles = result.profiles; drawProfiles();
   }).catch(() => {});
   const own = h('input', { type: 'checkbox', name: 'worktree' });
-  const ownLabel = h('label', { class: 'check hide' }, own, h('span', null, 'Own worktree'));
+  const ownLabel = h('label', { class: 'check', hidden: true }, own, h('span', null, 'Own worktree'));
   const folderInput = h('input', { type: 'text', name: 'cwd', required: true, placeholder: '/path/to/project', list: 'recent', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', value: recent[0] || '' });
   let probe = 0;
-  const checkFolder = async () => { const current = ++probe; own.checked = false; ownLabel.classList.add('hide'); if (!folderInput.value || raceBox.checked) return; try { const result = await api('GET', `/v1/folders/inspect?cwd=${encodeURIComponent(folderInput.value)}`); if (current === probe && result.git) ownLabel.classList.remove('hide'); } catch { /* folder may not exist yet */ } };
+  const checkFolder = async () => {
+    const current = ++probe;
+    own.checked = false;
+    ownLabel.hidden = true;
+    if (!folderInput.value || raceBox.checked) return;
+    try {
+      const result = await api('GET', '/v1/folders/inspect?cwd=' + encodeURIComponent(folderInput.value));
+      if (current === probe && result.git) ownLabel.hidden = false;
+    } catch { /* the folder or inspection route may be unavailable */ }
+  };
   folderInput.addEventListener('input', checkFolder);
-  raceBox.addEventListener('change', () => { drawAgents(); profileSelections.clear(); drawProfiles(); checkFolder(); });
+  raceBox.addEventListener('change', () => { drawAgents(); profileSelections.clear(); drawProfiles(); return checkFolder(); });
   checkFolder();
   const form = h('form', { class: 'form', onsubmit: async (e) => {
     e.preventDefault();

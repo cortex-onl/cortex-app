@@ -76,7 +76,7 @@ final class AppModel {
     var resting: [Session] { openSessions.filter { !$0.isBusy } }
     var recentFolders: [String] {
         var seen = Set<String>()
-        return sessions.map(\.cwd).filter { seen.insert($0).inserted }.prefix(12).map { $0 }
+        return sessions.map { $0.worktree?.repo ?? $0.cwd }.filter { seen.insert($0).inserted }.prefix(12).map { $0 }
     }
 
     func start() {
@@ -210,9 +210,15 @@ final class AppModel {
         await attempt { client in let _: JSONValue = try await client.send("POST", "/v1/sessions/\(id)/interrupt") }
     }
 
-    func close(_ id: String) async {
-        await attempt { client in let _: JSONValue = try await client.send("DELETE", "/v1/sessions/\(id)") }
+    func close(_ id: String, remove: Bool, force: Bool) async -> Bool {
+        var query: [String: String] = [:]
+        if remove { query["worktree"] = "remove" }
+        if force { query["force"] = "true" }
+        let result: JSONValue? = await attempt {
+            try await $0.send("DELETE", "/v1/sessions/\(id)", query: query)
+        }
         await refresh()
+        return result != nil
     }
 
     func create(racers: [(agent: String, profile: String)], cwd: String, prompt: String, mode: String, model: String?, worktree: Bool) async {

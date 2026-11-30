@@ -111,6 +111,8 @@ struct TurnError: Codable, Hashable {
     let fix: String?
 }
 
+struct SessionWorktree: Codable, Hashable { let repo: String }
+
 struct Session: Codable, Identifiable, Hashable {
     let id: String
     let agent: String
@@ -127,10 +129,12 @@ struct Session: Codable, Identifiable, Hashable {
     let lastTurn: String?
     let lastError: TurnError?
     let raceId: String?
+    let worktree: SessionWorktree?
+    let worktreeRemoved: Bool?
     enum CodingKeys: String, CodingKey {
-        case id, agent, cwd, model, mode, title, state, seq, usage
+        case id, agent, cwd, model, mode, title, state, seq, usage, worktree
         case agentLabel = "agent_label", updatedAt = "updated_at", lastMessage = "last_message"
-        case lastTurn = "last_turn", lastError = "last_error", raceId = "race_id"
+        case lastTurn = "last_turn", lastError = "last_error", raceId = "race_id", worktreeRemoved = "worktree_removed"
     }
 
     var folder: String { cwd.split(separator: "/").last.map(String.init) ?? "/" }

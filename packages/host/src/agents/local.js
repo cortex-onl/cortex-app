@@ -4,6 +4,7 @@
 import { closeSync, constants, fstatSync, openSync, readSync, readFileSync, writeFileSync, readdirSync, statSync, lstatSync, realpathSync, mkdirSync } from 'node:fs';
 import { resolve, relative, isAbsolute, dirname, basename, join, sep } from 'node:path';
 import { spawn } from 'node:child_process';
+import { stopChild } from './proc.js';
 import { APPROVAL_INPUT_LIMIT, clip } from '../util.js';
 
 export const LOCAL_PROVIDERS = [
@@ -234,14 +235,14 @@ class LocalRun {
       let out = '';
       const add = (c) => { if (out.length < 64000) out += c; };
       child.stdout.on('data', add); child.stderr.on('data', add);
-      const timer = setTimeout(() => { out += `\n[stopped after ${timeout / 1000} seconds]`; child.kill(); }, timeout);
+      const timer = setTimeout(() => { out += `\n[stopped after ${timeout / 1000} seconds]`; child.kill('SIGKILL'); child.stdout.destroy(); child.stderr.destroy(); }, timeout);
       child.on('error', (err) => { clearTimeout(timer); done(`Error: ${err.message}`); });
-      child.on('exit', (code) => { clearTimeout(timer); this.child = null; done(`${out}${code ? `\n[exit code ${code}]` : ''}`.trim() || '(no output)'); });
+      child.on('close', (code) => { clearTimeout(timer); this.child = null; done(`${out}${code ? `\n[exit code ${code}]` : ''}`.trim() || '(no output)'); });
     });
   }
 
   interrupt() { this.abort?.abort(); this.child?.kill(); }
-  close() { this.interrupt(); }
+  close() { this.abort?.abort(); return stopChild(this.child); }
 }
 
 export function localAdapter(def) {

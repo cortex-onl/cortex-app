@@ -332,11 +332,11 @@
          "worktree": {
           "type": "boolean",
           "default": false,
-          "description": "Create a separate git worktree for this session."
+          "description": "Create a worktree from HEAD when the host worktree directory is outside the repository’s checkouts and Git metadata."
          },
          "branch": {
           "type": "string",
-          "description": "New branch name for the worktree; defaults to cortex/<session-id>."
+          "description": "New branch name for the worktree. Defaults to cortex/<session-id>."
          }
         },
         "required": [
@@ -514,7 +514,7 @@
       "name": "worktree",
       "in": "query",
       "required": false,
-      "description": "Keep or remove the session worktree; the branch is kept.",
+      "description": "Keep the session worktree, or remove it when unused and on a branch.",
       "schema": {
        "type": "string",
        "enum": [
@@ -528,7 +528,7 @@
       "name": "force",
       "in": "query",
       "required": false,
-      "description": "Remove a dirty worktree.",
+      "description": "Allow removal with local changes, ignored files or populated submodule folders.",
       "schema": {
        "type": "boolean",
        "default": false
@@ -1554,7 +1554,7 @@
   "/v1/races": {
    "post": {
     "operationId": "races.create",
-    "summary": "Give the same prompt to two or more agents at once and compare. In edits and full, each racer gets its own worktree in a git repository with a commit. In ask, racers share the folder and use their usual approval rules.",
+    "summary": "Give the same prompt to two or more agents at once and compare. In edits and full, each racer gets its own worktree when the git repository has a commit and the host worktree directory is outside its checkouts and Git metadata. In ask, racers share the folder and use their usual approval rules.",
     "parameters": [],
     "security": [
      {

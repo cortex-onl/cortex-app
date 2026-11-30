@@ -1,13 +1,12 @@
 // The hub owns sessions, turns, approvals and the event log. Every surface (HTTP, the browser,
 // the phone, the CLI, MCP) goes through these methods, so they cannot disagree.
 import { EventEmitter } from 'node:events';
-import { realpathSync, statSync } from 'node:fs';
-import { resolve as resolvePath, basename, join } from 'node:path';
+import { basename, join } from 'node:path';
 import * as worktrees from './worktrees.js';
 import { ApiError, APPROVAL_INPUT_LIMIT, newId, now, clip } from './util.js';
 import { Checkpoints } from './checkpoints.js';
 import { Profiles } from './profiles.js';
-import { bindWorkspace } from './checkpoint-workspace.js';
+import { bindWorkspace, overlaps } from './checkpoint-workspace.js';
 
 export const MODES = ['ask', 'edits', 'full'];
 const short = (session, title) => String(title ?? '').replaceAll(`${session.cwd}/`, '');
@@ -43,12 +42,26 @@ export class Hub extends EventEmitter {
     this.store = store; this.adapters = adapters; this.config = config;
     this.sessions = new Map(); this.runs = new Map(); this.permissions = new Map();
     this.profiles = new Profiles(store.dir, adapters, this.sessions);
+    this.closing = new Set();
+    this.removing = new Map();
+    this.preparing = new Set();
     this.checkpoints = new Checkpoints(store.dir, config.checkpoints, (...args) => this.event(...args));
     this.races = new Map(Object.entries(store.readJson('..', 'races.json', {})));
+    const recovery = [];
     for (const s of store.loadSessions()) {
       this.sessions.set(s.id, s);
       this.checkpoints.register(s);
-      if (s.state === 'running' || s.state === 'waiting') {
+      const interruptedRace = s.race_id && !this.races.has(s.race_id);
+      if (interruptedRace) {
+        s.race_id = null;
+        s.state = 'closed';
+      }
+      if (s.worktree_intent) {
+        s.state = 'closed';
+        recovery.push(this.#recoverWorktree(s));
+      } else if (interruptedRace) {
+        try { this.#save(s); } catch { /* The interrupted race can be reconciled on the next restart. */ }
+      } else if (s.state === 'running' || s.state === 'waiting') {
         this.event(s, 'checkpoint.skipped', { turn: s.turns, reason: 'The host restarted before the end checkpoint.' });
         this.event(s, 'turn.failed', {
           turn: s.turns, code: 'host_restarted',
@@ -56,6 +69,7 @@ export class Hub extends EventEmitter {
         });
       }
     }
+    this.worktreesReady = Promise.all(recovery);
   }
 
   // ---- reading -------------------------------------------------------------------------------
@@ -65,7 +79,8 @@ export class Hub extends EventEmitter {
     return s;
   }
   view(s) {
-    const { native, allow_tools, checkpoint_workspace, ...pub } = s;
+    const { native, allow_tools, checkpoint_workspace, worktree_identity, worktree_intent, worktree_kept_branch, ...pub } = s;
+    if (s.race_id) delete pub.worktree;
     for (const k of Object.keys(pub)) if (k.startsWith('_')) delete pub[k];
     pub.pending_permissions = this.pending(s.id).length;
     return pub;
@@ -135,14 +150,34 @@ export class Hub extends EventEmitter {
 
   // ---- sessions and turns --------------------------------------------------------------------
   async createSession(input, parent) {
+    return this.profiles.duringCreate([input], async () => {
+      const session = await this.#prepareSession(input, undefined, parent);
+      this.#folderAvailable(session.cwd);
+      this.#publishSession(session);
+      if (input.prompt) this.prompt(session.id, input.prompt);
+      return this.view(session);
+    });
+  }
+
+  #folderAvailable(cwd, overlap = false) {
+    for (const path of this.removing.values()) {
+      if (worktrees.inside(path, cwd) || (overlap && worktrees.inside(cwd, path))) {
+        throw new ApiError(409, 'worktree_in_use', 'A worktree in this folder is being removed.',
+          'Wait for removal to finish or choose a different folder.', 'cwd');
+      }
+    }
+  }
+
+  async #prepareSession(input, raceTree, parent) {
     const adapter = this.adapters.get(input.agent);
     if (!adapter) {
       throw new ApiError(404, 'unknown_agent', `No agent named "${input.agent}".`,
         `Call agents.list and use one of its ids: ${[...this.adapters.keys()].join(', ')}.`, 'agent');
     }
     let cwd;
-    try { cwd = realpathSync(resolvePath(input.cwd)); if (!statSync(cwd).isDirectory()) throw new Error('not a folder'); }
+    try { cwd = worktrees.folder(input.cwd); }
     catch { throw new ApiError(400, 'bad_cwd', `"${input.cwd}" is not a folder on this machine.`, 'Send "cwd" as an absolute path to an existing folder.', 'cwd'); }
+    this.#folderAvailable(cwd);
     const session = {
       id: newId('ses'), agent: adapter.id, agent_label: adapter.label, cwd,
       model: input.model || null, mode: input.mode || 'ask',
@@ -154,19 +189,91 @@ export class Hub extends EventEmitter {
       ...(input.profile === undefined ? {} : { profile: input.profile }),
       ...(parent && { parent }),
     };
-    return this.profiles.duringCreate([session], async () => {
-      if (input.worktree) {
-        session.worktree = await worktrees.create(cwd, join(this.store.dir, 'worktrees', session.id), input.branch || `cortex/${session.id}`);
-        session.cwd = session.worktree.path;
-      }
+    if (input.worktree || raceTree) {
+      const preparing = { cwd };
+      this.preparing.add(preparing);
+      try {
+        await this.worktreesReady;
+        const name = raceTree?.name || session.id;
+        const branch = raceTree?.branch || input.branch || `cortex/${session.id}`;
+        const tree = await worktrees.prepare(cwd, this.store.dir, name, branch);
+        session.worktree_intent = { action: 'create', tree };
+        this.#saveWorktreeIntent(session, 'worktree_create_failed');
+        const intent = session.worktree_intent;
+        try {
+          const created = await worktrees.create(tree, (registered) => {
+            intent.tree = registered;
+            this.#saveWorktreeIntent(session, 'worktree_create_failed');
+          });
+          Object.assign(session, worktrees.record(created));
+          session.cwd = tree.path;
+          session.checkpoint_workspace = bindWorkspace(session);
+          delete session.worktree_intent;
+          this.#saveWorktreeIntent(session, 'worktree_create_failed');
+        } catch (err) {
+          session.worktree_intent = intent;
+          session.state = 'closed';
+          session.race_id = null;
+          await this.#recoverWorktree(session, { settled: true });
+          if (session.worktree || session.worktree_intent) this.sessions.set(session.id, session);
+          throw err;
+        }
+      } finally { this.preparing.delete(preparing); }
+    } else {
       session.checkpoint_workspace = bindWorkspace(session);
-      this.sessions.set(session.id, session);
+      if (input.race_id) this.#save(session);
+    }
+    return session;
+  }
+
+  #publishSession(session) {
+    if (!session.race_id && !session.worktree) this.#save(session);
+    this.sessions.set(session.id, session);
+    this.event(session, 'session.created', { agent: session.agent, cwd: session.cwd, model: session.model, mode: session.mode,
+      ...(session.profile === undefined ? {} : { profile: session.profile }) });
+  }
+
+  #saveWorktreeIntent(session, code) {
+    try { this.#save(session); }
+    catch {
+      throw new ApiError(409, code, 'The host could not save the worktree state.',
+        'Check the host data directory and try again.', 'worktree');
+    }
+  }
+
+  async #recoverWorktree(session, { settled = false } = {}) {
+    const { action, tree, branch } = session.worktree_intent;
+    try {
+      const current = await worktrees.recover(tree);
+      if (action === 'create') {
+        if (current.entry && !tree.pathId && (current.entry.branch !== tree.branch || current.entry.head !== tree.base)) {
+          throw new Error('unexpected registration');
+        }
+        if (current.tree) {
+          Object.assign(session, worktrees.record(current.tree));
+          session.cwd = tree.path;
+        } else if (current.entry) {
+          Object.assign(session, worktrees.record(tree));
+          session.cwd = tree.path;
+        } else if (!settled) {
+          // A Git child may finish after a host restart. Keep its intent available for a retry.
+          this.#save(session);
+          return;
+        }
+      } else {
+        if (!current.missing || current.entry) {
+          this.#save(session);
+          return;
+        }
+        session.worktree_removed = true;
+        session.worktree_kept_branch = branch;
+      }
+      delete session.worktree_intent;
       this.#save(session);
-      this.event(session, 'session.created', { agent: session.agent, cwd: session.cwd, model: session.model, mode: session.mode,
-        ...(session.profile === undefined ? {} : { profile: session.profile }) });
-      if (input.prompt) this.prompt(session.id, input.prompt);
-      return this.view(session);
-    });
+    } catch {
+      session.worktree_intent = { action, tree, branch };
+      process.stderr.write(`cortex-host: could not reconcile the worktree for session ${session.id}\n`);
+    }
   }
 
   #run(session) {
@@ -190,6 +297,7 @@ export class Hub extends EventEmitter {
 
   prompt(id, text) {
     const session = this.must(id);
+    if (this.closing.has(id)) throw this.#closingError();
     if (session.state === 'closed') throw new ApiError(409, 'session_closed', 'This session is closed.', 'Start a new one with sessions.create.');
     this.checkpoints.assertAvailable(session);
     if (session.state !== 'idle') {
@@ -242,35 +350,101 @@ export class Hub extends EventEmitter {
     return { session_id: id, interrupted: true };
   }
 
+  #closingError() {
+    return new ApiError(409, 'session_closing', 'This session is closing.',
+      'Wait for the close operation to finish.', 'id');
+  }
+
+  #checkRemoval(session) {
+    const path = session.worktree.path;
+    if ([...this.checkpoints.active.keys()].some((other) => overlaps(session, other))) {
+      throw new ApiError(409, 'worktree_busy', 'A turn or restore is still using the worktree.',
+        'Wait for it to finish or interrupt the turn before removing the worktree.', 'worktree');
+    }
+    if ([...this.sessions.values()].some((s) => s !== session && (s.state !== 'closed' || s._stopPending) && worktrees.inside(path, s.cwd)) ||
+        [...this.preparing].some((s) => worktrees.inside(path, s.cwd))) {
+      throw new ApiError(409, 'worktree_in_use', 'Another session is using the worktree.',
+        'Close the other session or keep the worktree.', 'worktree');
+    }
+  }
+
+  restore(id, turn, at) {
+    const session = this.must(id);
+    this.#folderAvailable(session.cwd, true);
+    return this.checkpoints.restore(session, turn, at);
+  }
+
+  #stopSession(session) {
+    this.#cancelPermissions(session, 'The session was closed.');
+    const run = this.runs.get(session.id);
+    if (run) {
+      this.runs.delete(session.id);
+      session._stopPending = true;
+      session._stopping = Promise.resolve().then(() => run.close()).then(() => { session._stopPending = false; });
+      session._stopping.catch(() => {}); // A keep closes the log without waiting for the adapter.
+    }
+    if (session.state !== 'closed') this.event(session, 'session.closed', {});
+  }
+
   async close(id, { worktree = 'keep', force = false } = {}) {
     const session = this.must(id);
-    const remove = worktree === 'remove' && session.worktree && !session.worktree_removed;
-    const release = remove ? this.checkpoints.reserveRemoval(session) : null;
+    if (this.closing.has(id)) throw this.#closingError();
+    this.closing.add(id);
+    let release;
     try {
-      if (remove && !force && await worktrees.dirty(session.worktree))
-        throw new ApiError(409, 'worktree_dirty', 'The worktree has uncommitted changes.', 'Commit the changes, keep the worktree, or set force to true.', 'worktree');
-      this.#cancelPermissions(session, 'The session was closed.');
-      const run = this.runs.get(id);
-      if (run) { try { run.close(); } catch { /* already gone */ } this.runs.delete(id); }
+      await this.worktreesReady;
+      if (session.worktree_intent) await this.#recoverWorktree(session);
+      const saved = !session.race_id && session.worktree;
+      const remove = worktree === 'remove' && saved && !session.worktree_removed;
+      let branch;
       if (remove) {
-        await worktrees.remove(session.worktree, force);
+        release = this.checkpoints.reserveRemoval(session);
+        this.#checkRemoval(session);
+        this.removing.set(id, saved.path);
+        const tree = await worktrees.reattach({ ...saved, ...session.worktree_identity }, this.store.dir, id);
+        const plan = await worktrees.planRemoval(tree, force);
+        session.worktree_intent = { action: 'remove', ...plan };
+        this.#saveWorktreeIntent(session, 'worktree_remove_failed');
+        this.#stopSession(session);
+        try { await session._stopping; }
+        catch {
+          throw new ApiError(409, 'worktree_remove_failed', 'The agent could not be confirmed stopped.',
+            'Keep the worktree until the agent has stopped, then restart the host and retry.', 'worktree');
+        }
+        branch = await worktrees.remove(plan.tree, force, plan.branch);
         session.worktree_removed = true;
+        session.worktree_kept_branch = branch || plan.branch;
+        delete session.worktree_intent;
+        this.#saveWorktreeIntent(session, 'worktree_remove_failed');
+      } else {
+        this.#stopSession(session);
+        if (saved) {
+          try {
+            const tree = await worktrees.reattach({ ...saved, ...session.worktree_identity, branch: session.worktree_kept_branch || saved.branch }, this.store.dir, id);
+            branch = await worktrees.keptBranch(tree);
+          } catch { /* A keep can still close a session whose repository moved. */ }
+        }
       }
-      if (session.state !== 'closed') this.event(session, 'session.closed', {});
-      else this.#save(session);
-      return { ...this.view(session), ...(session.worktree ? { branch_kept: session.worktree.branch } : {}) };
-    } finally { release?.(); }
+      return { ...this.view(session), ...(branch ? { branch_kept: branch } : {}) };
+    } finally {
+      release?.();
+      this.removing.delete(id);
+      this.closing.delete(id);
+    }
   }
 
   shutdown() {
     this.emit('shutdown');
-    for (const run of this.runs.values()) { try { run.close(); } catch { /* already gone */ } }
+    for (const run of this.runs.values()) {
+      try { Promise.resolve(run.close()).catch(() => {}); } catch { /* already gone */ }
+    }
     this.runs.clear();
   }
 
   // ---- approvals -----------------------------------------------------------------------------
   /** Called by an adapter when its agent wants to do something. Resolves to { decision, note }. */
   requestPermission(session, req) {
+    if (session.state === 'closed') return Promise.resolve({ decision: 'deny', cancelled: true });
     const base = { tool: req.tool, title: clip(req.title || req.tool, 300), kind: req.kind || 'other' };
     const auto = (rule) => { this.event(session, 'permission.auto', { ...base, decision: 'allow', rule }); return Promise.resolve({ decision: 'allow', auto: true }); };
     const { decisions, signal } = req;
@@ -360,7 +534,7 @@ export class Hub extends EventEmitter {
       throw new ApiError(400, 'bad_field', 'A race needs at least two agents.', 'Send "agents" as a list such as ["claude", "codex", "ollama:qwen3.8:27b"].', 'agents');
     }
     let root;
-    try { root = realpathSync(resolvePath(cwd)); } catch { throw new ApiError(400, 'bad_cwd', `"${cwd}" is not a folder on this machine.`, 'Send "cwd" as an absolute path to an existing folder.', 'cwd'); }
+    try { root = worktrees.folder(cwd); } catch { throw new ApiError(400, 'bad_cwd', `"${cwd}" is not a folder on this machine.`, 'Send "cwd" as an absolute path to an existing folder.', 'cwd'); }
     const specs = agents.map(racerSpec);
     for (const spec of specs) {
       if (!this.adapters.get(spec.agent)) throw new ApiError(404, 'unknown_agent', `No agent named "${spec.agent}".`, `Use ids from agents.list: ${[...this.adapters.keys()].join(', ')}.`, 'agents');
@@ -369,24 +543,42 @@ export class Hub extends EventEmitter {
   }
 
   async #startRace({ prompt, root, mode, specs }) {
-    const isGit = (await worktrees.inspect(root)).git;
-    if (!isGit && mode !== 'ask') {
+    if (mode !== 'ask' && !(await worktrees.inspect(root, { bare: true })).git) {
       throw new ApiError(409, 'race_needs_git', 'A race in edits or full needs a git repository for its worktrees.',
         'Run the race in "ask" to share the folder, or use a git repository with a commit.', 'cwd');
     }
     const race = { id: newId('race'), prompt, cwd: root, mode, created_at: now(), session_ids: [], worktrees: [] };
-    for (const [i, spec] of specs.entries()) {
-      let dir = root;
-      if (isGit && mode !== 'ask') {
-        dir = join(this.store.dir, 'worktrees', race.id, `${i + 1}-${spec.agent}`);
-        dir = (await worktrees.create(root, dir, `cortex/${race.id}-${i + 1}-${spec.agent}`)).path;
-        race.worktrees.push(dir);
+    const members = [];
+    try {
+      for (const [i, spec] of specs.entries()) {
+        const raceTree = mode === 'ask' ? undefined : {
+          name: join(race.id, `${i + 1}-${spec.agent}`), branch: `cortex/${race.id}-${i + 1}-${spec.agent}`,
+        };
+        const session = await this.#prepareSession({ ...spec, cwd: root, mode, race_id: race.id,
+          title: `${spec.agent}${spec.model ? ` (${spec.model})` : ''}: ${brief(prompt, 48)}` }, raceTree);
+        members.push(session);
+        race.session_ids.push(session.id);
+        if (raceTree) race.worktrees.push(session.cwd);
       }
-      const s = await this.createSession({ ...spec, cwd: dir, mode, prompt, race_id: race.id, title: `${spec.agent}${spec.model ? ` (${spec.model})` : ''}: ${brief(prompt, 48)}` });
-      race.session_ids.push(s.id);
+      for (const session of members) {
+        this.#folderAvailable(session.cwd);
+        try { if (worktrees.folder(session.cwd) === session.cwd) continue; }
+        catch { /* The folder disappeared during setup. */ }
+        throw new ApiError(409, 'worktree_changed', 'A race folder moved during setup.', 'Choose the folder again.', 'cwd');
+      }
+      this.store.writeJson('..', 'races.json', { ...Object.fromEntries(this.races), [race.id]: race }, { atomic: true });
+    } catch (err) {
+      for (const session of members) {
+        session.race_id = null;
+        this.#publishSession(session);
+        this.#stopSession(session);
+      }
+      throw err;
     }
     this.races.set(race.id, race);
-    this.store.writeJson('..', 'races.json', Object.fromEntries(this.races));
+    for (const session of members) this.sessions.set(session.id, session);
+    for (const session of members) this.#publishSession(session);
+    for (const session of members) this.prompt(session.id, prompt);
     return this.raceView(race);
   }
   raceView(race) {

@@ -169,6 +169,7 @@ struct SessionView: View {
     @State private var draft = ""
     @State private var sending = false
     @State private var confirmClose = false
+    @State private var confirmDiscard = false
     @State private var confirmRestore = false
     @State private var restoreConfirmation = CheckpointRestoreConfirmation()
     @State private var restoring = false
@@ -233,8 +234,19 @@ struct SessionView: View {
             }
         }
         .confirmationDialog("Close this session? The agent process stops. The log stays on the host.", isPresented: $confirmClose, titleVisibility: .visible) {
-            Button("Close session", role: .destructive) { Task { await model.close(id); model.path = [] } }
+            if let session, session.worktree != nil, session.worktreeRemoved != true {
+                Button("Close and keep worktree") { close() }
+                Button("Close and remove worktree", role: .destructive) { close(remove: true) }
+            } else {
+                Button("Close session", role: .destructive) { close() }
+            }
             Button("Keep it open", role: .cancel) {}
+        }
+        .confirmationDialog("Discard local files and changes in this worktree?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("Discard and remove worktree", role: .destructive) { close(remove: true, force: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This also removes ignored files and populated submodule folders.")
         }
         .confirmationDialog("Restore files to before this turn?", isPresented: $confirmRestore, titleVisibility: .visible, presenting: restoreConfirmation.pending) { _ in
             Button("Restore files", role: .destructive) {
@@ -275,6 +287,18 @@ struct SessionView: View {
                 memoryProposal = proposal
             }
             proposingMemory = false
+        }
+    }
+
+    private func close(remove: Bool = false, force: Bool = false) {
+        Task {
+            if await model.close(id, remove: remove, force: force) {
+                model.path = []
+            } else if remove && !force, let code = model.failure?.code,
+                      code == "worktree_dirty" || code == "worktree_has_submodules" {
+                model.failure = nil
+                confirmDiscard = true
+            }
         }
     }
 
@@ -511,9 +535,9 @@ struct NewSessionView: View {
         .task(id: cwd) {
             worktree = false
             folderIsGit = false
-            guard !cwd.isEmpty else { return }
+            guard !cwd.isEmpty, let client = model.client else { return }
             let folder = cwd
-            let result: FolderInspection? = await model.attempt { try await $0.send("GET", "/v1/folders/inspect", query: ["cwd": folder]) }
+            let result: FolderInspection? = try? await client.send("GET", "/v1/folders/inspect", query: ["cwd": folder])
             if !Task.isCancelled && cwd == folder { folderIsGit = result?.git ?? false }
         }
         .task {
