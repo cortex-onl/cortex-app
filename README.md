@@ -117,6 +117,12 @@ Open Cortex as an installed web app in a secure context on a browser that suppor
 
 The host accepts browser push endpoints from Apple, Google, Mozilla and Microsoft by default. <!-- claim:C172 --> The host administrator can add exact URLs in `push.extra_endpoints` in `config.json` and set the VAPID contact with `push.subject`. <!-- claim:C172 --> The host does not contact push services until a device is subscribed. <!-- claim:C170 --> The authenticated `push.test` operation sends an encrypted test notification to the paired device’s own subscriptions. <!-- claim:C172 --> The owner token can test all active subscriptions. <!-- claim:C172 -->
 
+## Android
+
+Open your Cortex host over HTTPS in Chrome on Android, then use Chrome’s install option to open Cortex as a standalone web app. <!-- claim:C150 --> To receive approval notifications, open the installed app and follow the [notification setup](#notifications). <!-- claim:C171 -->
+
+The native Android source and its pairing and event decoding tests are in `apps/android`. <!-- claim:C151 --> Its screens cover sessions, events, approvals and changes. <!-- claim:C151 --> Open the host’s phone pairing link from a QR scanner that supports app links, or paste it into Cortex. <!-- claim:C151 --> The client encrypts the device token with an Android Keystore key before saving it. <!-- claim:C151 -->
+
 ## The iPhone app
 
 The SwiftUI app and its tests are in `apps/ios`. <!-- claim:C15 --> It targets iOS 17 or newer. <!-- claim:C15 --> To build it, run `xcodegen generate` in `apps/ios` and build the `Cortex` scheme. <!-- claim:C15 -->
@@ -158,7 +164,7 @@ The default scopes let the device view sessions and answer approvals. <!-- claim
 
 ## Current limits
 
-The source is unreleased. <!-- claim:C17 --> There is no packaged install, Android or desktop app. <!-- claim:C17 -->
+The source checkout is the current distribution. <!-- claim:C17 --> There is no packaged install or desktop app, and the Android app is source that has not been built here yet. <!-- claim:C17 -->
 
 [Read the scorecard](docs/SUPERIORITY.md).
 
@@ -169,6 +175,7 @@ packages/host/src       operations, sessions, approvals, agent adapters
 packages/host/web       browser app
 packages/host/test      host test suite
 apps/ios                iPhone app and tests
+apps/android            Android app source and tests
 scripts/shots.mjs       screenshots through headless Chrome
 scripts/build-site.mjs  generated site files and publish guard
 site/                   public site and replay

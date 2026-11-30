@@ -30,7 +30,8 @@ Cortex starts supported coding CLIs and can use a model server you provide. <!--
 | An agent driving the host over HTTP, MCP or the command line | Works <!-- claim:C14 --> |
 | iPhone app | SwiftUI source and tests included. <!-- claim:C15 --> |
 | Notifications while the phone sleeps | Unavailable <!-- claim:C16 --> |
-| Public install, Android app, desktop app | Unavailable <!-- claim:C17 --> |
+| Android | Installable web app <!-- claim:C150 --> Native app source and tests included. <!-- claim:C151 --> |
+| Public package or desktop app | Unavailable <!-- claim:C17 --> |
 
 ## Built for agents as much as for people
 

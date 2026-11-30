@@ -503,8 +503,6 @@ async function boot(message) {
     else if (e.key === 'Escape') location.hash = '#/';
   });
   if (!window.CORTEX_DEMO) {
-    const worker = navigator.serviceWorker?.register('/sw.js', { type: 'module' });
-    worker?.catch(() => {});
     import('./push-settings.js').then(({ pushSettings }) => {
       const token = state.token;
       notificationSettings = pushSettings({
@@ -542,4 +540,9 @@ addEventListener('hashchange', () => {
 addEventListener('storage', (event) => {
   if (!window.CORTEX_DEMO && event.key === 'cortex.token' && event.newValue !== state.token) location.reload();
 });
+// Register the installable shell even on the connect screen. The replay uses this script too.
+const worker = !window.CORTEX_DEMO && window.isSecureContext
+  ? navigator.serviceWorker?.register('/sw.js', { type: 'module' })
+  : undefined;
+worker?.catch(() => {});
 open();

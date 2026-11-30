@@ -35,7 +35,7 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 | # | Row | Cortex | T3 Code | What closes it |
 |---|---|---|---|---|
 | 14 | iPhone app people can install | SwiftUI source and tests. Simulator screenshots in this repository. | In the App Store | App icon, export-compliance answer, App Store record, TestFlight, review |
-| 15 | Android | None | Google Play | A second client on the same operations |
+| 15 | Android | Installable web app and native Kotlin/Compose source with pairing and event decoding tests. Native build and tests await Android toolchain verification. | Google Play | Google Play listing is the owner’s decision. |
 | 16 | Desktop app and installers | A Node program and a browser tab that can be installed as a web app | macOS, Windows, Linux apps; brew, winget, scoop and others | A packaged binary and one install command |
 | 19 | Reach from outside the house | Bring your own private network | A managed tunnel, a Tailscale guide, managed SSH hosts | A guide first, then a built-in peer-to-peer path |
 | 21 | Pull requests | None | Commit, push, open and review pull requests in the app | Operations for commit, push, open; a review screen |
