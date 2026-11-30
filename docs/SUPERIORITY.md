@@ -25,7 +25,7 @@ Image attachments, text-to-speech, split views, and large-history performance on
 | 6 | Race | Same task to several agents at once, a local model included, compared side by side | Not found in the docs we read | Test "a race gives the same task to several agents"; `docs/shots/web-desktop-race.png` |
 | 7 | Weight | Zero runtime dependencies. The host used 67 MB and 82 MB of memory on our test machine with 15 and 6 stored sessions | Users report several GB under heavy use (issues #42557, #38239 in its tracker). That is a different load, so this is not a like-for-like benchmark | `ps -o rss= -p <pid>` on a running host |
 | 8 | Log you can read | The host stores session metadata and the event log as plain text in `session.json` and `events.jsonl`. | Event-sourced store in a database (`docs/internals/01_architecture.md`) | Test "a session runs a turn" reads the files directly |
-| 32 | Race, then merge | Prepare a Git branch with one worktree racer’s changes or files from several, then approve applying the branch to the checkout. | Frontier. No leader identified in this scorecard. | `node --test packages/host/test/merge.test.js` |
+| 32 | Race, then merge | Prepare a Git branch from bounded worktree racer snapshots, then approve its pinned patch and checkout before applying it. | Frontier. No leader identified in this scorecard. | `node --test packages/host/test/merge.test.js` |
 
 ## Level
 

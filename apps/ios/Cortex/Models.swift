@@ -295,8 +295,9 @@ struct PatchLine: Identifiable, Equatable {
     let text: String
 
     static func parse(_ patch: String) -> [PatchLine] {
-        let skipped = ["diff ", "index ", "--- ", "+++ ", "new file", "deleted file", "old mode", "new mode", "similarity", "\\ No newline"]
+        let skipped = ["index ", "similarity"]
         var out: [PatchLine] = []
+        var inHunk = false
         guard !patch.isEmpty else { return out }
         var body = patch
         if body.hasSuffix("\n") { body.removeLast() }
@@ -306,12 +307,16 @@ struct PatchLine: Identifiable, Equatable {
             if line.hasPrefix("diff --git a/"), let split = line.range(of: " b/", options: .backwards) {
                 kind = .file
                 text = String(line[split.upperBound...])
+                inHunk = false
             } else if skipped.contains(where: line.hasPrefix) {
+                continue
+            } else if !inHunk && (line.hasPrefix("--- ") || line.hasPrefix("+++ ")) {
                 continue
             } else if line.hasPrefix("@@") { kind = .hunk }
             else if line.hasPrefix("+") { kind = .added }
             else if line.hasPrefix("-") { kind = .removed }
             else { kind = .context }
+            if line.hasPrefix("@@") { inHunk = true }
             out.append(PatchLine(id: out.count, kind: kind, text: text.isEmpty ? " " : text))
         }
         return out

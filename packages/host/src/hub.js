@@ -588,14 +588,16 @@ export class Hub extends EventEmitter {
     return this.permView(perm);
   }
 
-  requestRaceMerge(race, { branch, sha, files }, target, apply) {
+  requestRaceMerge(race, { branch, sha, files }, target, patch, apply) {
     const perm = {
       id: newId('perm'), race_id: race.id, session_id: race.id, agent: 'Cortex', cwd: target.cwd,
       tool: 'races.apply', kind: 'merge', title: clip(`Apply ${branch} into ${target.branch}: ${files.join(', ')}`, 300),
-      input: { branch, sha, files, target: target.branch, target_sha: target.sha },
+      input: { branch, sha, files, checkout: target.cwd, target: target.branch, target_sha: target.sha, patch },
+      decisions: ['allow', 'deny'],
       state: 'pending', created_at: now(), _apply: apply,
     };
     this.permissions.set(perm.id, perm);
+    race.merge.permission = this.permView(perm);
     this.raceEvent(race, 'permission.requested', this.permView(perm));
     return this.permView(perm);
   }
@@ -616,6 +618,7 @@ export class Hub extends EventEmitter {
     } finally {
       delete perm._apply;
       perm.decided_at = now();
+      if (race.merge?.permission?.id === perm.id) delete race.merge.permission;
       this.raceEvent(race, 'permission.resolved', {
         id: perm.id, tool: perm.tool, decision: perm.state === 'failed' ? 'failed' : perm.decision, note: perm.note,
       });

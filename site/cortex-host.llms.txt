@@ -287,7 +287,7 @@ Required scope: `read`.
 
 ### races.compare
 
-`GET /v1/races/{id}/compare` Compare each racer worktree with the race base and list the files each pair changed in common.
+`GET /v1/races/{id}/compare` Compare one bounded racer snapshot at a time with the race base and list the files each pair changed in common. Non-UTF-8 text patches are refused by name.
 Required scope: `read`.
 - `id` (string, required, in the path): The race id.
 
@@ -301,7 +301,7 @@ Required scope: `control`.
 
 ### races.apply
 
-`POST /v1/races/{id}/apply` Request approval to merge the built race branch into the current checkout. Every application requires approval.
+`POST /v1/races/{id}/apply` Request approval showing the checkout and pinned patch before merging the built race branch. Every application requires approval and a conservatively clean checkout.
 Required scope: `control`.
 - `id` (string, required, in the path): The race id.
 - `sha` (string, optional): The expected merge commit from races.get, if already shown to the reviewer.

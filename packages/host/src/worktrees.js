@@ -37,9 +37,9 @@ const env = {
 };
 
 async function git(cwd, args, options = {}) {
-  const { gitDir, commonDir, workTree, indexFile, alternateObjects, guard } = options;
+  const { gitDir, commonDir, workTree, indexFile, alternateObjects, filters = [], guard } = options;
   await guard?.();
-  const entries = Object.entries(settings);
+  const entries = [...Object.entries(settings), ...filters];
   const config = { GIT_CONFIG_COUNT: String(entries.length) };
   for (const [i, [key, value]] of entries.entries()) {
     config['GIT_CONFIG_KEY_' + i] = key;
@@ -57,6 +57,19 @@ async function git(cwd, args, options = {}) {
   const output = stdout.toString('utf8');
   if (!Buffer.from(output).equals(stdout)) throw changed();
   return output;
+}
+
+async function filterOverrides(cwd, options) {
+  let keys;
+  try {
+    keys = await git(cwd, ['config', '--includes', '--null', '--name-only', '--get-regexp',
+      '^filter\\..*\\.(clean|smudge|process|required)$'], options);
+  } catch (err) {
+    if (err.code !== 1) throw err;
+    return [];
+  }
+  return [...new Set(keys.split('\0').filter(Boolean))]
+    .map((key) => [key, key.endsWith('.required') ? 'false' : '']);
 }
 
 export function folder(cwd) {
@@ -476,6 +489,28 @@ async function hasUntracked(root, indexed) {
     } finally { await directory.close().catch(() => {}); }
   }
   return false;
+}
+
+// Ordinary status can hide assume-unchanged, skip-worktree and file-mode edits. Race application
+// uses this conservative check for the person's primary checkout before it asks and before it acts.
+export async function repositoryDirty(tree) {
+  const options = {
+    gitDir: tree.sourceAdmin, commonDir: tree.common, workTree: tree.repo,
+    guard: () => guardRepository(tree),
+  };
+  const entries = await git(tree.repo, ['ls-files', '-v', '--stage', '-z'], options);
+  for (const entry of entries.split('\0').filter(Boolean)) {
+    const tab = entry.indexOf('\t');
+    const [flag, mode, oid] = entry.slice(0, tab).split(' ');
+    if (mode === '160000' || flag !== 'S' && flag !== flag.toLowerCase()) continue;
+    const file = join(tree.repo, entry.slice(tab + 1));
+    if (!inside(tree.repo, file) || file === tree.repo ||
+        await realpath(dirname(file)).catch(() => undefined) !== dirname(file) ||
+        await hiddenEdit(file, oid, mode, oid.length === 64 ? 'sha256' : 'sha1')) return true;
+  }
+  const filters = await filterOverrides(tree.repo, options);
+  return Boolean(await git(tree.repo,
+    ['status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none'], { ...options, filters }));
 }
 
 async function populated(path) {

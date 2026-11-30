@@ -2076,7 +2076,7 @@
   "/v1/races/{id}/compare": {
    "get": {
     "operationId": "races.compare",
-    "summary": "Compare each racer worktree with the race base and list the files each pair changed in common.",
+    "summary": "Compare one bounded racer snapshot at a time with the race base and list the files each pair changed in common. Non-UTF-8 text patches are refused by name.",
     "parameters": [
      {
       "name": "id",
@@ -2207,7 +2207,7 @@
   "/v1/races/{id}/apply": {
    "post": {
     "operationId": "races.apply",
-    "summary": "Request approval to merge the built race branch into the current checkout. Every application requires approval.",
+    "summary": "Request approval showing the checkout and pinned patch before merging the built race branch. Every application requires approval and a conservatively clean checkout.",
     "parameters": [
      {
       "name": "id",

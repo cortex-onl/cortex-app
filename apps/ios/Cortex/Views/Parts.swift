@@ -151,7 +151,12 @@ struct ApprovalBody: View {
     }
 
     var body: some View {
-        if let command {
+        if permission.kind == "merge", let input = permission.input,
+           let patch = input["patch"]?.string {
+            Text("\(input["checkout"]?.string ?? permission.cwd ?? "") · \(input["target"]?.string ?? "") at \(input["target_sha"]?.string ?? "")")
+                .font(.footnote.monospaced()).foregroundStyle(Theme.Palette.inkMuted)
+            PatchView(lines: PatchLine.parse(patch))
+        } else if let command {
             CodeBlock(text: permission.input?["kind"]?.string == "writeStdin" ? command : "$ \(command)")
             if permission.decisions != nil, let input = permission.input, case .object(let fields) = input {
                 let context = fields.filter { $0.key != "command" && $0.key != "cmd" }

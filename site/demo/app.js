@@ -201,6 +201,12 @@ function permBody(p) {
       body.length ? h('pre', { class: 'diff' }, body) : null,
     ];
   }
+  if (i && p.kind === 'merge' && typeof i.patch === 'string') {
+    return [
+      h('p', { class: 'path' }, `${i.checkout} · ${i.target} at ${i.target_sha}`),
+      diffView(i.patch, true),
+    ];
+  }
   const raw = p.input == null ? '' : typeof p.input === 'string' ? p.input : JSON.stringify(p.input, null, 2);
   return raw && raw !== '{}' ? h('pre', null, raw) : null;
 }
@@ -222,12 +228,22 @@ function permCard(p, withContext) {
 
 function diffView(patch, showFileModes = false) {
   const lines = [];
+  let inHunk = false;
   for (const line of patch.replace(/\n$/, '').split('\n')) {
     const file = /^diff --git a\/(.*) b\/\1$/.exec(line);
-    if (file) lines.push(h('span', { class: 'file' }, file[1]));
+    if (file) {
+      inHunk = false;
+      lines.push(h('span', { class: 'file' }, file[1]));
+    }
     else if (!showFileModes && /^(diff |new file|deleted file|old mode|new mode)/.test(line)) continue;
-    else if (/^(index |--- |\+\+\+ |similarity|\\ No newline)/.test(line)) continue;
-    else lines.push(h('span', { class: line.startsWith('@@') ? 'more' : line[0] === '+' ? 'add' : line[0] === '-' ? 'del' : null }, line || ' '));
+    else if (/^(index |similarity)/.test(line) || !inHunk && /^(--- |\+\+\+ )/.test(line)) continue;
+    else {
+      if (line.startsWith('@@')) inHunk = true;
+      lines.push(h('span', {
+        class: line.startsWith('@@') || line.startsWith('\\ No newline') ? 'more'
+          : line[0] === '+' ? 'add' : line[0] === '-' ? 'del' : null,
+      }, line || ' '));
+    }
   }
   return h('pre', { class: 'diff' }, lines);
 }

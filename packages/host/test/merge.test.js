@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -205,6 +205,11 @@ test('race apply requires approval in full, preserves the checkout on deny and r
   assert.equal(first.race_id, race.id);
   assert.equal(first.kind, 'merge');
   assert.match(first.title, /cortex\/race-.*a\.txt/);
+  assert.equal(first.cwd, f.repo);
+  assert.equal(first.input.checkout, f.repo);
+  assert.match(first.input.patch, /\+from racer/);
+  assert.deepEqual(first.decisions, ['allow', 'deny']);
+  refusal(await f.call('POST', `/v1/permissions/${first.id}`, { decision: 'allow_session' }), 400, 'bad_field', 'decision');
   assert.deepEqual((await f.ok('GET', '/v1/permissions')).permissions.map(({ id }) => id), [first.id]);
   assert.deepEqual(f.state(), before);
   await decide(first, 'deny');
@@ -296,6 +301,7 @@ test('race apply pins the reviewed source and target and aborts a conflicting ch
   assert.equal(f.git('rev-parse', 'HEAD'), head);
   assert.equal(f.git('status', '--porcelain'), '');
   assert.equal(readFileSync(join(f.repo, 'a.txt'), 'utf8'), 'conflicting checkout commit\n');
+  assert.equal((await f.ok('GET', race.url)).merge.intent, undefined);
 });
 
 test('race operations use the generated surfaces and enforce pairing scopes', async (t) => {
@@ -354,6 +360,157 @@ test('race compare recovers the original base from legacy worktree branch creati
   assert.equal(compare.base, base);
   assert.deepEqual(compare.racers[0].files.map(({ path }) => path), ['a.txt']);
   assert.deepEqual(compare.racers[1].files, []);
+});
+
+test('race compare uses saved legacy worktree bases after reflogs expire', async (t) => {
+  const f = await setup(t);
+  const base = f.git('rev-parse', 'HEAD');
+  const race = await f.race('edits', oneFile(f));
+  const path = join(f.home, 'races.json');
+  const stored = JSON.parse(readFileSync(path, 'utf8'));
+  delete stored[race.id].base;
+  delete stored[race.id].repo;
+  writeFileSync(path, JSON.stringify(stored));
+  f.git('reflog', 'expire', '--expire=now', '--all');
+  await f.restart();
+  assert.equal((await f.ok('GET', race.url + '/compare')).base, base);
+});
+
+test('race merge applies a compatible file and directory selection as one tree', async (t) => {
+  const f = await setup(t);
+  f.write(f.repo, 'existing', 'parent\n');
+  f.git('add', 'existing');
+  f.git('commit', '-qm', 'Add parent');
+  const race = await f.race('edits', [
+    (cwd) => { unlinkSync(join(cwd, 'existing')); mkdirSync(join(cwd, 'existing')); f.write(cwd, 'existing/child', 'child\n'); },
+    (cwd) => unlinkSync(join(cwd, 'existing')),
+  ]);
+  const merged = await f.ok('POST', race.url + '/merge', {
+    pick: [{ racer: race.ids[0], files: ['existing/child'] }, { racer: race.ids[1], files: ['existing'] }],
+    message: 'Compatible topology',
+  });
+  assert.deepEqual(merged.conflicts, []);
+  assert.equal(f.git('show', `${race.branch}:existing/child`), 'child');
+});
+
+test('race machine patches keep context despite repository diff preferences', async (t) => {
+  const f = await setup(t);
+  f.write(f.repo, 'context.txt', 'one\ntwo\nthree\n');
+  f.git('add', 'context.txt');
+  f.git('commit', '-qm', 'Add context');
+  f.git('config', 'diff.context', '0');
+  const race = await f.race('edits', [(cwd) => f.write(cwd, 'context.txt', 'one\nchanged\nthree\n'), () => {}]);
+  const compared = await f.ok('GET', race.url + '/compare');
+  assert.match(compared.racers[0].patch, / one\n-two\n\+changed\n three/);
+  const merged = await f.ok('POST', race.url + '/merge', {
+    pick: [{ racer: race.ids[0] }], message: 'Context-safe patch',
+  });
+  assert.deepEqual(merged.conflicts, []);
+});
+
+test('race patch renderers retain content that resembles headers and patch metadata', async () => {
+  const element = (tag, value) => ({
+    tag, value, nodeType: 1, children: [], attrs: {}, handlers: {},
+    classList: { toggle() {}, add() {}, remove() {} },
+    setAttribute(name, value) { this.attrs[name] = value; if (name === 'value') this.value = value; },
+    addEventListener(type, handler) { this.handlers[type] = handler; },
+    append(...children) { this.children.push(...children); },
+    replaceChildren(...children) { this.children = children; },
+  });
+  const app = element('div');
+  const source = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8')
+    .replaceAll("import('./push-settings.js')", 'loadPushSettings()') + '\nglobalThis.testDiffView = diffView;';
+  const context = {
+    document: { getElementById: () => app, createElement: element, createTextNode: (value) => element('#text', value), documentElement: { dataset: {} } },
+    window: {}, navigator: {}, location: new URL('http://127.0.0.1/'), matchMedia: () => ({ matches: true }),
+    addEventListener() {}, AbortController, localStorage: { getItem: () => null },
+    loadPushSettings: () => Promise.resolve({ pushSettings: () => null }), fetch: () => new Promise(() => {}),
+  };
+  runInNewContext(source, context);
+  const patch = 'diff --git a/a b/a\nold mode 100644\nnew mode 100755\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n--- removed\n+++ added\n\\ No newline at end of file\n';
+  const rendered = context.testDiffView(patch, true);
+  const flatten = (node) => [node, ...(node.children || []).flatMap(flatten)];
+  const text = flatten(rendered).map(({ value }) => value);
+  assert.ok(text.includes('old mode 100644'));
+  assert.ok(text.includes('new mode 100755'));
+  assert.ok(text.includes('--- removed'));
+  assert.ok(text.includes('+++ added'));
+  assert.ok(text.includes('\\ No newline at end of file'));
+  const swift = readFileSync(new URL('../../../apps/ios/Cortex/Models.swift', import.meta.url), 'utf8');
+  assert.match(swift, /var inHunk = false/);
+  assert.doesNotMatch(swift, /let skipped = \[[^\]]*"old mode"/);
+});
+
+test('race apply detects hidden checkout edits', async (t) => {
+  const f = await setup(t);
+  const race = await f.race('full', oneFile(f));
+  await f.ok('POST', race.url + '/merge', { pick: [{ racer: race.ids[0] }], message: 'Winner' });
+  f.git('update-index', '--assume-unchanged', 'b.txt');
+  f.write(f.repo, 'b.txt', 'hidden edit\n');
+  refusal(await f.call('POST', race.url + '/apply'), 409, 'checkout_dirty');
+  f.git('update-index', '--no-assume-unchanged', 'b.txt');
+  f.git('restore', 'b.txt');
+});
+
+test('race apply ignores branch mergeOptions and uses the reviewed tree', async (t) => {
+  const f = await setup(t);
+  const race = await f.race('full', oneFile(f));
+  await f.ok('POST', race.url + '/merge', { pick: [{ racer: race.ids[0] }], message: 'Winner' });
+  f.git('config', 'branch.main.mergeOptions', '-s ours');
+  const { permission } = await f.ok('POST', race.url + '/apply');
+  await f.ok('POST', `/v1/permissions/${permission.id}`, { decision: 'allow' });
+  assert.equal(readFileSync(join(f.repo, 'a.txt'), 'utf8'), 'from racer\n');
+});
+
+test('race compare bounds snapshots and serializes overlapping comparisons', async (t) => {
+  const f = await setup(t);
+  const race = await f.race('edits', [(cwd) => f.write(cwd, 'large.bin', Buffer.alloc(17_000_000, 1)), () => {}]);
+  refusal(await f.call('GET', race.url + '/compare'), 409, 'race_snapshot_too_large');
+
+  const small = await f.race('edits', oneFile(f));
+  const replies = await Promise.all([f.call('GET', small.url + '/compare'), f.call('GET', small.url + '/compare')]);
+  assert.deepEqual(replies.map(({ status }) => status).sort(), [200, 409]);
+  assert.equal(replies.find(({ status }) => status === 409).data.error.code, 'race_merge_busy');
+});
+
+test('race compare identifies non-UTF-8 patch text instead of reporting a missing race', async (t) => {
+  const f = await setup(t);
+  const race = await f.race('edits', [(cwd) => f.write(cwd, 'latin.txt', Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])), () => {}]);
+  refusal(await f.call('GET', race.url + '/compare'), 409, 'race_patch_encoding');
+});
+
+test('restart reconciles an interrupted race build and cancels its durable approval', async (t) => {
+  const f = await setup(t);
+  const race = await f.race('full', oneFile(f));
+  const merged = await f.ok('POST', race.url + '/merge', { pick: [{ racer: race.ids[0] }], message: 'Winner' });
+  await f.ok('POST', race.url + '/apply');
+  const path = join(f.home, 'races.json');
+  const stored = JSON.parse(readFileSync(path, 'utf8'));
+  stored[race.id].merge.intent = { kind: 'build' };
+  writeFileSync(path, JSON.stringify(stored));
+  await f.restart();
+  assert.equal((await f.ok('GET', '/v1/permissions')).permissions.length, 0);
+  assert.equal(f.git('rev-parse', race.branch), stored[race.id].merge.base);
+  assert.equal((await f.ok('GET', race.url)).merge.sha, undefined);
+  assert.ok(f.logs(race.id).some(({ type, data }) => type === 'permission.resolved' && data.decision === 'cancelled'));
+  assert.notEqual(merged.sha, stored[race.id].merge.base);
+});
+
+test('restart records an interrupted race application that moved the exact target', async (t) => {
+  const f = await setup(t);
+  const race = await f.race('full', oneFile(f));
+  const merged = await f.ok('POST', race.url + '/merge', { pick: [{ racer: race.ids[0] }], message: 'Winner' });
+  await f.ok('POST', race.url + '/apply');
+  const old = f.git('rev-parse', 'HEAD');
+  f.git('merge', '--no-ff', '--no-edit', merged.sha);
+  const applied = f.git('rev-parse', 'HEAD');
+  const path = join(f.home, 'races.json');
+  const stored = JSON.parse(readFileSync(path, 'utf8'));
+  stored[race.id].merge.intent = { kind: 'apply', target: { cwd: f.repo, branch: 'main', sha: old }, merge_sha: merged.sha };
+  writeFileSync(path, JSON.stringify(stored));
+  await f.restart();
+  assert.equal((await f.ok('GET', race.url)).merge.applied_sha, applied);
+  assert.deepEqual(f.logs(race.id).filter(({ type }) => type === 'race.applied').map(({ data }) => data), [{ sha: applied }]);
 });
 
 test('race approval preserves ignored checkout files when a selected file would overwrite them', async (t) => {

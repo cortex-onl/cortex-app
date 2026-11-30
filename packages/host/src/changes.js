@@ -81,7 +81,7 @@ export async function committedChanges(runGit, start, end, maxBytes, branch, sin
 // Compare a scratch index, holding the racer's current files, with the original race commit.
 export async function raceChanges(runGit, base, branch, maxBytes) {
   const diff = ['diff', '--cached', '--no-relative', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv',
-    '--src-prefix=a/', '--dst-prefix=b/', '--submodule=short'];
+    '--src-prefix=a/', '--dst-prefix=b/', '--submodule=short', '--unified=3'];
   const [names, counts, patch] = await Promise.all([
     runGit([...diff, '--name-status', '-z', base, '--']), runGit([...diff, '--numstat', '-z', base, '--']),
     runGit([...diff, '--binary', '--full-index', base, '--']),

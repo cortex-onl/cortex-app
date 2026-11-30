@@ -1,7 +1,7 @@
 // A race build uses a private index for review and a linked worktree for its commit.
 // Only a race permission decision can merge that commit into the original checkout.
 import { execFile } from 'node:child_process';
-import { access, copyFile, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { access, copyFile, lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { raceChanges } from './changes.js';
@@ -10,6 +10,7 @@ import { bindWorkspace, overlaps } from './checkpoint-workspace.js';
 import * as worktrees from './worktrees.js';
 
 const LIMIT = 2_000_000;
+const SNAPSHOT_LIMIT = 16_000_000;
 const oid = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const split = (output) => output.split('\0').filter(Boolean);
 const patchFiles = (patch) => patch ? patch.split(/(?=^diff --git )/m) : [];
@@ -38,7 +39,9 @@ function gitAt(cwd, { config = [], env = {}, guard, common, admin, workTree } = 
         { env: { ...gitEnv(), ...gitContext, ...env }, encoding: 'buffer', timeout: 15_000, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024 }, (error, output) => {
           if (error && !accepts.includes(error.code)) return reject(error);
           const decoded = output.toString('utf8');
-          if (!Buffer.from(decoded).equals(output)) return reject(new Error('Git returned non-UTF-8 output.'));
+          if (!Buffer.from(decoded).equals(output)) return reject(new ApiError(409, 'race_patch_encoding',
+            'A racer patch contains text that is not valid UTF-8.',
+            'Convert that file to UTF-8 or mark it binary before comparing the race.'));
           done(decoded);
         });
       child.stdin.on('error', () => {}); // The exit status also covers Git closing stdin early.
@@ -152,17 +155,20 @@ async function raceSource(race, hub) {
       const git = gitAt(cwd, options);
       if ((await git(['rev-parse', '--show-toplevel'])).replace(/\n$/, '') !== cwd ||
           await gitPath(git, cwd, 'objects') !== common) throw unavailable();
-      racers.push({ id, cwd, git, options, originalBranch: `refs/heads/cortex/${race.id}-${i + 1}-${session.agent}` });
+      racers.push({ id, cwd, git, options, savedBase: session.worktree?.base,
+        originalBranch: `refs/heads/cortex/${race.id}-${i + 1}-${session.agent}` });
     }
     let base = race.base;
     if (!base) {
-      // Older race records have only the worktree paths. Recover the original common base
-      // from branch creation entries, when all are still available and agree.
-      const bases = await Promise.all(racers.map(async ({ git, originalBranch }) => {
-        const rows = (await git(['reflog', 'show', '--format=%H%x09%gs', originalBranch])).trimEnd().split('\n');
-        const creation = /^([0-9a-f]+)\tbranch: Created from ([0-9a-f]+)$/.exec(rows.at(-1));
-        return creation && creation[1] === creation[2] ? creation[1] : null;
-      }));
+      // Session worktree records predate race.base and retain their immutable creation commit.
+      // Reflogs are only a fallback for still older records.
+      const recorded = racers.map(({ savedBase }) => savedBase);
+      const bases = recorded[0] && recorded.every((sha) => sha === recorded[0]) ? recorded
+        : await Promise.all(racers.map(async ({ git, originalBranch }) => {
+          const rows = (await git(['reflog', 'show', '--format=%H%x09%gs', originalBranch])).trimEnd().split('\n');
+          const creation = /^([0-9a-f]+)\tbranch: Created from ([0-9a-f]+)$/.exec(rows.at(-1));
+          return creation && creation[1] === creation[2] ? creation[1] : null;
+        }));
       if (!bases[0] || !bases.every((sha) => sha === bases[0])) throw unavailable();
       base = bases[0];
     }
@@ -187,6 +193,22 @@ async function snapshot(parent, { id, cwd, git, options }, { base, common }) {
     });
     // Unmerged index entries should never be silently converted to ordinary file changes.
     if (await scratch(['ls-files', '--unmerged', '-z'])) throw unavailable();
+    const changed = split(await scratch(['ls-files', '-m', '-o', '--exclude-standard', '-z']));
+    if (changed.length > 10_000) throw new ApiError(409, 'race_snapshot_too_large',
+      'A racer has too many changed files to compare safely.', 'Reduce the racer changes, then compare again.');
+    let bytes = 0;
+    for (const name of changed) {
+      const path = resolve(cwd, name);
+      const stat = await lstat(path).catch((error) => {
+        if (error.code === 'ENOENT') return { size: 0 };
+        throw error;
+      });
+      if (!path.startsWith(cwd + '/') || (bytes += Number(stat.size)) > SNAPSHOT_LIMIT) {
+        throw new ApiError(409, 'race_snapshot_too_large',
+          'A racer has more than 16 MB of changed file data to snapshot safely.',
+          'Reduce the racer changes, then compare again.');
+      }
+    }
     await scratch(['add', '-A', '--', '.']);
     return { racer: id, ...await raceChanges(scratch, base, branch, LIMIT) };
   } catch (error) {
@@ -227,15 +249,17 @@ function select(racers, pick) {
 }
 
 async function applyPatches(git, { files, patches }) {
-  for (const patch of patches) {
-    try { await git(['apply', '--3way', '--whitespace=nowarn', '-'], { input: patch.text }); }
-    catch (error) {
-      if (error.code !== 1 && error.code !== 128) throw error;
-      const unmerged = split(await git(['ls-files', '--unmerged', '-z'])).map((row) => row.slice(row.indexOf('\t') + 1));
-      if (unmerged.length) return [...new Set(unmerged)];
-      // Git can reject a file/directory collision before it creates unmerged index entries.
-      const collisions = new Set();
-      for (const name of patch.files) {
+  try {
+    // One invocation lets Git resolve path topology for the selected tree as a whole.
+    await git(['apply', '--3way', '--whitespace=nowarn', '-'], { input: patches.map(({ text }) => text).join('') });
+  } catch (error) {
+    if (error.code !== 1 && error.code !== 128) throw error;
+    const unmerged = split(await git(['ls-files', '--unmerged', '-z'])).map((row) => row.slice(row.indexOf('\t') + 1));
+    if (unmerged.length) return [...new Set(unmerged)];
+    // Git can reject a file/directory collision before it creates unmerged index entries.
+    const collisions = new Set();
+    for (const { files: names } of patches) {
+      for (const name of names) {
         for (const path of files.keys()) {
           if (path.startsWith(name + '/') || name.startsWith(path + '/')) {
             collisions.add(path);
@@ -243,10 +267,10 @@ async function applyPatches(git, { files, patches }) {
           }
         }
       }
-      if (collisions.size) return [...collisions];
-      if (error.code !== 1) throw error;
-      return patch.files;
     }
+    if (collisions.size) return [...collisions];
+    if (error.code !== 1) throw error;
+    return [...files.keys()];
   }
   return [];
 }
@@ -256,23 +280,64 @@ export class RaceMerges {
     this.hub = hub;
     this.busy = new Set();
     this.applying = new Set();
+    this.ready = this.reconcile();
+  }
+
+  async reconcile() {
+    for (const race of this.hub.races.values()) {
+      const merge = race.merge;
+      if (!merge?.intent && !merge?.permission) continue;
+      try {
+        const pendingPermission = merge.permission;
+        const source = await raceRepo(race, this.hub);
+        if (merge.intent?.kind === 'build') {
+          if (merge.intent.worktree) await worktrees.remove(merge.intent.worktree, true, merge.branch);
+          const tip = await branchTip(source.git, merge.branch);
+          if (tip && tip !== merge.base) await source.git(['update-ref', `refs/heads/${merge.branch}`, merge.base, tip]);
+          race.merge = { branch: merge.branch, base: merge.base };
+        } else if (merge.intent?.kind === 'apply') {
+          const { target } = merge.intent;
+          const tip = await branchTip(source.git, target.branch);
+          if (tip && tip !== target.sha) {
+            const parents = (await source.git(['show', '-s', '--format=%P', tip])).trim().split(' ');
+            if (parents.length === 2 && parents[0] === target.sha && parents[1] === merge.sha) {
+              merge.applied_sha = tip;
+              this.hub.raceEvent(race, 'race.applied', { sha: tip });
+            }
+          }
+          delete merge.intent;
+        }
+        if (pendingPermission) {
+          const permission = pendingPermission;
+          delete race.merge.permission;
+          this.hub.raceEvent(race, 'permission.resolved', {
+            id: permission.id, tool: 'races.apply', decision: 'cancelled', note: 'The host restarted before this approval was answered.',
+          });
+        } else this.hub.saveRaces();
+      } catch {
+        // Keep the durable intent. A later request retries reconciliation instead of guessing.
+      }
+    }
   }
 
   async compare(race) {
-    const source = await raceSource(race, this.hub);
-    const racers = [];
-    for (const racer of source.racers) racers.push(await snapshot(this.hub.store.dir, racer, source));
-    const overlaps = [];
-    for (const [i, left] of racers.entries()) {
-      const paths = new Set(left.files.map(({ path }) => path));
-      for (const right of racers.slice(i + 1)) {
-        overlaps.push({ racers: [left.racer, right.racer], files: right.files.filter(({ path }) => paths.has(path)).map(({ path }) => path) });
+    return this.exclusive(race, async () => {
+      const source = await raceSource(race, this.hub);
+      const racers = [];
+      for (const racer of source.racers) racers.push(await snapshot(this.hub.store.dir, racer, source));
+      const overlaps = [];
+      for (const [i, left] of racers.entries()) {
+        const paths = new Set(left.files.map(({ path }) => path));
+        for (const right of racers.slice(i + 1)) {
+          overlaps.push({ racers: [left.racer, right.racer], files: right.files.filter(({ path }) => paths.has(path)).map(({ path }) => path) });
+        }
       }
-    }
-    return { base: source.base, racers, overlaps };
+      return { base: source.base, racers, overlaps };
+    });
   }
 
   async exclusive(race, action) {
+    await this.ready;
     if (this.busy.has(race.id) || this.hub.pending(race.id).length) throw busy();
     this.busy.add(race.id);
     try { return await action(); }
@@ -297,12 +362,20 @@ export class RaceMerges {
       const expected = race.merge?.sha || race.merge?.base;
       if ((tip || expected) && tip !== expected) throw stale();
 
+      race.merge = { branch, base: source.base, intent: { kind: 'build' } };
+      this.hub.saveRaces();
       const planned = await worktrees.prepare(source.repo, this.hub.store.dir, newId('merge'), branch, {
         source, base: tip || source.base, existingBranch: Boolean(tip),
       });
+      race.merge.intent.worktree = planned;
+      this.hub.saveRaces();
       let registered;
       try {
-        const tree = await worktrees.create(planned, (checkout) => { registered = checkout; });
+        const tree = await worktrees.create(planned, (checkout) => {
+          registered = checkout;
+          race.merge.intent.worktree = checkout;
+          this.hub.saveRaces();
+        });
         const options = {
           common: tree.common, admin: tree.admin, workTree: tree.path, guard: () => worktrees.guardCheckout(tree),
         };
@@ -312,11 +385,12 @@ export class RaceMerges {
           if ((await git(['rev-parse', '--verify', 'HEAD'])).trim() !== tip) throw stale();
           await git(['reset', '--hard', source.base]);
         }
-        race.merge = { branch, base: source.base };
-        this.hub.saveRaces();
-
         const conflicts = await applyPatches(git, selection);
-        if (conflicts.length) return { branch, patch: '', conflicts };
+        if (conflicts.length) {
+          race.merge = { branch, base: source.base };
+          this.hub.saveRaces();
+          return { branch, patch: '', conflicts };
+        }
         const diff = await raceChanges(git, source.base, branch, LIMIT);
         if (diff.truncated) throw new ApiError(409, 'race_patch_incomplete', 'The combined patch exceeds the review limit.',
           'Select fewer files and merge again.', 'pick');
@@ -347,10 +421,13 @@ export class RaceMerges {
         'Build the branch and review it in a working checkout.');
       if (await branchTip(source.git, merge.branch) !== merge.sha) throw stale();
       const target = await checkout(source.git, source.repo);
+      if (await worktrees.repositoryDirty(source)) throw dirty();
       target.checkpoint_workspace = bindWorkspace(target);
       this.hub.checkpoints.assertAvailable(target);
       if (target.branch === merge.branch) throw stale();
-      return { permission: this.hub.requestRaceMerge(race, merge, target, () => this.apply(race, merge, target)) };
+      const patch = await source.git(['diff', '--binary', '--full-index', '--no-renames', '--no-color', '--no-ext-diff',
+        '--no-textconv', '--unified=3', merge.base, merge.sha, '--']);
+      return { permission: this.hub.requestRaceMerge(race, merge, target, patch, () => this.apply(race, merge, target)) };
     });
   }
 
@@ -365,20 +442,31 @@ export class RaceMerges {
         if ([...this.hub.checkpoints.active.keys()].some((session) => overlaps(target, session))) throw busy();
         release = this.hub.checkpoints.reserveWorkspace(target);
         const current = await checkout(git, repo);
+        if (await worktrees.repositoryDirty(await worktrees.repository(repo))) throw dirty();
         if (repo !== target.cwd || current.branch !== target.branch || current.sha !== target.sha ||
             await branchTip(git, merge.branch) !== merge.sha) throw stale();
         await protectIgnored(git, merge.files);
+        merge.intent = { kind: 'apply', target: { cwd: target.cwd, branch: target.branch, sha: target.sha }, merge_sha: merge.sha };
+        this.hub.saveRaces();
         try {
           // Pin the approved commit. Disable directory renames so additions stay at reviewed paths.
-          await git(['merge', '--no-ff', '--no-edit', '--commit', '--no-squash', '--no-autostash',
-            '--no-overwrite-ignore', '--no-gpg-sign', '-Xno-renames', '--', merge.sha]);
+          await git(['-c', `branch.${target.branch}.mergeOptions=`, 'merge', '-s', 'ort', '--no-ff', '--no-edit',
+            '--commit', '--no-squash', '--no-autostash', '--no-overwrite-ignore', '--no-gpg-sign',
+            '-Xno-renames', '--', merge.sha]);
         } catch {
           const mergeHead = (await git(['rev-parse', '--verify', '-q', 'MERGE_HEAD'], { accepts: [1] })).trim();
           if (mergeHead === merge.sha) await git(['merge', '--abort']);
+          delete merge.intent;
+          this.hub.saveRaces();
           throw checkoutConflict();
         }
         const sha = (await git(['rev-parse', '--verify', 'HEAD'])).trim();
+        const applied = await checkout(git, repo);
+        const parents = (await git(['show', '-s', '--format=%P', sha])).trim().split(' ');
+        if (applied.branch !== target.branch || applied.sha !== sha ||
+            parents.length !== 2 || parents[0] !== target.sha || parents[1] !== merge.sha) throw stale();
         merge.applied_sha = sha;
+        delete merge.intent;
         this.hub.raceEvent(race, 'race.applied', { sha });
         return sha;
       } finally {
