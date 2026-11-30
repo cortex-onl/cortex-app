@@ -218,7 +218,8 @@ struct SessionView: View {
                             Text(session?.state == "waiting" ? "Waiting for your answer" : "Working").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
                         }
                     }
-                    if let session, session.peer == nil, !session.isBusy, !timeline.busy, session.lastTurn != nil || session.state == "closed" {
+                    if let session, model.info?.scopes?.contains("control") == true, session.peer == nil,
+                       !session.isBusy, !timeline.busy, session.lastTurn != nil || session.state == "closed" {
                         memoryActions
                     }
                     Color.clear.frame(height: 1).id(bottom)

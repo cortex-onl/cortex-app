@@ -259,7 +259,7 @@ class Timeline {
     if (!ev.ephemeral) { if (ev.seq <= this.after) return; this.after = ev.seq; }
     const d = ev.data || {};
     switch (ev.type) {
-      case 'turn.started': this.add(h('div', { class: 'msg user' }, d.text)); this.onBusy(true); break;
+      case 'turn.started': this.add(h('div', { class: 'msg user' }, d.text)); this.onBusy(true, false, ev.seq); break;
       case 'message.delta':
         if (!this.live) { this.live = h('div', { class: 'msg agent live', 'aria-live': 'polite' }); this.add(this.live); }
         if (d.snapshot) this.live.textContent = d.text; else this.live.append(d.text);
@@ -302,9 +302,9 @@ class Timeline {
       case 'checkpoint.restored':
         this.add(h('div', { class: 'note' }, `Restored checkpoint ${d.turn} (${d.at}). Undo checkpoint number ${d.saved_as}.`));
         break;
-      case 'turn.completed': this.endLive(); this.turnActions(d.turn); this.onBusy(false); break;
-      case 'turn.failed': this.endLive(); this.add(h('div', { class: 'card fail' }, h('h3', null, d.message), h('p', null, d.fix))); this.turnActions(d.turn); this.onBusy(false); break;
-      case 'session.closed': this.add(h('div', { class: 'note' }, 'This session is closed. Its log stays on the host.')); this.onBusy(false); break;
+      case 'turn.completed': this.endLive(); this.turnActions(d.turn); this.onBusy(false, true, ev.seq); break;
+      case 'turn.failed': this.endLive(); this.add(h('div', { class: 'card fail' }, h('h3', null, d.message), h('p', null, d.fix))); this.turnActions(d.turn); this.onBusy(false, true, ev.seq); break;
+      case 'session.closed': this.add(h('div', { class: 'note' }, 'This session is closed. Its log stays on the host.')); this.onBusy(false, true, ev.seq); break;
     }
   }
 }
@@ -487,10 +487,12 @@ function renderSession(id) {
   const send = h('button', { class: 'btn primary' }, 'Send');
   const stopBtn = h('button', { class: 'btn danger hide' }, 'Stop');
   const review = h('div', { class: 'review hide' });
-  const memory = window.CORTEX_DEMO || s?.peer ? null : h('div', { class: 'timeline hide' });
-  let canPropose = false;
-  const updateMemory = () => memory?.classList.toggle('hide', !canPropose || !review.classList.contains('hide'));
-  const busy = (v, finished = !v) => {
+  const memory = !window.CORTEX_DEMO && s && !s.peer && state.info?.scopes?.includes('control')
+    ? h('div', { class: 'timeline hide' }) : null;
+  let canPropose = false, reviewing = false;
+  const updateMemory = () => memory?.classList.toggle('hide', !canPropose || reviewing);
+  const busy = (v, finished, seq) => {
+    if (seq <= s?.seq) return; // Older replay frames must not override the session snapshot.
     send.classList.toggle('hide', v); stopBtn.classList.toggle('hide', !v);
     canPropose = finished && !v;
     updateMemory();
@@ -519,6 +521,7 @@ function renderSession(id) {
   // What the folder looks like next to its last commit: the review step after the agent worked.
   const reviewBtn = h('button', { class: 'btn quiet', 'aria-pressed': 'false' }, 'Changes');
   const showReview = async (turn) => {
+    reviewing = true;
     review.classList.remove('hide'); timeline.classList.add('hide'); updateMemory();
     reviewBtn.setAttribute('aria-pressed', 'true'); reviewBtn.textContent = 'Timeline';
     review.replaceChildren(h('p', { class: 'note' }, 'Reading the folder…'));
@@ -539,7 +542,8 @@ function renderSession(id) {
     } catch (e) { review.replaceChildren(); toast(e); }
   };
   reviewBtn.addEventListener('click', () => {
-    if (review.classList.contains('hide')) return showReview();
+    if (!reviewing) return showReview();
+    reviewing = false;
     review.classList.add('hide'); timeline.classList.remove('hide'); updateMemory();
     reviewBtn.setAttribute('aria-pressed', 'false'); reviewBtn.textContent = 'Changes';
   });

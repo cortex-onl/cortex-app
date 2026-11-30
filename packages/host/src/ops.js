@@ -8,7 +8,7 @@ import { DEVICE_SCOPES } from './devices.js';
 import { Plans } from './plans.js';
 import { spawnSession } from './spawn.js';
 import { changes } from './changes.js';
-import { memoryStatus, proposeMemory } from './memory.js';
+import { Memory } from './memory.js';
 import { RaceMerges } from './merge.js';
 import { inspect } from './worktrees.js';
 import { forbidden } from './peers.js';
@@ -186,8 +186,8 @@ export const OPS = [
     input: { code: { type: 'string', required: true, description: 'The single-use pairing code.' }, name: { type: 'string', description: 'A label for the device that is claiming the code.' } } },
   { name: 'devices.list', method: 'GET', scope: 'admin', path: '/v1/devices', summary: 'List paired devices and their scopes, activity and revocation dates.', input: {} },
   { name: 'devices.revoke', method: 'DELETE', scope: 'admin', path: '/v1/devices/{id}', summary: 'Revoke a device token and close its active event streams and stop its push deliveries.', input: { id: ID('device') } },
-  { name: 'memory.status', method: 'GET', scope: 'read', path: '/v1/memory', summary: 'Report whether the memory CLI is on PATH and its version if available.', input: {} },
-  { name: 'memory.propose', method: 'POST', scope: 'control', path: '/v1/sessions/{id}/memory', summary: 'Queue memory proposals from a session transcript for review and return the candidates and summary.',
+  { name: 'memory.status', method: 'GET', scope: 'read', path: '/v1/memory', summary: 'Report whether the memory CLI is in an absolute directory on PATH and its version if recognized.', input: {} },
+  { name: 'memory.propose', method: 'POST', scope: 'control', path: '/v1/sessions/{id}/memory', summary: 'Queue memory proposals from a local session with no turn in progress, within the export limits, and return the candidates and summary.',
     input: { id: ID('session') } },
   { name: 'peers.add', method: 'PUT', scope: 'admin', path: '/v1/peers/{name}', summary: 'Register or update a Cortex peer using its device token.',
     input: { name: PEER_NAME, url: { type: 'string', required: true, description: 'HTTP or HTTPS origin of the peer.' },
@@ -208,6 +208,7 @@ export function isPairingClaim(op) {
 /** Bind each operation name to the function that performs it. */
 export function bindOps({ hub, adapters, config, push, devices, peers, delegated, terminals }) {
   const raceMerges = new RaceMerges(hub);
+  const memory = new Memory(hub);
   /** A local agent named without a model gets the largest one installed. Vendor agents choose their own. */
   async function defaultModel(agentId) {
     const adapter = adapters.get(agentId);
@@ -228,11 +229,11 @@ export function bindOps({ hub, adapters, config, push, devices, peers, delegated
   const plans = new Plans(hub, defaultModel);
 
   return {
-    'host.info': async (_input, { fromPeer } = {}) => {
+    'host.info': async (_input, { fromPeer, identity } = {}) => {
       const agents = await detectAgents(adapters, config);
       const sessions = hub.list({ limit: 100000, localOnly: fromPeer });
       return {
-        name: 'cortex-host', version: VERSION, machine: hostname(),
+        name: 'cortex-host', version: VERSION, machine: hostname(), scopes: identity?.scopes,
         docs: { for_agents: '/llms.txt', openapi: '/openapi.json' },
         modes: MODES, agents_ready: agents.filter((a) => a.available).map((a) => a.id),
         counts: {
@@ -310,14 +311,14 @@ export function bindOps({ hub, adapters, config, push, devices, peers, delegated
     'devices.claim': (input) => devices.claim(input),
     'devices.list': () => devices.list(),
     'devices.revoke': ({ id }) => devices.revoke(id),
-    'memory.status': () => memoryStatus(),
-    'memory.propose': ({ id }, { fromPeer } = {}) => {
+    'memory.status': () => memory.status(),
+    'memory.propose': ({ id }, { fromPeer, recheck } = {}) => {
       if (delegated?.pointer(id)) {
         if (fromPeer) throw forbidden();
         throw new ApiError(409, 'memory_transcript_unavailable', 'The session transcript belongs to a different host.',
           'Switch to the host running the session to propose memory.');
       }
-      return proposeMemory(hub, id);
+      return memory.propose(id, recheck);
     },
     'peers.add': (input) => peers.add(input),
     'peers.list': () => peers.list(),

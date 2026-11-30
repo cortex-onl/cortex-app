@@ -249,6 +249,8 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
       const fromPeer = req.headers['x-cortex-peer-call'] === '1';
       if (fromPeer && (/^(peers|devices|terminals)\./.test(op.name) || op.name === 'events.feed')) throw forbidden();
       const context = { identity, fromPeer };
+      const memoryReply = op.name === 'memory.propose' || (op.name === 'peers.call' && input.op === 'memory.propose');
+      if (memoryReply) context.recheck = () => requireToken(identity);
       const pointer = input.id && /^(sessions|git)\./.test(op.name) ? delegated.pointer(input.id) : null;
       if (pointer || op.name.startsWith('peers.') || input.peer || (op.name === 'permissions.decide' && input.id.includes(':'))) {
         const abort = new AbortController();
@@ -270,7 +272,7 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
       const result = pointer
         ? await delegated.call(pointer, op.name, input, context, { stream: wantsStream })
         : await run[op.name](input, context);
-      if (needsToken && req.method === 'GET') requireToken(identity);
+      if (needsToken && (req.method === 'GET' || memoryReply)) requireToken(identity);
       if (result instanceof PeerReply) return sendPeer(res, result, identity.id);
       json(res, 200, result);
     } catch (err) { if (!res.destroyed) fail(res, err); }

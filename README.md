@@ -210,12 +210,12 @@ The default scopes let the device view sessions and answer approvals. <!-- claim
 
 ## Memory proposals
 
-On the browser or iPhone app connected to the host running a finished session, choose **Propose to memory** to see the candidates and summary. <!-- claim:C220 -->
+With Cortex OS on the session host’s PATH and `control` on your browser or iPhone connection, choose **Propose to memory** after the session finishes to see the candidates and summary. <!-- claim:C220 -->
 The host runs Cortex OS only when someone calls a memory operation. <!-- claim:C221 -->
-`memory.propose` writes a transcript to `<host home>/memory-out/<session-id>.jsonl` inside the account home folder and passes it to the local Cortex OS CLI to queue proposals. <!-- claim:C221 -->
+`memory.propose` writes a private transcript to `<host home>/memory-out/<session-id>.jsonl` inside the account home folder and passes it to the local Cortex OS CLI to queue proposals. <!-- claim:C221 --> The export limits are 32 MiB each for the log and transcript and 4 MiB per event line. <!-- claim:C221 -->
 Nothing is stored as memory without the person's review in Cortex OS. <!-- claim:C221 -->
 On the host, use `cortex-os review` to review and promote proposals. <!-- claim:C220 -->
-`memory.status` reports whether the CLI is on the host's PATH and its version when available. <!-- claim:C222 -->
+`memory.status` checks the absolute directories on the host’s PATH for the CLI and reports its version when the probe returns a recognized version. <!-- claim:C222 -->
 
 ## Several machines
 

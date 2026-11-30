@@ -3027,7 +3027,7 @@
   "/v1/memory": {
    "get": {
     "operationId": "memory.status",
-    "summary": "Report whether the memory CLI is on PATH and its version if available.",
+    "summary": "Report whether the memory CLI is in an absolute directory on PATH and its version if recognized.",
     "parameters": [],
     "security": [
      {
@@ -3062,7 +3062,7 @@
   "/v1/sessions/{id}/memory": {
    "post": {
     "operationId": "memory.propose",
-    "summary": "Queue memory proposals from a session transcript for review and return the candidates and summary.",
+    "summary": "Queue memory proposals from a local session with no turn in progress, within the export limits, and return the candidates and summary.",
     "parameters": [
      {
       "name": "id",

@@ -67,12 +67,13 @@ struct HostInfo: Codable, Equatable {
     let version: String
     let machine: String
     let agentsReady: [String]
+    let scopes: [String]?
     let counts: Counts?
     struct Counts: Codable, Equatable {
         let pendingPermissions: Int
         enum CodingKeys: String, CodingKey { case pendingPermissions = "pending_permissions" }
     }
-    enum CodingKeys: String, CodingKey { case name, version, machine, counts; case agentsReady = "agents_ready" }
+    enum CodingKeys: String, CodingKey { case name, version, machine, counts, scopes; case agentsReady = "agents_ready" }
 }
 
 struct Agent: Codable, Identifiable, Hashable {

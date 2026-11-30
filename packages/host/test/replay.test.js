@@ -63,7 +63,6 @@ test('browser checkpoint review opens the selected window and restore requires c
       add: (name) => this.classes.add(name),
       remove: (name) => this.classes.delete(name),
       toggle: (name, value) => value ? this.classes.add(name) : this.classes.delete(name),
-      contains: (name) => this.classes.has(name),
     };
     constructor(tag, text = '') { this.tag = tag; this.text = text; }
     setAttribute(name, value) { if (name === 'disabled') this.disabled = true; }

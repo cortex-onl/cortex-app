@@ -1,8 +1,16 @@
 # Scorecard against T3 Code
 
-The bar for this project is to be better than T3 Code. This page scores that bar row by row, and it is not met yet. Cortex is ahead on 11 rows, level on 13 and behind on 8.
+The bar for this project is to be better than T3 Code. This page scores that bar row by row, and it is not met yet. Cortex is ahead on 10 rows, level on 13 and behind on 8.
 
 Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 Code rows come from T3 Code's own README and user docs as read that day (file named in each row); where we did not read a primary source the row says "not assessed" instead of guessing.
+
+## Not assessed
+
+| # | Row | Cortex | T3 Code | Check |
+|---|---|---|---|---|
+| 30 | Sessions teach your memory, only with review | On request, Cortex exports a session transcript within its export limits and sends it to the local Cortex OS CLI to queue proposals for the person’s review. | Not assessed | Test "memory capture runs only on request and uses the exact proposal-only argv" in `packages/host/test/memory.test.js` |
+
+Image attachments, text-to-speech, split views, and large-history performance on old hardware. We have not measured either product on these.
 
 ## Ahead today
 
@@ -16,7 +24,6 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 | 6 | Race | Same task to several agents at once, a local model included, compared side by side | Not found in the docs we read | Test "a race gives the same task to several agents"; `docs/shots/web-desktop-race.png` |
 | 7 | Weight | Zero runtime dependencies. The host used 67 MB and 82 MB of memory on our test machine with 15 and 6 stored sessions | Users report several GB under heavy use (issues #42557, #38239 in its tracker). That is a different load, so this is not a like-for-like benchmark | `ps -o rss= -p <pid>` on a running host |
 | 8 | Log you can read | The host stores session metadata and the event log as plain text in `session.json` and `events.jsonl`. | Event-sourced store in a database (`docs/internals/01_architecture.md`) | Test "a session runs a turn" reads the files directly |
-| 30 | Sessions teach your memory, only with review | On request, Cortex exports the session as a transcript and sends it to the local Cortex OS CLI to queue proposals for the person's review. | Not assessed | Test "memory capture runs only on request and uses the exact proposal-only argv" in `packages/host/test/memory.test.js` |
 | 31 | A plan you can watch run | Steps start as sessions when their prerequisites finish successfully. The browser draws their graph with spawned children, and iPhone lists the plan steps with their states. | Not assessed | Test "plan steps wait for a completed turn and the graph shows the sessions that ran" in `packages/host/test/plans.test.js` |
 | 32 | Race, then merge | Prepare a Git branch with one worktree racer’s changes or files from several, then approve applying the branch to the checkout. | Frontier. No leader identified in this scorecard. | `node --test packages/host/test/merge.test.js` |
 
@@ -50,10 +57,6 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 | 25 | ACP adapters without turns in the replay | ACP adapters for Grok Build, Cursor Agent and Gemini CLI. The replay contains no turns from these or the 13 registry adapters. | Lists more providers, among them Antigravity, Kiro, Pi, Muse Code | Run each to a completed turn and record it here |
 | 28 | Install path | Source checkout only | Public releases every few days | A public repository and a package, both the owner's decision |
 | 29 | People using it | None yet | 83,710 stars on its repository | Ship, then earn it |
-
-## Not assessed
-
-Image attachments, text-to-speech, split views, and large-history performance on old hardware. We have not measured either product on these.
 
 ## How to change a row
 
