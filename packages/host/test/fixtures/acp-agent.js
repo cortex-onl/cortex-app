@@ -130,7 +130,9 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
   } else if (m.method === 'session/set_mode') {
     if (scenario === 'mode-timeout') return;
     if (scenario === 'mode-fail') { send({ id: m.id, error: { code: -32000, message: 'mode locked' } }); return; }
-    if (scenario === 'mode-delay') await new Promise((resolve) => setTimeout(resolve, 350));
+    // Long enough for the test to see set_mode and interrupt on a loaded machine (the interrupt kills this child,
+    // so a passing run does not wait it out), and shorter than the host's 5 s mode timeout.
+    if (scenario === 'mode-delay') await new Promise((resolve) => setTimeout(resolve, 3000));
     if (scenario === 'slow-interrupt') await new Promise((resolve) => setTimeout(resolve, 1000));
     mode = m.params.modeId;
     send({ id: m.id, result: {} });

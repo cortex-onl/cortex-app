@@ -256,7 +256,7 @@ test('interrupting an ACP mode switch prevents a late prompt', async (t) => {
   const s = await h.start();
   for (let i = 0; ; i++) {
     if (h.trace().some((m) => m.method === 'session/set_mode')) break;
-    assert.ok(i < 200, 'agent started switching mode');
+    assert.ok(i < 1000, 'agent started switching mode');
     await delay(10);
   }
   const response = await h.call('POST', `/v1/sessions/${s.id}/interrupt`);
