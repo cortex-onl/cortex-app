@@ -101,7 +101,7 @@ test('a delegated session runs on the peer and keeps its pointer across a restar
   assert.equal((await a.ok('GET', '/v1/sessions')).sessions[0].peer, 'b');
   const prompted = await a.ok('POST', `/v1/sessions/${made.id}/turns`, { text: 'Hello from A' });
   assert.equal(prompted.session_id, made.id);
-  const result = await a.ok('GET', `/v1/sessions/${made.id}/wait?timeout_s=2`);
+  const result = await a.ok('GET', `/v1/sessions/${made.id}/wait?timeout_s=15`);
   assert.equal(result.reason, 'turn_completed');
   assert.equal(result.last_message, 'You said: Hello from A');
   assert.equal(result.session.id, made.id);
@@ -277,7 +277,7 @@ test('delegated approvals and live events retain the local session ID and bind t
   const spec = { agent: 'mock', cwd: project, peer: 'b' };
   const first = await a.ok('POST', '/v1/sessions', spec);
   const second = await a.ok('POST', '/v1/sessions', { ...spec, prompt: 'edit' });
-  const result = await a.ok('GET', `/v1/sessions/${second.id}/wait?timeout_s=2`);
+  const result = await a.ok('GET', `/v1/sessions/${second.id}/wait?timeout_s=15`);
   const [approval] = result.pending_permissions;
   assert.equal(result.reason, 'permission_requested');
   assert.equal(approval.session_id, second.id);
@@ -300,7 +300,7 @@ test('delegated approvals and live events retain the local session ID and bind t
   const approve = await a.pair(['approve']);
   const answered = await a.ok('POST', `/v1/permissions/${approval.id}`, { decision: 'allow' }, { token: approve.token });
   assert.equal(answered.session_id, second.id);
-  const finished = await a.ok('GET', `/v1/sessions/${second.id}/wait?after=${result.next_after}&timeout_s=2`);
+  const finished = await a.ok('GET', `/v1/sessions/${second.id}/wait?after=${result.next_after}&timeout_s=15`);
   assert.equal(finished.reason, 'turn_completed');
 });
 

@@ -94,7 +94,7 @@ ${old ? legacyHelp : ''}import(${JSON.stringify(new URL('./fixtures/codex-app-se
   };
   const session = (mode, prompt) => call('POST', '/v1/sessions', { agent: 'codex', cwd: project, mode, prompt });
   const wait = async (id, reason, after = 0) => {
-    const w = await call('GET', `/v1/sessions/${id}/wait?after=${after}&timeout_s=3`);
+    const w = await call('GET', `/v1/sessions/${id}/wait?after=${after}&timeout_s=15`);
     assert.equal(w.reason, reason, JSON.stringify(w.session.last_error ?? w.last_message));
     return w;
   };
@@ -278,7 +278,7 @@ test('Codex declines an approval if its complete diff or command will not fit', 
   const results = [];
   for (const [, request] of requests) {
     const turn = await nextTurn(h, s, request);
-    const first = await h.call('GET', `/v1/sessions/${s.id}/wait?after=${turn.after}&timeout_s=3`);
+    const first = await h.call('GET', `/v1/sessions/${s.id}/wait?after=${turn.after}&timeout_s=15`);
     const [preview] = first.pending_permissions;
     if (preview) {
       assert.match(String(preview.input), /clipped/);

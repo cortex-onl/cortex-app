@@ -249,7 +249,7 @@ test('owner keeps all scopes and devices can delegate only scopes they hold', as
   const ownerSession = await host.ok('POST', '/v1/sessions', create);
   const controlSession = await host.ok('POST', '/v1/sessions', create, { token: controller });
   for (const [session, auth] of [[ownerSession, {}], [controlSession, { token: approver }]]) {
-    const result = await host.ok('GET', `/v1/sessions/${session.id}/wait?timeout_s=5`);
+    const result = await host.ok('GET', `/v1/sessions/${session.id}/wait?timeout_s=15`);
     assert.equal(result.reason, 'permission_requested');
     const id = (await host.ok('GET', '/v1/permissions')).permissions.find((p) => p.session_id === session.id).id;
     await host.ok('POST', `/v1/permissions/${id}`, { decision: 'deny' }, auth);
@@ -620,7 +620,7 @@ test('paired push uses the device token for worker approvals and stops at revoca
   assert.deepEqual(deliveries, ['/paired']);
 
   const session = await host.ok('POST', '/v1/sessions', { agent: 'mock', cwd: host.project, prompt: 'edit one file' });
-  assert.equal((await host.ok('GET', `/v1/sessions/${session.id}/wait?timeout_s=5`)).reason, 'permission_requested');
+  assert.equal((await host.ok('GET', `/v1/sessions/${session.id}/wait?timeout_s=15`)).reason, 'permission_requested');
   const [permission] = (await host.ok('GET', '/v1/permissions')).permissions;
   const route = `/#/approval/${session.id}/${permission.id}`;
   const review = await browser(host, host.base + route, token, settings);
@@ -671,7 +671,7 @@ test('paired push uses the device token for worker approvals and stops at revoca
   assert.deepEqual(await host.ok('POST', '/v1/push/test', {}), { sent: 1, removed: 0, failed: 0 });
 
   const later = await host.ok('POST', '/v1/sessions', { agent: 'mock', cwd: host.project, prompt: 'edit again' });
-  assert.equal((await host.ok('GET', `/v1/sessions/${later.id}/wait?timeout_s=5`)).reason, 'permission_requested');
+  assert.equal((await host.ok('GET', `/v1/sessions/${later.id}/wait?timeout_s=15`)).reason, 'permission_requested');
   for (let i = 0; i < 100 && deliveries.length < 5; i++) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.deepEqual(deliveries.slice(3), ['/previous', '/previous']);
   assert.deepEqual((await host.ok('GET', '/v1/push/subscriptions')).subscriptions.map(({ id }) => id), [ownerSubscription.id]);

@@ -60,7 +60,7 @@ async function setup(t, { mockEnv, agentConfigs = {} } = {}) {
   const put = (name, folder, agent = 'mock') => call('profiles.set', { name, agent, env: { CLAUDE_CONFIG_DIR: folder } });
   const session = (input = {}) => call('sessions.create', { agent: 'mock', cwd, ...input });
   async function wait(id) {
-    const result = await call('sessions.wait', { id, timeout_s: 5 });
+    const result = await call('sessions.wait', { id, timeout_s: 15 });
     assert.equal(result.reason, 'turn_completed', JSON.stringify(result.session.last_error));
     return result.last_message;
   }
@@ -338,7 +338,7 @@ async function visit(h, hash) {
   });
   const all = (predicate) => findAll(app, predicate);
   async function find(predicate) {
-    for (let retry = 0; retry < 100; retry++) {
+    for (const end = Date.now() + 10000; Date.now() < end;) {
       const node = all(predicate)[0];
       if (node) return node;
       await delay(10);

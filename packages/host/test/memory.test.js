@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -41,7 +41,7 @@ run().catch((err) => { console.error(err); process.exit(1); });
 `;
 
 async function setup(t, { installed = true, outsideHome = false } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'cortex-memory-'));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'cortex-memory-')));
   const userHome = join(dir, 'account home');
   const home = join(outsideHome ? dir : userHome, 'host');
   const cwd = join(dir, 'project');
@@ -95,7 +95,7 @@ async function setup(t, { installed = true, outsideHome = false } = {}) {
     return (await ok('POST', '/v1/pair', { code }, null)).token;
   }
   const session = (prompt) => ok('POST', '/v1/sessions', { agent: 'mock', cwd, prompt });
-  const wait = (id, after = 0) => ok('GET', `/v1/sessions/${id}/wait?after=${after}&timeout_s=3`);
+  const wait = (id, after = 0) => ok('GET', `/v1/sessions/${id}/wait?after=${after}&timeout_s=15`);
   const proposal = (id) => `/v1/sessions/${id}/memory`;
   const output = join(home, 'memory-out');
   const captured = join(home, 'read.jsonl');

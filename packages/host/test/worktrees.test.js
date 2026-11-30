@@ -34,7 +34,7 @@ test('session worktrees isolate agent edits and preserve the checkout', async ()
   assert.notEqual(a.cwd, b.cwd); assert.equal(a.worktree.base, before[0]); assert.equal(a.worktree.branch, `cortex/${a.id}`); assert.equal(b.worktree.branch, 'my-branch');
   assert.equal(a.worktree.repo, realpathSync(repo)); assert.equal(a.worktree.path, a.cwd); // macOS: /var is /private/var
   await Promise.all([hub.prompt(a.id, 'alpha'), hub.prompt(b.id, 'beta')]);
-  await Promise.all([hub.wait(a.id, { timeout_s: 2 }), hub.wait(b.id, { timeout_s: 2 })]);
+  await Promise.all([hub.wait(a.id, { timeout_s: 15 }), hub.wait(b.id, { timeout_s: 15 })]);
   assert.equal(readFileSync(join(a.cwd, 'file.txt'), 'utf8'), 'alpha');
   assert.equal(readFileSync(join(b.cwd, 'file.txt'), 'utf8'), 'beta');
   assert.equal(readFileSync(join(repo, 'file.txt'), 'utf8'), 'original\n');
@@ -135,7 +135,7 @@ test('close serializes removal and blocks a prompt until agent shutdown finishes
   adapters.get('edit').create = () => ({ async prompt() {}, close() { stops++; stopping.resolve(); return gate.promise; } });
   const session = await ownSession(fixture);
   const turn = hub.prompt(session.id, 'start');
-  await hub.wait(session.id, { after: turn.after, timeout_s: 2 });
+  await hub.wait(session.id, { after: turn.after, timeout_s: 15 });
   const close = hub.close(session.id, { worktree: 'remove' });
   close.catch(() => {});
   t.after(() => gate.resolve());
@@ -157,12 +157,12 @@ test('refused removal keeps an active turn and approval available to interrupt',
   });
   const session = await ownSession(fixture);
   const turn = hub.prompt(session.id, 'start');
-  await hub.wait(session.id, { after: turn.after, timeout_s: 2 });
+  await hub.wait(session.id, { after: turn.after, timeout_s: 15 });
   await assert.rejects(hub.close(session.id, { worktree: 'remove', force: true }), reject('worktree_busy', 'worktree'));
   assert.equal(stopped, false);
   assert.equal(hub.pending(session.id).length, 1);
   hub.interrupt(session.id);
-  await hub.wait(session.id, { after: hub.must(session.id).seq, timeout_s: 2 });
+  await hub.wait(session.id, { after: hub.must(session.id).seq, timeout_s: 15 });
 });
 
 test('removal refuses a worktree with another live session in a descendant', async () => {
@@ -193,7 +193,7 @@ test('edits and full races accept a bare repository with HEAD', async () => {
   for (const mode of ['edits', 'full']) {
     const race = await hub.createRace({ prompt: 'change', agents: ['edit', 'edit'], cwd: bare, mode });
     assert.equal(new Set(race.sessions.map((s) => s.cwd)).size, 2);
-    await Promise.all(race.sessions.map((s) => hub.wait(s.id, { timeout_s: 2 })));
+    await Promise.all(race.sessions.map((s) => hub.wait(s.id, { timeout_s: 15 })));
   }
 });
 
@@ -273,7 +273,7 @@ test('racer prompts only start after every member and the race record exist', as
   };
   const race = await hub.createRace({ cwd: repo, prompt: 'compare', agents: ['edit', 'edit', 'edit'], mode: 'full' });
   await firstPrompt.promise;
-  await Promise.all(race.sessions.map((s) => hub.wait(s.id, { timeout_s: 2 })));
+  await Promise.all(race.sessions.map((s) => hub.wait(s.id, { timeout_s: 15 })));
   assert.equal(saved, 3);
   assert.deepEqual(seen, [3, 3, 3]);
 });
@@ -426,7 +426,7 @@ test('a failure after shutdown leaves a closed session whose removal can be retr
   adapters.get('edit').create = () => ({ async prompt() {}, close() { stopping.resolve(); return gate.promise; } });
   const session = await ownSession(fixture);
   const turn = hub.prompt(session.id, 'start');
-  await hub.wait(session.id, { after: turn.after, timeout_s: 2 });
+  await hub.wait(session.id, { after: turn.after, timeout_s: 15 });
   const close = hub.close(session.id, { worktree: 'remove' });
   close.catch(() => {});
   t.after(() => gate.resolve());

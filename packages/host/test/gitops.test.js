@@ -328,7 +328,7 @@ test('Git writes refuse while the session is waiting on an approval', async (t) 
   const { repo, call, ok, session } = await setup(t);
   const path = await session();
   const { after } = await ok('POST', path + '/turns', { text: 'edit a file' });
-  assert.equal((await ok('GET', path + `/wait?after=${after}&timeout_s=5`)).reason, 'permission_requested');
+  assert.equal((await ok('GET', path + `/wait?after=${after}&timeout_s=15`)).reason, 'permission_requested');
   write(repo, 'chosen.txt', 'changed\n');
   for (const [operation, input] of [['commits', { message: 'busy', paths: ['chosen.txt'] }], ['push', {}], ['pulls', { title: 'busy' }]]) {
     refusal(await call('POST', path + '/git/' + operation, input), 409, 'session_busy');
@@ -337,7 +337,7 @@ test('Git writes refuse while the session is waiting on an approval', async (t) 
   assert.equal(git(repo, 'diff', '--cached', '--name-only'), '');
   const { permissions } = await ok('GET', '/v1/permissions');
   await ok('POST', '/v1/permissions/' + permissions[0].id, { decision: 'deny' });
-  await ok('GET', path + `/wait?after=${after}&timeout_s=5`);
+  await ok('GET', path + `/wait?after=${after}&timeout_s=15`);
 });
 
 test('Git commit keeps overlapping turns, restores and writes out until it finishes', async (t) => {

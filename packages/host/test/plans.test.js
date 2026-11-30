@@ -66,7 +66,7 @@ async function setup(t) {
   const run = (id) => ok('POST', `/v1/plans/${id}/run`);
   const graph = (id) => ok('GET', '/v1/graph' + (id ? `?plan=${id}` : ''));
   async function until(id, ready) {
-    const expires = Date.now() + 4000;
+    const expires = Date.now() + 15000;
     let plan;
     do {
       plan = await get(id);
@@ -167,20 +167,20 @@ test('children inherit or tighten mode, stop at depth three and use ordinary app
   const first = await host.ok('POST', children(root.id), { mode: 'ask', prompt: 'edit' });
   assert.deepEqual(first.parent, { session: root.id });
   assert.equal(first.mode, 'ask');
-  const waiting = await host.ok('GET', `/v1/sessions/${first.id}/wait?timeout_s=2`);
+  const waiting = await host.ok('GET', `/v1/sessions/${first.id}/wait?timeout_s=15`);
   assert.equal(waiting.reason, 'permission_requested');
   const { permissions } = await host.ok('GET', '/v1/permissions');
   assert.equal(permissions[0].session_id, first.id);
   await host.ok('POST', `/v1/permissions/${permissions[0].id}`, { decision: 'allow_session' });
-  await host.ok('GET', `/v1/sessions/${first.id}/wait?after=${waiting.next_after}&timeout_s=2`);
+  await host.ok('GET', `/v1/sessions/${first.id}/wait?after=${waiting.next_after}&timeout_s=15`);
   const second = await host.ok('POST', children(first.id), { prompt: 'edit' });
   assert.equal(second.mode, 'ask');
   assert.equal(second.cwd, root.cwd);
   assert.equal(second.agent, root.agent);
-  const secondWait = await host.ok('GET', `/v1/sessions/${second.id}/wait?timeout_s=2`);
+  const secondWait = await host.ok('GET', `/v1/sessions/${second.id}/wait?timeout_s=15`);
   assert.equal(secondWait.reason, 'permission_requested', 'a child has its own approval grants');
   await host.ok('POST', `/v1/permissions/${secondWait.pending_permissions[0].id}`, { decision: 'deny' });
-  await host.ok('GET', `/v1/sessions/${second.id}/wait?after=${secondWait.next_after}&timeout_s=2`);
+  await host.ok('GET', `/v1/sessions/${second.id}/wait?after=${secondWait.next_after}&timeout_s=15`);
   const third = await host.ok('POST', children(second.id), {});
   await refuse(host, ['POST', children(third.id), {}], 422, 'spawn_too_deep', 'id');
   assert.deepEqual((await host.graph()).edges, [

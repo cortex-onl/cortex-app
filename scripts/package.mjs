@@ -28,8 +28,11 @@ function collectAssets(dir, prefix) {
 
 function build(output) {
   const help = run(process.execPath, ['--help'], { encoding: 'utf8' });
-  if (!/^\s*--build-sea(?:[=\s]|$)/m.test(help)) {
-    throw new Error(`Node.js ${process.version} lacks --build-sea. Run this script with Node.js 26 or later that supports node --build-sea.`);
+  const turnedOff = process.config.variables?.single_executable_application === false;
+  if (turnedOff || !/^\s*--build-sea(?:[=\s]|$)/m.test(help)) {
+    throw new Error(turnedOff
+      ? `Node.js ${process.version} lacks --build-sea support: this build of Node.js has single executable applications turned off. Run this script with a Node.js 26 or later build that has them, such as the one from nodejs.org.`
+      : `Node.js ${process.version} lacks --build-sea. Run this script with Node.js 26 or later that supports node --build-sea.`);
   }
 
   const { version } = JSON.parse(readFileSync(join(host, 'package.json'), 'utf8'));

@@ -20,7 +20,7 @@ const installer = at('../../../scripts/install.sh');
 const packager = at('../../../scripts/package.mjs');
 const manifest = JSON.parse(readFileSync(join(host, 'package.json'), 'utf8'));
 const tarball = 'cortex-onl-host-' + manifest.version + '.tgz';
-const seaSupported = /^\s*--build-sea(?:[=\s]|$)/m.test(execFileSync(process.execPath, ['--help'], { encoding: 'utf8' }));
+const seaSupported = process.config.variables.single_executable_application !== false && /^\s*--build-sea(?:[=\s]|$)/m.test(execFileSync(process.execPath, ['--help'], { encoding: 'utf8' }));
 const seaSkip = seaSupported ? false : process.version + ' does not support node --build-sea';
 const standIn = '#!/bin/sh\nprintf "stand-in\\n"\n';
 const digest = createHash('sha256').update(standIn).digest('hex');

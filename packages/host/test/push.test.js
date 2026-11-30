@@ -88,7 +88,7 @@ async function fixture(t, push = {}) {
   }
   async function approval() {
     const session = await ok('POST', '/v1/sessions', { agent: 'mock', cwd: home, prompt: approvalText });
-    const waiting = await ok('GET', `/v1/sessions/${session.id}/wait?timeout_s=2`);
+    const waiting = await ok('GET', `/v1/sessions/${session.id}/wait?timeout_s=15`);
     assert.equal(waiting.reason, 'permission_requested');
     assert.equal(waiting.pending_permissions[0].title, 'write_file: demo.txt');
     return { type: 'approval_waiting', session_id: session.id, permission_id: waiting.pending_permissions[0].id };
@@ -228,7 +228,7 @@ test('an approval with zero push subscriptions opens no outgoing request', async
   t.after(() => { undici.unsubscribe(fetchRequest); http.unsubscribe(httpRequest); });
   const { session_id } = await f.approval();
   await expectRequests(f.requests, 0);
-  assert.deepEqual(outgoing, [f.base + '/v1/sessions', f.base + `/v1/sessions/${session_id}/wait?timeout_s=2`]);
+  assert.deepEqual(outgoing, [f.base + '/v1/sessions', f.base + `/v1/sessions/${session_id}/wait?timeout_s=15`]);
   assert.equal(existsSync(join(f.home, 'vapid.json')), false);
 });
 

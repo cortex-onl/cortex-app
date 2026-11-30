@@ -37,7 +37,8 @@ export function observeChild(child) {
   return {
     done,
     async stop() {
-      if (child.exitCode !== null || child.signalCode !== null) return done;
+      // A child that failed to spawn has no pid until its error arrives; kill() would signal this process's own group.
+      if (!child.pid || child.exitCode !== null || child.signalCode !== null) return done;
       child.kill('SIGTERM');
       const kill = setTimeout(() => child.kill('SIGKILL'), 4000);
       kill.unref();

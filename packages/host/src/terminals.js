@@ -12,6 +12,7 @@ const replayLimit = 256 * 1024;
 const linux = process.platform === 'linux';
 const mac = process.platform === 'darwin';
 const quote = (arg) => "'" + arg.replaceAll("'", "'\\''") + "'";
+const macRelay = 'exec 3<&0; /bin/cat <&3 3<&- | { "$0" -q /dev/null /bin/sh -c "$1" 3<&-; s=$?; /usr/bin/pkill -P $$ -x cat 2>/dev/null; exit "$s"; }';
 const unavailable = () => new ApiError(501, 'terminal_unavailable', 'The system script program could not start an interactive terminal.',
   'Use macOS with BSD script or Linux with util-linux script on PATH, then open a new terminal.');
 
@@ -198,8 +199,12 @@ export class Terminals {
     const candidate = process.env.SHELL;
     const shell = candidate && isAbsolute(candidate) && executable(candidate) ? candidate : '/bin/sh';
     const bootstrap = `test -t 0 && test -t 1 || exit 1; printf 'cortex-pty:%s\\n' "$$"; export SHELL=${quote(shell)}; exec ${quote(shell)} -i`;
-    const args = linux ? ['-qfec', bootstrap, '/dev/null'] : ['-q', '/dev/null', '/bin/sh', '-c', bootstrap];
-    const child = spawn(script, args, { cwd, detached: true, env: {
+    // BSD script stops unless reading terminal settings from its input fails with ENOTTY, and Node's
+    // pipes are sockets (EOPNOTSUPP). On macOS, cat relays input through a real pipe and is stopped
+    // when script exits, so the host sees the terminal close.
+    const [program, args] = linux ? [script, ['-qfec', bootstrap, '/dev/null']]
+      : ['/bin/sh', ['-c', macRelay, script, bootstrap]];
+    const child = spawn(program, args, { cwd, detached: true, env: {
       ...process.env, SHELL: '/bin/sh', TERM: 'xterm-256color', COLUMNS: String(cols), LINES: String(rows),
     } });
     const id = newId('term');

@@ -146,7 +146,7 @@ test('closing a terminal ends its shell, foreground job and background job', asy
   const h = await setup(t);
   const { id, pid } = await h.open();
   const out = await h.stream(id);
-  await h.write(id, `sleep 1000 & printf 'back:%s\\n' "$!"\nsh -c 'trap "" TERM; printf "fore:%s\\n" "$$"; exec sleep 1000'\n`);
+  await h.write(id, `sleep 1000 & printf 'back:%s\\n' $!\nsh -c 'trap "" TERM; printf "fore:%s\\n" "$$"; exec sleep 1000'\n`);
   const text = await out.until(/fore:[0-9]+/);
   const children = [/back:(\d+)/, /fore:(\d+)/].map((pattern) => Number(pattern.exec(text)?.[1]));
   for (const child of children) assert.equal(process.kill(child, 0), true);

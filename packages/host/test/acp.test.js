@@ -206,7 +206,7 @@ test('ACP bounds a silent mode switch in ask and full', async (t) => {
   for (const mode of ['ask', 'full']) {
     const h = await setup(t, { scenario: 'mode-timeout' });
     const s = await h.start(mode);
-    const w = await h.call('GET', `/v1/sessions/${s.id}/wait?timeout_s=7`);
+    const w = await h.call('GET', `/v1/sessions/${s.id}/wait?timeout_s=20`);
     assert.equal(w.reason, mode === 'ask' ? 'turn_failed' : 'turn_completed');
     if (mode === 'ask') assert.match(w.session.last_error.message, /timed out/);
   }

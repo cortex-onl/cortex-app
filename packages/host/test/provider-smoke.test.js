@@ -193,8 +193,13 @@ test('smoke cleans setup errors, spawn errors and children that already exited b
   assert.equal(failed.status, 1);
   assert.match(failed.stdout, /ENOENT/);
   assert.deepEqual(readdirSync(parent), []);
-  const missing = observeChild(spawn(join(parent, 'missing-program')));
+  const unstarted = spawn(join(parent, 'missing-program'));
+  let signalled = 0;
+  const kill = unstarted.kill.bind(unstarted);
+  unstarted.kill = (...args) => { signalled++; return kill(...args); };
+  const missing = observeChild(unstarted);
   assert.equal((await missing.stop()).error?.code, 'ENOENT');
+  assert.equal(signalled, 0, 'stopping a child that never started must not send a signal');
 
   const proc = spawn(process.execPath, ['-e', 'setInterval(() => {}, 5000)']);
   const exited = once(proc, 'exit');
