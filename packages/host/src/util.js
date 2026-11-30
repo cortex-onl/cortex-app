@@ -81,6 +81,10 @@ export function validate(schema, input, opName) {
     }
     if (rule.type === 'integer' || rule.type === 'number') {
       const n = Number(v);
+      if (rule.strict && (!Number.isSafeInteger(n) || (typeof v !== 'number' && (typeof v !== 'string' || !/^-?\d+$/.test(v))))) {
+        throw new ApiError(400, 'bad_field', `"${field}" must be an integer.`,
+          `Send "${field}" as an integer from the checkpoint list.`, field);
+      }
       if (!Number.isFinite(n)) {
         throw new ApiError(400, 'bad_field', `"${field}" must be a number, got ${JSON.stringify(v)}.`,
           `Send "${field}" as a number.`, field);

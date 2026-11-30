@@ -582,7 +582,7 @@
   "/v1/sessions/{id}/changes": {
    "get": {
     "operationId": "sessions.changes",
-    "summary": "List changes since the last git commit, including new files, and return a bounded patch. The summary explains when the patch is incomplete.",
+    "summary": "List changes since the last git commit or between the start and end checkpoints of one turn. Return a bounded patch and explain when it is incomplete.",
     "parameters": [
      {
       "name": "id",
@@ -601,6 +601,15 @@
       "schema": {
        "type": "integer",
        "default": 200000
+      }
+     },
+     {
+      "name": "turn",
+      "in": "query",
+      "required": false,
+      "description": "Compare this turn’s start and end checkpoints. Omit to review changes since the last commit.",
+      "schema": {
+       "type": "integer"
       }
      }
     ],
@@ -627,6 +636,122 @@
         "schema": {
          "$ref": "#/components/schemas/Error"
         }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/sessions/{id}/checkpoints": {
+   "get": {
+    "operationId": "sessions.checkpoints",
+    "summary": "List this session’s start and end checkpoints and whether checkpoint storage is available.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The session id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/sessions/{id}/restore": {
+   "post": {
+    "operationId": "sessions.restore",
+    "summary": "Restore the session folder to a checkpoint and return the pre-restore checkpoint number as saved_as.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The session id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "turn": {
+          "type": "integer",
+          "description": "The checkpoint’s turn number or a saved_as number from a previous restore."
+         },
+         "at": {
+          "type": "string",
+          "enum": [
+           "start",
+           "end"
+          ],
+          "default": "start",
+          "description": "The checkpoint at the start or end of the specified turn. Use start for saved_as."
+         }
+        },
+        "required": [
+         "turn"
+        ]
        }
       }
      }

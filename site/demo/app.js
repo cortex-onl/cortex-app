@@ -140,8 +140,9 @@ function permCard(p, withContext) {
 
 // ---- the session timeline ----------------------------------------------------------------------
 class Timeline {
-  constructor(id, root, onBusy) {
+  constructor(id, root, onBusy, onReview) {
     this.id = id; this.root = root; this.onBusy = onBusy; this.after = 0; this.tools = new Map(); this.live = null;
+    this.onReview = onReview; this.checkpoints = new Map();
     this.stop = follow(() => `/v1/sessions/${id}/events?after=${this.after}`, (ev) => this.apply(ev));
   }
   add(el) {
@@ -149,6 +150,21 @@ class Timeline {
     this.root.append(el); if (stick) box.scrollTop = box.scrollHeight;
   }
   endLive() { if (this.live) { this.live.remove(); this.live = null; } }
+  turnActions(turn) {
+    const points = this.checkpoints.get(turn);
+    this.checkpoints.delete(turn);
+    if (window.CORTEX_DEMO || !points?.has('start')) return;
+    this.add(h('div', { class: 'card' }, h('div', { class: 'acts' },
+      h('button', { class: 'btn', disabled: !points.has('end'), onclick: () => this.onReview(turn) }, 'Changes in this turn'),
+      h('button', { class: 'btn danger', onclick: async (event) => {
+        if (!confirm(`Restore files to their state before turn ${turn}? This can overwrite files changed since then and delete files added since then. Cortex will save the current files first.`)) return;
+        const button = event.currentTarget;
+        button.disabled = true;
+        try { await api('POST', `/v1/sessions/${this.id}/restore`, { turn, at: 'start' }); }
+        catch (e) { toast(e); }
+        finally { button.disabled = false; }
+      } }, 'Restore to before this turn'))));
+  }
   apply(ev) {
     if (ev.type === '_ready') return;
     if (!ev.ephemeral) { if (ev.seq <= this.after) return; this.after = ev.seq; }
@@ -176,8 +192,18 @@ class Timeline {
       }
       case 'permission.auto': this.add(h('div', { class: 'note' }, `Allowed without asking: ${d.title} (${d.rule}).`)); break;
       case 'plan.updated': this.add(h('div', { class: 'card' }, h('h3', null, 'Plan'), d.entries.map((e) => h('p', null, `${e.status === 'completed' ? '✓' : e.status === 'in_progress' ? '→' : '·'} ${e.content}`)))); break;
-      case 'turn.completed': this.endLive(); this.onBusy(false); break;
-      case 'turn.failed': this.endLive(); this.add(h('div', { class: 'card fail' }, h('h3', null, d.message), h('p', null, d.fix))); this.onBusy(false); break;
+      case 'checkpoint.created': {
+        if (d.turn > 0) {
+          const points = this.checkpoints.get(d.turn) || new Set();
+          points.add(d.at); this.checkpoints.set(d.turn, points);
+        }
+        break;
+      }
+      case 'checkpoint.restored':
+        this.add(h('div', { class: 'note' }, `Restored checkpoint ${d.turn} (${d.at}). Undo checkpoint number ${d.saved_as}.`));
+        break;
+      case 'turn.completed': this.endLive(); this.turnActions(d.turn); this.onBusy(false); break;
+      case 'turn.failed': this.endLive(); this.add(h('div', { class: 'card fail' }, h('h3', null, d.message), h('p', null, d.fix))); this.turnActions(d.turn); this.onBusy(false); break;
       case 'session.closed': this.add(h('div', { class: 'note' }, 'This session is closed. Its log stays on the host.')); this.onBusy(false); break;
     }
   }
@@ -230,14 +256,12 @@ function renderSession(id) {
   // What the folder looks like next to its last commit: the review step after the agent worked.
   const review = h('div', { class: 'review hide' });
   const reviewBtn = h('button', { class: 'btn quiet', 'aria-pressed': 'false' }, 'Changes');
-  reviewBtn.addEventListener('click', async () => {
-    const opening = review.classList.contains('hide');
-    review.classList.toggle('hide', !opening); timeline.classList.toggle('hide', opening);
-    reviewBtn.setAttribute('aria-pressed', String(opening)); reviewBtn.textContent = opening ? 'Timeline' : 'Changes';
-    if (!opening) return;
+  const showReview = async (turn) => {
+    review.classList.remove('hide'); timeline.classList.add('hide');
+    reviewBtn.setAttribute('aria-pressed', 'true'); reviewBtn.textContent = 'Timeline';
     review.replaceChildren(h('p', { class: 'note' }, 'Reading the folder…'));
     try {
-      const c = await api('GET', `/v1/sessions/${id}/changes`);
+      const c = await api('GET', `/v1/sessions/${id}/changes${turn === undefined ? '' : `?turn=${turn}`}`);
       // A patch read by a person: the file name once, the hunks, and none of git's bookkeeping lines.
       const lines = [];
       for (const l of c.patch.replace(/\n$/, '').split('\n')) {
@@ -253,6 +277,11 @@ function renderSession(id) {
         c.truncated && h('p', { class: 'note' }, 'The patch is incomplete. Check the listed files in the project folder.'),
       ].filter(Boolean));
     } catch (e) { review.replaceChildren(); toast(e); }
+  };
+  reviewBtn.addEventListener('click', () => {
+    if (review.classList.contains('hide')) return showReview();
+    review.classList.add('hide'); timeline.classList.remove('hide');
+    reviewBtn.setAttribute('aria-pressed', 'false'); reviewBtn.textContent = 'Changes';
   });
   main.replaceChildren(
     h('header', { class: 'bar' },
@@ -263,7 +292,7 @@ function renderSession(id) {
     h('div', { class: 'scroll' }, timeline, review),
     h('div', { class: 'composer' }, text, send, stopBtn));
   state.timeline?.stop();
-  state.timeline = new Timeline(id, timeline, busy);
+  state.timeline = new Timeline(id, timeline, busy, showReview);
   busy(s?.state === 'running' || s?.state === 'waiting');
 }
 

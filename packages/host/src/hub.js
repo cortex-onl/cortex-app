@@ -5,6 +5,7 @@ import { realpathSync, statSync } from 'node:fs';
 import { resolve as resolvePath, basename, join } from 'node:path';
 import * as worktrees from './worktrees.js';
 import { ApiError, newId, now, clip } from './util.js';
+import { Checkpoints } from './checkpoints.js';
 
 export const MODES = ['ask', 'edits', 'full'];
 const short = (session, title) => String(title ?? '').replaceAll(`${session.cwd}/`, '');
@@ -25,10 +26,12 @@ export class Hub extends EventEmitter {
     this.setMaxListeners(0);
     this.store = store; this.adapters = adapters; this.config = config;
     this.sessions = new Map(); this.runs = new Map(); this.permissions = new Map();
+    this.checkpoints = new Checkpoints(store.dir, config.checkpoints, (...args) => this.event(...args));
     this.races = new Map(Object.entries(store.readJson('..', 'races.json', {})));
     for (const s of store.loadSessions()) {
       this.sessions.set(s.id, s);
       if (s.state === 'running' || s.state === 'waiting') {
+        this.event(s, 'checkpoint.skipped', { turn: s.turns, reason: 'The host restarted before the end checkpoint.' });
         this.event(s, 'turn.failed', {
           turn: s.turns, code: 'host_restarted',
           message: 'The host restarted while this turn was running.', fix: 'Send the message again.',
@@ -156,26 +159,38 @@ export class Hub extends EventEmitter {
   prompt(id, text) {
     const session = this.must(id);
     if (session.state === 'closed') throw new ApiError(409, 'session_closed', 'This session is closed.', 'Start a new one with sessions.create.');
-    if (session.state !== 'idle') {
+    if (session.state !== 'idle' || this.checkpoints.isRestoring(session)) {
       throw new ApiError(409, 'turn_in_progress', 'This session is still working on the last message.',
         'Call sessions.wait until it returns, or sessions.interrupt, then send again.');
     }
     const run = this.#run(session);
     const turn = session.turns + 1;
     const label = session.agent_label;
+    const progress = session._progress = { started: false, interrupted: false };
+    this.checkpoints.active.add(session);
     this.event(session, 'turn.started', { turn, text });
-    Promise.resolve().then(() => run.prompt(text)).then(
-      (r) => { if (session.state !== 'closed') this.event(session, 'turn.completed', { turn, stop_reason: r?.stop_reason || 'end_turn' }); },
+    this.checkpoints.capture(session, turn, 'start').then(() => {
+      if (session.state === 'closed' || progress.interrupted) return { stop_reason: 'cancelled' };
+      progress.started = true;
+      return run.prompt(text);
+    }).then(
+      (r) => this.#finishTurn(session, turn, 'turn.completed', { stop_reason: r?.stop_reason || 'end_turn' }),
       (err) => {
         this.#cancelPermissions(session, 'The turn ended before this was answered.');
-        if (session.state === 'closed') return;
-        this.event(session, 'turn.failed', {
-          turn, code: err.code || 'agent_error', message: clip(String(err.message || err), 2000),
+        return this.#finishTurn(session, turn, 'turn.failed', {
+          code: err.code || 'agent_error', message: clip(String(err.message || err), 2000),
           fix: err.fix || `Check that ${label} runs from a terminal on this machine and is signed in, then send the message again.`,
         });
       },
     );
     return { session_id: id, turn, after: session.seq };
+  }
+
+  async #finishTurn(session, turn, type, data) {
+    if (session.state !== 'closed') await this.checkpoints.capture(session, turn, 'end');
+    this.checkpoints.active.delete(session);
+    delete session._progress;
+    if (session.state !== 'closed') this.event(session, type, { turn, ...data });
   }
 
   interrupt(id) {
@@ -185,7 +200,8 @@ export class Hub extends EventEmitter {
       throw new ApiError(409, 'nothing_running', 'This session has no turn in progress.', 'Nothing to interrupt. Send a message with sessions.prompt.');
     }
     this.#cancelPermissions(session, 'Interrupted.');
-    run.interrupt();
+    if (session._progress?.started) run.interrupt();
+    else if (session._progress) session._progress.interrupted = true;
     return { session_id: id, interrupted: true };
   }
 

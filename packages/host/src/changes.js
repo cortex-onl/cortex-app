@@ -27,14 +27,7 @@ export async function changes(cwd, maxBytes = 200_000) {
     git(cwd, ['ls-files', '--others', '--exclude-standard', '-z']),
   ]);
 
-  const files = new Map();
-  const cells = (names || '').split('\0').filter(Boolean);
-  for (let i = 0; i + 1 < cells.length; i += 2) files.set(cells[i + 1], { path: cells[i + 1], change: WORD[cells[i][0]] || 'modified', added: null, removed: null });
-  for (const row of (counts || '').split('\0').filter(Boolean)) {
-    const [added, removed, path] = row.split('\t');
-    const file = files.get(path);
-    if (file && added !== '-') { file.added = Number(added); file.removed = Number(removed); }
-  }
+  const files = readFiles(names, counts);
   let patch = tracked || '';
   const fresh = (others || '').split('\0').filter(Boolean);
   let failedNew = 0;
@@ -48,22 +41,62 @@ export async function changes(cwd, maxBytes = 200_000) {
   }
   for (const path of fresh.slice(NEW_FILE_LIMIT)) files.set(path, { path, change: 'new', added: null, removed: null });
 
+  return patchAnswer({ files, patch, maxBytes, branch, since: 'since the last commit',
+    omitted: Math.max(0, fresh.length - NEW_FILE_LIMIT),
+    incomplete: tracked === null || names === null || counts === null || others === null || failedNew });
+}
+
+/** Compare two immutable checkpoint commits, using the same review shape and patch limits. */
+export async function checkpointChanges(runGit, turn, start, end, maxBytes) {
+  const read = (args) => runGit(args).catch(() => null);
+  const diff = ['diff-tree', '--no-commit-id', '-r', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', start, end];
+  const [names, counts, tracked] = await Promise.all([
+    read([...diff, '--name-status', '-z']), read([...diff, '--numstat', '-z']),
+    read([...diff, '-p', '--diff-filter=a']),
+  ]);
+  const files = readFiles(names, counts, true);
+  const fresh = [];
+  for (const file of files.values()) {
+    if (file.change === 'added') {
+      file.change = 'new';
+      fresh.push(file.path);
+      if (fresh.length > NEW_FILE_LIMIT) file.added = file.removed = null;
+    }
+  }
+  const additions = fresh.length ? await read([
+    ...diff, '-p', '--diff-filter=A', '--', ...fresh.slice(0, NEW_FILE_LIMIT).map((path) => `:(top,literal)${path}`),
+  ]) : '';
+  return patchAnswer({ files, patch: (tracked || '') + (additions || ''), maxBytes, branch: null,
+    since: `in turn ${turn}`, omitted: Math.max(0, fresh.length - NEW_FILE_LIMIT),
+    incomplete: names === null || counts === null || tracked === null || additions === null });
+}
+
+function readFiles(names, counts, countTabbedPaths = false) {
+  const files = new Map();
+  const cells = (names || '').split('\0').filter(Boolean);
+  for (let i = 0; i + 1 < cells.length; i += 2) files.set(cells[i + 1], { path: cells[i + 1], change: WORD[cells[i][0]] || 'modified', added: null, removed: null });
+  for (const row of (counts || '').split('\0').filter(Boolean)) {
+    const [added, removed, ...path] = row.split('\t');
+    const file = files.get(countTabbedPaths ? path.join('\t') : path[0]);
+    if (file && added !== '-') { file.added = Number(added); file.removed = Number(removed); }
+  }
+  return files;
+}
+
+function patchAnswer({ files, patch, maxBytes, branch, since, omitted, incomplete }) {
   const list = [...files.values()];
   const added = list.reduce((n, f) => n + (f.added || 0), 0);
   const removed = list.reduce((n, f) => n + (f.removed || 0), 0);
   const limit = Math.max(1000, Math.min(Number(maxBytes) || 200_000, 2_000_000));
   const reasons = [];
-  const omitted = Math.max(0, fresh.length - NEW_FILE_LIMIT);
   if (omitted) reasons.push(`${omitted} new ${omitted === 1 ? 'file was' : 'files were'} left out of the patch (limit: ${NEW_FILE_LIMIT} new files).`);
-  if (tracked === null || names === null || counts === null || others === null || failedNew) {
-    reasons.push('Git could not read all changes.');
-  }
+  if (incomplete) reasons.push('Git could not read all changes.');
   if (patch.length > limit) {
     patch = patch.slice(0, patch.lastIndexOf('\n', limit) + 1);
     reasons.push(`The patch reached the ${limit}-character limit.`);
   }
   const summary = list.length
-    ? `${list.length} ${list.length === 1 ? 'file' : 'files'} changed since the last commit: ${added} ${added === 1 ? 'line' : 'lines'} added, ${removed} removed.`
-    : reasons.length ? 'No changes were listed.' : 'Nothing has changed since the last commit.';
+    ? `${list.length} ${list.length === 1 ? 'file' : 'files'} changed ${since}: ${added} ${added === 1 ? 'line' : 'lines'} added, ${removed} removed.`
+    : reasons.length ? 'No changes were listed.' : `Nothing has changed ${since}.`;
   return { git: true, branch, summary: [summary, ...reasons].join(' '), files: list, patch, truncated: reasons.length > 0 };
 }

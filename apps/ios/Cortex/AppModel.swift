@@ -6,6 +6,7 @@ enum Route: Hashable {
     case newSession
     case race(String)
     case changes(String)
+    case turnChanges(String, Int)
 
     /// Links another app, a notification or an agent can hand to a person:
     /// cortex://session/<id>   cortex://session/<id>/changes   cortex://race/<id>   cortex://new
@@ -219,6 +220,7 @@ enum TimelineEntry: Equatable {
     case plan([PlanStep])
     case failure(message: String, fix: String)
     case note(String)
+    case turnActions(Int, canReview: Bool)
 }
 
 struct TimelineItem: Identifiable, Equatable {
@@ -234,6 +236,7 @@ final class TimelineModel {
     private(set) var live: String?
     private(set) var busy = false
     private(set) var after = 0
+    private var checkpoints: [Int: Set<String>] = [:]
 
     func apply(_ event: HostEvent) {
         let stored = event.ephemeral != true
@@ -284,17 +287,32 @@ final class TimelineModel {
         case "plan.updated":
             let steps = (data["entries"]?.array ?? []).map { PlanStep(content: $0["content"]?.string ?? "", status: $0["status"]?.string ?? "pending") }
             items.append(.init(id: key, entry: .plan(steps)))
+        case "checkpoint.created":
+            if let turn = data["turn"]?.int, turn > 0, let at = data["at"]?.string {
+                checkpoints[turn, default: []].insert(at)
+            }
+        case "checkpoint.restored":
+            if let turn = data["turn"]?.int, let at = data["at"]?.string, let saved = data["saved_as"]?.int {
+                items.append(.init(id: key, entry: .note("Restored checkpoint \(turn) (\(at)). Undo checkpoint number \(saved).")))
+            }
         case "turn.completed":
             live = nil; busy = false
+            addTurnActions(data["turn"]?.int, key: key)
         case "turn.failed":
             live = nil; busy = false
             items.append(.init(id: key, entry: .failure(message: data["message"]?.string ?? "The turn failed.", fix: data["fix"]?.string ?? "")))
+            addTurnActions(data["turn"]?.int, key: "\(key)-actions")
         case "session.closed":
             busy = false
             items.append(.init(id: key, entry: .note("This session is closed. Its log stays on the host.")))
         default:
             break
         }
+    }
+
+    private func addTurnActions(_ turn: Int?, key: String) {
+        guard let turn, let points = checkpoints.removeValue(forKey: turn), points.contains("start") else { return }
+        items.append(.init(id: key, entry: .turnActions(turn, canReview: points.contains("end"))))
     }
 
     func setBusy(_ value: Bool) { busy = value }

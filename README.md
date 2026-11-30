@@ -56,6 +56,18 @@ The host needs Node 22 or newer and uses the Node standard library. <!-- claim:C
 - **Race agents.** Give the same task to several agents and compare the answers side by side. <!-- claim:C8 --> In `edits` and `full`, each racer gets its own git worktree in a repository with a commit. <!-- claim:C8 --> In `ask`, racers share the folder and use their usual approval rules. <!-- claim:C8 -->
 - **Stop, continue, close.** You can interrupt a turn, send a follow-up to an idle session or close it and keep the log. <!-- claim:C35 -->
 
+## Checkpoints and restore
+
+The host uses Git to save the session folder before each turn and after it completes or fails, including for folders without a Git repository. <!-- claim:C200 --> Checkpoints live in a separate bare repository at `<host home>/checkpoints/<session-id>.git`, and leave the project repository’s refs, index, stash and config alone. <!-- claim:C201 -->
+
+In the browser and iPhone session timeline, **Changes in this turn** compares the two checkpoints and **Restore to before this turn** asks for confirmation before restoring an available start checkpoint. <!-- claim:C202 --> The per-turn patch has the same character and new-file limits as the folder-wide changes view. <!-- claim:C202 -->
+
+Restore can overwrite changed files and remove files added since the checkpoint. <!-- claim:C201 --> It preserves files excluded by the folder’s `.gitignore` rules and refuses if a protected path would be overwritten. <!-- claim:C203 --> The host refuses restore while a turn is running or waiting for approval in the folder. <!-- claim:C204 --> A successful restore returns a negative checkpoint number as `saved_as`, which you can pass back as `turn` with `at: "start"` to undo the restore. <!-- claim:C205 -->
+
+The default checkpoint limits are 10,000 files and 100,000,000 bytes of file content after ignore rules. <!-- claim:C206 --> Set `checkpoints.max_files` and `checkpoints.max_bytes` in the host’s `config.json` to change them. <!-- claim:C206 --> If a snapshot is skipped, the session log records the reason, and restore requires a successful snapshot of the current files before it writes. <!-- claim:C206 -->
+
+The host exposes `sessions.checkpoints`, `sessions.restore`, and the optional `turn` input on `sessions.changes` in HTTP, OpenAPI, the host guide, MCP and `cortex-host call`. <!-- claim:C207 -->
+
 ## Approval modes
 
 | Mode | Built-in model loop |

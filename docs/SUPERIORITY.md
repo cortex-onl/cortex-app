@@ -1,6 +1,6 @@
 # Scorecard against T3 Code
 
-The bar for this project is to be better than T3 Code. This page scores that bar row by row, and it is not met yet. Cortex is ahead on 8 rows, level on 5 and behind on 16.
+The bar for this project is to be better than T3 Code. This page scores that bar row by row, and it is not met yet. Cortex is ahead on 8 rows, level on 6 and behind on 15.
 
 Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 Code rows come from T3 Code's own README and user docs as read that day (file named in each row); where we did not read a primary source the row says "not assessed" instead of guessing.
 
@@ -26,6 +26,7 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 | 11 | Host can run on one machine without a Cortex account | Yes |
 | 12 | MIT license | Yes |
 | 13 | Approvals reach the phone while the app is open | Yes |
+| 20 | Rollback | Checkpoints per turn, per-turn diffs and restore. Checks “two turns restore files without changing the project repository state” and “per-turn changes compare only that turn and retain patch limits” in `packages/host/test/checkpoints.test.js`. |
 
 ## Behind today
 
@@ -37,7 +38,6 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 | 17 | Notifications while the phone sleeps | None | Mobile push | Apple push plus a small relay the person can self-host |
 | 18 | Pairing | Paste a link | QR, LAN pairing, scoped tokens, optional device approval | QR on the host page and in the terminal; per-device tokens |
 | 19 | Reach from outside the house | Bring your own private network | A managed tunnel, a Tailscale guide, managed SSH hosts | A guide first, then a built-in peer-to-peer path |
-| 20 | Rollback | The changes view shows the folder against its last commit | Checkpoints per turn with rollback, per-turn diffs | A checkpoint ref per turn and a restore operation |
 | 21 | Pull requests | None | Commit, push, open and review pull requests in the app | Operations for commit, push, open; a review screen |
 | 22 | Terminal | None | Terminals in the app | A terminal operation with its own approval scope |
 | 23 | Worktree per session | Sessions can create their own worktree from HEAD; races in `edits` and `full` use separate worktrees. | Each thread can have its own | Level. Check: `session worktrees isolate agent edits and preserve the checkout` |

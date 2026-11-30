@@ -89,9 +89,22 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 
 ### sessions.changes
 
-`GET /v1/sessions/{id}/changes` List changes since the last git commit, including new files, and return a bounded patch. The summary explains when the patch is incomplete.
+`GET /v1/sessions/{id}/changes` List changes since the last git commit or between the start and end checkpoints of one turn. Return a bounded patch and explain when it is incomplete.
 - `id` (string, required, in the path): The session id.
 - `max_bytes` (integer, optional, default 200000): Limit the patch to about this many characters. The patch also includes at most 40 new files. Incomplete patches set "truncated".
+- `turn` (integer, optional): Compare this turn’s start and end checkpoints. Omit to review changes since the last commit.
+
+### sessions.checkpoints
+
+`GET /v1/sessions/{id}/checkpoints` List this session’s start and end checkpoints and whether checkpoint storage is available.
+- `id` (string, required, in the path): The session id.
+
+### sessions.restore
+
+`POST /v1/sessions/{id}/restore` Restore the session folder to a checkpoint and return the pre-restore checkpoint number as saved_as.
+- `id` (string, required, in the path): The session id.
+- `turn` (integer, required): The checkpoint’s turn number or a saved_as number from a previous restore.
+- `at` (string, optional, one of start | end, default start): The checkpoint at the start or end of the specified turn. Use start for saved_as.
 
 ### sessions.interrupt
 

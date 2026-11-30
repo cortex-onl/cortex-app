@@ -172,6 +172,9 @@ struct SessionView: View {
     @State private var draft = ""
     @State private var sending = false
     @State private var confirmClose = false
+    @State private var confirmRestore = false
+    @State private var restoreTurn: Int?
+    @State private var restoring = false
     @FocusState private var composing: Bool
 
     private var session: Session? { model.session(id) }
@@ -182,7 +185,11 @@ struct SessionView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Theme.Space.sm) {
                     ForEach(timeline.items) { item in
-                        TimelineRow(item: item)
+                        if case .turnActions(let turn, let canReview) = item.entry {
+                            turnActions(turn, canReview: canReview)
+                        } else {
+                            TimelineRow(item: item)
+                        }
                     }
                     if let live = timeline.live {
                         Text(live + " ▍").font(.callout).foregroundStyle(Theme.Palette.ink)
@@ -227,9 +234,37 @@ struct SessionView: View {
             Button("Close session", role: .destructive) { Task { await model.close(id); model.path = [] } }
             Button("Keep it open", role: .cancel) {}
         }
+        .confirmationDialog("Restore files to before this turn?", isPresented: $confirmRestore, titleVisibility: .visible, presenting: restoreTurn) { turn in
+            Button("Restore files", role: .destructive) { restore(turn) }
+            Button("Cancel", role: .cancel) {}
+        } message: { turn in
+            Text("This can overwrite files changed since turn \(turn) started and delete files added since then. Cortex will save the current files first.")
+        }
         .task(id: id) {
             timeline.setBusy(session?.isBusy ?? false)
             if let client = model.client { await timeline.follow(client, session: id) }
+        }
+    }
+
+    private func turnActions(_ turn: Int, canReview: Bool) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            Button("Changes in this turn") { model.path.append(.turnChanges(id, turn)) }
+                .buttonStyle(HouseButton(look: .plain)).disabled(!canReview)
+            Button("Restore to before this turn") {
+                restoreTurn = turn
+                confirmRestore = true
+            }
+            .buttonStyle(HouseButton(look: .danger)).disabled(timeline.busy || restoring)
+        }
+    }
+
+    private func restore(_ turn: Int) {
+        restoring = true
+        Task {
+            let _: JSONValue? = await model.attempt {
+                try await $0.send("POST", "/v1/sessions/\(id)/restore", body: ["turn": turn, "at": "start"])
+            }
+            restoring = false
         }
     }
 
@@ -303,6 +338,8 @@ struct TimelineRow: View {
             }
         case .note(let text):
             Text(text).font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+        case .turnActions:
+            EmptyView()
         }
     }
 }
@@ -524,8 +561,14 @@ struct RaceView: View {
 struct ChangesView: View {
     @Environment(AppModel.self) private var model
     let id: String
+    let turn: Int?
     @State private var changes: Changes?
     @State private var loading = true
+
+    init(id: String, turn: Int? = nil) {
+        self.id = id
+        self.turn = turn
+    }
 
     var body: some View {
         ScrollView {
@@ -555,14 +598,15 @@ struct ChangesView: View {
         }
         .background(Theme.Palette.bg)
         .refreshable { await load() }
-        .navigationTitle("Changes")
+        .navigationTitle(turn.map { "Changes in turn \($0)" } ?? "Changes")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
     }
 
     private func load() async {
         loading = true
-        let answer: Changes? = await model.attempt { try await $0.send("GET", "/v1/sessions/\(id)/changes") }
+        let query = turn.map { ["turn": String($0)] } ?? [:]
+        let answer: Changes? = await model.attempt { try await $0.send("GET", "/v1/sessions/\(id)/changes", query: query) }
         if let answer { changes = answer }
         loading = false
     }
