@@ -2,7 +2,7 @@
 //   node --test packages/host/test
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, statSync, readFileSync, existsSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, statSync, readFileSync, existsSync, chmodSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
@@ -255,6 +255,29 @@ test('the local tools cannot read outside the project folder', async () => {
   const toolResult = modelCalls[1].messages.find((m) => m.role === 'tool');
   assert.ok(!toolResult.content.includes('SECRET-OUTSIDE'));
   assert.match(toolResult.content, /outside the project folder/);
+});
+
+test('the local tools cannot write through a link that leads outside, even to a file that does not exist yet', async () => {
+  symlinkSync(join(root, 'not-there-yet.txt'), join(project, 'dangling-link'));
+  symlinkSync(join(root, 'outside.txt'), join(project, 'live-link'));
+  mkdirSync(join(root, 'elsewhere'));
+  symlinkSync(join(root, 'elsewhere'), join(project, 'dir-link'));
+  for (const path of ['dangling-link', 'live-link', 'dir-link/new.txt']) {
+    script = [toolCall('write_file', { path, content: 'WRITTEN-OUTSIDE' }), say('Done.')];
+    modelCalls.length = 0;
+    const s = await ok('POST', '/v1/sessions', { agent: 'fake', cwd: project, mode: 'full', prompt: `Write ${path}` });
+    const w = await ok('GET', `/v1/sessions/${s.id}/wait?timeout_s=15`);
+    assert.equal(w.reason, 'turn_completed', path);
+    assert.match(modelCalls[1].messages.find((m) => m.role === 'tool').content, /outside the project folder/, path);
+  }
+  assert.ok(!existsSync(join(root, 'not-there-yet.txt')), 'a dangling link was not followed');
+  assert.equal(readFileSync(join(root, 'outside.txt'), 'utf8'), 'SECRET-OUTSIDE\n');
+  assert.ok(!existsSync(join(root, 'elsewhere', 'new.txt')), 'a linked folder was not written into');
+  // A path that only looks like it climbs out is still inside.
+  script = [toolCall('write_file', { path: '..notes/a.txt', content: 'inside' }), say('Done.')];
+  const s = await ok('POST', '/v1/sessions', { agent: 'fake', cwd: project, mode: 'full', prompt: 'Write ..notes/a.txt' });
+  await ok('GET', `/v1/sessions/${s.id}/wait?timeout_s=15`);
+  assert.equal(readFileSync(join(project, '..notes', 'a.txt'), 'utf8'), 'inside');
 });
 
 test('a local model asking to run a command waits for the person', async () => {

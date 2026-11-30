@@ -1,8 +1,8 @@
 // A complete agent that needs no account: a tool loop against any OpenAI-compatible server
 // (Ollama, LM Studio, llama.cpp, MLX, or a hosted endpoint named in the config). Because the
 // loop is ours, every edit and every command passes through the host's approval rules.
-import { readFileSync, writeFileSync, readdirSync, statSync, realpathSync, mkdirSync, existsSync } from 'node:fs';
-import { resolve, relative, isAbsolute, dirname, join } from 'node:path';
+import { readFileSync, writeFileSync, readdirSync, statSync, lstatSync, realpathSync, mkdirSync } from 'node:fs';
+import { resolve, relative, isAbsolute, dirname, basename, join, sep } from 'node:path';
 import { spawn } from 'node:child_process';
 import { clip } from '../util.js';
 
@@ -30,13 +30,23 @@ class LocalRun {
     }];
   }
 
+  // Where a path really leads, with every link on the way followed, the last part included.
+  // A link whose target does not exist yet is refused: a write would create that target.
   inside(p) {
-    const root = this.session.cwd;
-    const abs = resolve(root, String(p || '.'));
+    const root = realpathSync(this.session.cwd);
+    const abs = resolve(this.session.cwd, String(p || '.'));
     let probe = abs;
-    while (!existsSync(probe)) probe = dirname(probe);
-    const rel = relative(root, realpathSync(probe));
-    if (rel.startsWith('..') || isAbsolute(rel)) throw new Error('That path is outside the project folder.');
+    const rest = [];
+    while (!lstatSync(probe, { throwIfNoEntry: false })) {
+      const up = dirname(probe);
+      if (up === probe) break;
+      rest.unshift(basename(probe));
+      probe = up;
+    }
+    let real;
+    try { real = realpathSync(probe); } catch { throw new Error('That path is a link that leads nowhere, so it is outside the project folder.'); }
+    const rel = relative(root, join(real, ...rest));
+    if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error('That path is outside the project folder.');
     return abs;
   }
 
