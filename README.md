@@ -2,7 +2,7 @@
 
 Run supported coding agents on your own machine. <!-- claim:C1 --> Drive the host from an iPhone, a browser tab, a shell, or another agent. <!-- claim:C2 --> <!-- claim:C14 -->
 
-Cortex starts supported coding CLIs with their existing login and can run a built-in tool loop against Ollama, LM Studio or a configured OpenAI-compatible server. <!-- claim:C1 --> The browser and iPhone apps can follow sessions on the same host. <!-- claim:C2 -->
+Cortex starts supported coding CLIs and can run a built-in tool loop against Ollama, LM Studio or a configured OpenAI-compatible server. <!-- claim:C1 --> The browser and iPhone apps can follow sessions on the same host. <!-- claim:C2 -->
 
 | Approve an edit from a phone | Review what changed | Same task, three agents |
 |---|---|---|
@@ -144,9 +144,9 @@ Add another Agent Client Protocol agent with a block in the host’s `config.jso
 { "agents": { "myagent": { "type": "acp", "command": "myagent", "args": ["acp"], "label": "My Agent" } } }
 ```
 
-## Several accounts
+## Configuration profiles
 
-Use **Profiles** in the browser to save a configuration folder for each Claude Code or Codex account you use. <!-- claim:C210 --> In the browser or iPhone, choose a profile after picking the agent for a new session or race. <!-- claim:C211 --> To compare two accounts for the same agent, add another racer under that agent’s profile picker. <!-- claim:C211 -->
+Use **Profiles** in the browser to save configuration folder overrides for Claude Code or Codex. <!-- claim:C210 --> The program’s inherited settings and configuration can still determine its login and endpoint. <!-- claim:C210 --> In the browser or iPhone, choose a profile after picking the agent for a new session or race. <!-- claim:C211 --> To compare different profiles for the same agent, add another racer under that agent’s profile picker. <!-- claim:C211 -->
 
 Set up each account in its own folder using the vendor program. <!-- claim:C210 --> For Claude Code, select the folder with `CLAUDE_CONFIG_DIR`. <!-- claim:C210 --> For Codex, use `CODEX_HOME`. <!-- claim:C210 -->
 
@@ -157,9 +157,10 @@ node packages/host/src/cli.js call sessions.create --agent claude --profile clau
 node packages/host/src/cli.js call races.create --cwd /path/to/project --prompt 'Review the changes' --agents '[{"agent":"claude","profile":"claude-work"},{"agent":"codex","profile":"codex-work"}]'
 ```
 
-Profiles contain existing folder paths and reject credential-shaped keys and values. <!-- claim:C212 --> The host expands paths starting with `~/` relative to its user’s home and passes the allowed variables to the CLI. <!-- claim:C212 --> `HOME` changes everything the agent reads from its home directory. <!-- claim:C212 --> The built-in HTTP model loop continues to use its configured endpoint and account. <!-- claim:C212 -->
+Profiles accept existing folder paths and reject known credential shapes. <!-- claim:C212 --> The host expands `~/` relative to its user’s home and passes verified configuration folder overrides to the CLI. <!-- claim:C212 --> `HOME` changes everything the agent reads from its home directory. <!-- claim:C212 --> The built-in HTTP model loop continues to use its configured endpoint and account. <!-- claim:C212 -->
+Keep saved configuration folders and session workspaces separate. <!-- claim:C212 --> Re-save profiles created before directory verification before using them in a session. <!-- claim:C212 -->
 
-Listing profiles requires `read` and saving or deleting them requires `admin`. <!-- claim:C213 --> Close the sessions using a profile before changing its settings or deleting it. <!-- claim:C213 -->
+Listing profiles requires `read` and saving or deleting them requires `admin`. <!-- claim:C213 --> Close the sessions using a profile before changing its settings or deleting it. <!-- claim:C213 --> Run one host per host folder. <!-- claim:C213 -->
 
 ## For agents
 
@@ -247,7 +248,7 @@ Terminals try compatible system `script` programs on macOS or Linux. <!-- claim:
 - The host has no telemetry, analytics or update check. <!-- claim:C26 --> The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. <!-- claim:C26 --> In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected server. <!-- claim:C26 -->
 - When a session approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription. <!-- claim:C170 -->
 - A Cortex host contacts other Cortex hosts through peer operations only after a person adds a peer. <!-- claim:C191 --> A peer call sends its operation arguments, which can include folder paths, prompts and approval notes, plus the remote device token. <!-- claim:C191 --> Delegated session summaries copied to the calling host can retain observed prompt and message snippets. <!-- claim:C189 --> Plain HTTP does not encrypt this connection; use HTTPS or an encrypted private network for a nonloopback peer. <!-- claim:C191 --> The calling host stores the remote device token in `peers.json` with mode 0600. <!-- claim:C187 -->
-- Agent programs handle their own login. <!-- claim:C27 --> Cortex does not read, store or forward that login. <!-- claim:C27 --> If an ACP session fails to open, the host may send `authenticate` with an advertised method whose id contains `cached`, `token` or `key`. <!-- claim:C27 --> Interactive sign-in stays in the agent program. <!-- claim:C27 --> It starts the program with the host environment, configured overrides and any named session profile, in that order. <!-- claim:C27 --> The program may send work to its vendor under your account. <!-- claim:C27 -->
+- Agent programs handle their own login. <!-- claim:C27 --> Cortex does not read, store or forward that login. <!-- claim:C27 --> If an ACP session fails to open, the host may send `authenticate` with an advertised method whose id contains `cached`, `token` or `key`. <!-- claim:C27 --> Interactive sign-in stays in the agent program. <!-- claim:C27 --> It starts the program with the host environment, configured overrides and any named session profile, in that order. <!-- claim:C27 --> A profile supplies configuration folder overrides. <!-- claim:C210 --> Inherited settings and configuration can still determine login and endpoint. <!-- claim:C210 --> The program may send work to its vendor under your account. <!-- claim:C27 -->
 - For a model server you add, `api_key_env` names an environment variable. <!-- claim:C28 --> If that variable is set and nonempty, the host sends its value as a Bearer header to that server’s configured endpoints. <!-- claim:C28 --> The host does not write the header to session files. <!-- claim:C28 -->
 - By default, sessions are plain text files under `~/.cortex/host/sessions`, including `session.json` and `events.jsonl`. <!-- claim:C29 --> `CORTEX_HOST_HOME` changes the host folder. <!-- claim:C29 -->
 - The built-in model loop checks the resolved path for file tools at the time of the call and refuses paths that resolve outside the session folder. <!-- claim:C41 --> Directory listing reports a link’s own name and does not follow it. <!-- claim:C41 --> Its shell commands run without a sandbox. <!-- claim:C30 --> They ask in `ask` and `edits` unless you allowed that command tool for the session. <!-- claim:C3 --> They go ahead in `full`. <!-- claim:C3 -->

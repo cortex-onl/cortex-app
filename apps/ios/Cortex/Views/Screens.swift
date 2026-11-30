@@ -462,7 +462,10 @@ struct NewSessionView: View {
     @Environment(AppModel.self) private var model
     @State private var task = ""
     @State private var chosen: [String] = []
+    private enum ProfileCatalog: Equatable { case loading, loaded, failed }
     @State private var profiles: [AgentProfile] = []
+    @State private var profileCatalog = ProfileCatalog.loading
+    @State private var useAgentDefaults = false
     @State private var profileChoices: [String: [String]] = [:]
     @State private var compare = false
     @State private var cwd = ""
@@ -486,7 +489,10 @@ struct NewSessionView: View {
             return (compare ? choices : Array(choices.prefix(1))).map { (agent: agent, profile: $0) }
         }
     }
-    private var ready: Bool { !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !cwd.isEmpty && (compare ? racers.count >= 2 : racers.count == 1) }
+    private var profilesReady: Bool {
+        profileCatalog == .loaded || (profileCatalog == .failed && useAgentDefaults)
+    }
+    private var ready: Bool { profilesReady && !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !cwd.isEmpty && (compare ? racers.count >= 2 : racers.count == 1) }
 
     var body: some View {
         ScrollView {
@@ -509,6 +515,16 @@ struct NewSessionView: View {
                         if !on { chosen = Array(chosen.prefix(1)) }
                         profileChoices = profileChoices.mapValues { Array($0.prefix(1)) }
                     }
+                switch profileCatalog {
+                case .loading:
+                    ProgressView("Loading profiles…")
+                case .failed:
+                    Text("Profiles could not be loaded.").foregroundStyle(Theme.Palette.danger)
+                    Button("Retry profiles") { Task { await loadProfiles() } }
+                    Toggle("Use agent defaults without profiles", isOn: $useAgentDefaults)
+                case .loaded:
+                    EmptyView()
+                }
                 ForEach(chosen, id: \.self) { agent in
                     let names = profiles.filter { $0.agent == agent }
                     if !names.isEmpty { profilePickers(agent: agent, profiles: names) }
@@ -569,9 +585,27 @@ struct NewSessionView: View {
             if cwd.isEmpty { cwd = model.recentFolders.first ?? "" }
             if model.agents.isEmpty { await model.loadAgents() }
             taskFocused = true
-            if let client = model.client, let list: ProfileList = try? await client.send("GET", "/v1/profiles") {
-                profiles = list.profiles
-            }
+            await loadProfiles()
+        }
+    }
+
+    private func loadProfiles() async {
+        profileCatalog = .loading
+        profiles = []
+        profileChoices = [:]
+        useAgentDefaults = false
+        guard let client = model.client else {
+            profileCatalog = .failed
+            return
+        }
+        do {
+            let list: ProfileList = try await client.send("GET", "/v1/profiles")
+            guard !Task.isCancelled else { return }
+            profiles = list.profiles
+            profileCatalog = .loaded
+        } catch {
+            guard !Task.isCancelled else { return }
+            profileCatalog = .failed
         }
     }
 
@@ -637,6 +671,7 @@ struct NewSessionView: View {
     }
 
     private func start() {
+        guard ready && !starting else { return }
         starting = true
         Task {
             await model.create(racers: racers, cwd: cwd, prompt: task.trimmingCharacters(in: .whitespacesAndNewlines), mode: mode, model: modelName, worktree: worktree && folderIsGit && !compare)
@@ -682,7 +717,8 @@ struct RaceView: View {
                     Card {
                         HStack(spacing: Theme.Space.xs) {
                             StateDot(mark: session.mark)
-                            Text(session.agentLabel + (session.model.map { " · \($0)" } ?? "")).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.Palette.ink)
+                            let labels = [session.agentLabel, session.model, session.profile].compactMap { $0 }
+                            Text(labels.joined(separator: " · ")).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.Palette.ink)
                         }
                         Text("\(session.stateWord) · \(session.usage?.total ?? 0) tokens").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
                         if let last = session.lastMessage { MessageText(text: last) }

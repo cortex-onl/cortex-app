@@ -98,7 +98,7 @@
   "/v1/profiles": {
    "get": {
     "operationId": "profiles.list",
-    "summary": "List profile names, agents, environment keys and folder paths.",
+    "summary": "List saved profile names, agents, folder paths and the configuration keys shown for each agent.",
     "parameters": [],
     "security": [
      {
@@ -133,7 +133,7 @@
   "/v1/profiles/{name}": {
    "put": {
     "operationId": "profiles.set",
-    "summary": "Save an agent’s configuration folders in a named profile. HOME changes everything the agent reads from its home directory.",
+    "summary": "Save configuration folder overrides in a named profile. HOME changes everything the agent reads from its home directory. The agent can still use inherited settings for login and endpoints.",
     "parameters": [
      {
       "name": "name",
@@ -205,7 +205,7 @@
            }
           },
           "additionalProperties": false,
-          "description": "Configuration folder paths. Allowed keys are CLAUDE_CONFIG_DIR, CODEX_HOME, GEMINI_CLI_HOME, XDG_CONFIG_HOME, HOME."
+          "description": "Existing configuration folders separate from open workspaces. The host lists agent-specific keys in profiles.list. The supported keys are CLAUDE_CONFIG_DIR, CODEX_HOME, GEMINI_CLI_HOME, XDG_CONFIG_HOME, HOME."
          }
         },
         "required": [
@@ -307,11 +307,12 @@
          },
          "cwd": {
           "type": "string",
-          "description": "Absolute path of the folder the agent works in."
+          "description": "Absolute path of a workspace separate from saved profile folders."
          },
          "profile": {
           "type": "string",
-          "description": "A profile name from profiles.list for this agent."
+          "minLength": 1,
+          "description": "A nonempty profile name from profiles.list for this agent. Omit to use the agent default."
          },
          "prompt": {
           "type": "string",
@@ -1973,7 +1974,7 @@
          },
          "cwd": {
           "type": "string",
-          "description": "Absolute path of the project folder."
+          "description": "Absolute path of a project folder separate from saved profile folders."
          },
          "agents": {
           "type": "array",
@@ -1996,7 +1997,8 @@
               },
               "profile": {
                "type": "string",
-               "description": "A profile name from profiles.list for this agent."
+               "minLength": 1,
+               "description": "A nonempty profile name from profiles.list for this agent. Omit to use the agent default."
               }
              }
             }

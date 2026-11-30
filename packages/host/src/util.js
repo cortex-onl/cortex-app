@@ -73,6 +73,11 @@ export function validate(schema, input, opName) {
   const out = {};
   for (const [field, rule] of Object.entries(schema || {})) {
     let v = input?.[field];
+    // Some optional fields distinguish absence from an explicitly supplied value.
+    if (rule.preserveSupplied && Object.hasOwn(input ?? {}, field)) {
+      out[field] = v;
+      continue;
+    }
     if (v === undefined || v === null || (v === '' && !rule.allowEmpty)) {
       if (rule.required) {
         throw new ApiError(400, 'missing_field', `${opName} needs "${field}".`,

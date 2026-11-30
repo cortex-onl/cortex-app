@@ -631,8 +631,21 @@ function renderNew() {
   const profileBox = h('div', { class: 'form hide' });
   const profileSelections = new Map();
   let profiles = [];
+  let profileState = window.CORTEX_DEMO ? 'ready' : 'loading';
+  let starting = false;
+  const allowDefaults = h('input', { type: 'checkbox', name: 'use_agent_defaults',
+    onchange: () => { start.disabled = !canStart(); } });
+  const canStart = () => !starting && (profileState === 'ready' || (profileState === 'failed' && allowDefaults.checked));
+  const start = h('button', { class: 'btn primary', type: 'submit', disabled: !canStart() }, 'Start');
   const drawProfiles = () => {
+    start.disabled = !canStart();
     const rows = [];
+    if (profileState === 'loading') rows.push(h('p', { role: 'status' }, 'Loading profiles…'));
+    if (profileState === 'failed') {
+      rows.push(h('p', { role: 'alert' }, 'Profiles could not be loaded.'),
+        h('button', { class: 'btn', type: 'button', onclick: loadProfiles }, 'Retry profiles'),
+        h('label', { class: 'check' }, allowDefaults, 'Use agent defaults without profiles'));
+    }
     for (const agent of selectedAgents()) {
       const names = profiles.filter((p) => p.agent === agent).map((p) => p.name);
       if (!names.length) continue;
@@ -656,9 +669,20 @@ function renderNew() {
     profileBox.replaceChildren(...rows);
     profileBox.classList.toggle('hide', rows.length === 0);
   };
-  if (!window.CORTEX_DEMO) api('GET', '/v1/profiles').then((result) => {
-    profiles = result.profiles; drawProfiles();
-  }).catch(() => {});
+  async function loadProfiles() {
+    profileState = 'loading';
+    profiles = [];
+    profileSelections.clear();
+    allowDefaults.checked = false;
+    drawProfiles();
+    try {
+      const result = await api('GET', '/v1/profiles');
+      if (!Array.isArray(result.profiles)) throw new Error('Invalid profile catalog');
+      profiles = result.profiles;
+      profileState = 'ready';
+    } catch { profileState = 'failed'; }
+    drawProfiles();
+  }
   const own = h('input', { type: 'checkbox', name: 'worktree' });
   const ownLabel = h('label', { class: 'check', hidden: true }, own, h('span', null, 'Own worktree'));
   const folderInput = h('input', { type: 'text', name: 'cwd', required: true, placeholder: '/path/to/project', list: 'recent', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', value: recent[0] || '' });
@@ -678,8 +702,9 @@ function renderNew() {
   checkFolder();
   const form = h('form', { class: 'form', onsubmit: async (e) => {
     e.preventDefault();
+    if (!canStart()) return;
     const f = new FormData(form); const agents = selectedAgents();
-    const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
+    starting = start.disabled = true;
     try {
       if (!agents.length) throw new Error('Pick an agent first.');
       if (raceBox.checked) {
@@ -691,7 +716,11 @@ function renderNew() {
         const s = await api('POST', '/v1/sessions', { agent: agents[0], profile, cwd: f.get('cwd'), prompt: f.get('prompt'), mode: f.get('mode'), model: f.get('model') || undefined, worktree: own.checked });
         await refresh(); location.hash = `#/s/${s.id}`;
       }
-    } catch (err) { toast(err); btn.disabled = false; }
+    } catch (err) {
+      toast(err);
+      starting = false;
+      start.disabled = !canStart();
+    }
   } },
     h('label', null, 'Task', h('textarea', { name: 'prompt', required: true, autofocus: true, placeholder: 'What should the agent do?' })),
     h('div', { class: 'label' }, 'Agent'), agentsBox,
@@ -699,7 +728,8 @@ function renderNew() {
     h('label', null, 'Folder on this machine', folderInput, h('datalist', { id: 'recent' }, recent.map((d) => h('option', { value: d })))), ownLabel,
     h('div', { class: 'pair' }, h('label', null, 'Model', model), h('label', null, 'Approvals', modeSel)), modeHelp,
     h('p', { class: 'note' }, 'The Codex exec JSON fallback uses the sandbox for the selected mode without Cortex approval prompts.'),
-    h('div', { class: 'submit' }, h('button', { class: 'btn primary', type: 'submit' }, 'Start')));
+    h('div', { class: 'submit' }, start));
+  if (!window.CORTEX_DEMO) loadProfiles();
   main.replaceChildren(
     h('header', { class: 'bar' }, h('button', { class: 'btn quiet only-phone', onclick: () => { location.hash = '#/'; } }, '‹ Back'), h('h1', null, 'New session')),
     h('div', { class: 'scroll' }, form));
@@ -827,7 +857,7 @@ function renderProfiles() {
 
   async function load() {
     try {
-      const { profiles, allowed_keys, can_manage } = await api('GET', '/v1/profiles');
+      const { profiles, allowed_keys, allowed_keys_by_agent, can_manage } = await api('GET', '/v1/profiles');
       const cards = profiles.map(({ name, agent, env }) => {
         const remove = h('button', { class: 'btn danger', type: 'button', 'aria-label': 'Delete profile ' + name, onclick: async () => {
           remove.disabled = true;
@@ -838,10 +868,10 @@ function renderProfiles() {
           h('ul', null, Object.entries(env).map(([key, value]) => h('li', null, h('code', null, key), ' · ', value))),
           can_manage && remove);
       });
-      const title = h('p', { class: 'note' }, 'Profiles store configuration folder paths. No credentials are stored in a profile. HOME changes everything the agent reads from its home directory.');
+      const title = h('p', { class: 'note' }, 'Profiles store configuration folder paths and reject known credential shapes. HOME changes everything the agent reads from its home directory. The agent can still use inherited settings to choose a login or endpoint.');
       content.replaceChildren(title, h('p', { class: 'note' }, 'Allowed keys · ' + allowed_keys.join(', ')),
         ...(cards.length ? cards : [h('p', { class: 'note' }, 'No profiles yet.')]));
-      if (can_manage) content.append(addProfileForm(allowed_keys, load));
+      if (can_manage) content.append(addProfileForm(allowed_keys, allowed_keys_by_agent, load));
     } catch (error) {
       content.replaceChildren(h('div', { class: 'card fail', role: 'alert' }, h('h3', null, error.message),
         error.fix && h('p', null, error.fix)));
@@ -850,23 +880,29 @@ function renderProfiles() {
   load();
 }
 
-function addProfileForm(keys, reload) {
+function addProfileForm(keys, keysByAgent, reload) {
   const name = h('input', { type: 'text', required: true, autocapitalize: 'off', spellcheck: 'false' });
   const agent = h('select', { required: true }, h('option', { value: '' }, 'Select an agent'),
     state.agents.filter((a) => a.supports_profile).map((a) => h('option', { value: a.id }, a.label)));
-  const fields = keys.map((key) => [key, h('input', { type: 'text', placeholder: '/path/to/config', autocapitalize: 'off', spellcheck: 'false' })]);
+  const fields = h('div', { class: 'form' });
+  const chosenKeys = () => agent.value ? keysByAgent?.[agent.value] || keys : [];
+  const drawFields = () => fields.replaceChildren(...chosenKeys().map((key) => h('label', null, key,
+    h('input', { name: key, type: 'text', placeholder: '/path/to/config', autocapitalize: 'off', spellcheck: 'false' }))));
+  agent.addEventListener('change', drawFields);
   const save = h('button', { class: 'btn primary', type: 'submit' }, 'Save profile');
-  return h('form', { class: 'form', onsubmit: async (event) => {
+  const form = h('form', { class: 'form', onsubmit: async (event) => {
     event.preventDefault();
     save.disabled = true;
     try {
-      const env = Object.fromEntries(fields.filter(([, input]) => input.value).map(([key, input]) => [key, input.value]));
+      const data = new FormData(form);
+      const env = Object.fromEntries(chosenKeys().map((key) => [key, data.get(key)]).filter(([, value]) => value));
       await api('PUT', '/v1/profiles/' + encodeURIComponent(name.value.trim()), { agent: agent.value, env });
       await reload();
     } catch (error) { toast(error); }
     finally { save.disabled = false; }
   } }, h('h2', null, 'Add profile'), h('label', null, 'Name', name), h('label', null, 'Agent', agent),
-  fields.map(([key, input]) => h('label', null, key, input)), save);
+  fields, save);
+  return form;
 }
 
 const planState = {

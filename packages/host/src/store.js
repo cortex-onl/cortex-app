@@ -3,9 +3,10 @@
 // session summaries, so the host stays the same size however long the history gets.
 import {
   appendFileSync, closeSync, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync,
-  readFileSync, readSync, readdirSync, renameSync, writeFileSync,
+  readFileSync, readSync, readdirSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { newId } from './util.js';
 
 function repairAppendBoundary(file) {
   let fd;
@@ -86,8 +87,12 @@ export class Store {
   }
   writeJson(sessionId, name, value, { atomic = false } = {}) {
     const path = join(this.sessionDir(sessionId), name);
-    const destination = atomic ? path + '.tmp' : path;
-    writeFileSync(destination, JSON.stringify(value), { mode: 0o600 });
-    if (atomic) renameSync(destination, path);
+    const json = JSON.stringify(value);
+    if (!atomic) return writeFileSync(path, json, { mode: 0o600 });
+    const tmp = path + '.' + newId('tmp');
+    try {
+      writeFileSync(tmp, json, { mode: 0o600, flag: 'wx' });
+      renameSync(tmp, path);
+    } finally { rmSync(tmp, { force: true }); }
   }
 }

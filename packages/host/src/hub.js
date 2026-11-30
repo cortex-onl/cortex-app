@@ -28,8 +28,7 @@ export function racerSpec(spec) {
     const split = spec.indexOf(':');
     return split < 0 ? { agent: spec } : { agent: spec.slice(0, split), model: spec.slice(split + 1) };
   }
-  if (!spec || typeof spec.agent !== 'string' || (spec.model !== undefined && typeof spec.model !== 'string')
-    || (spec.profile !== undefined && typeof spec.profile !== 'string')) {
+  if (!spec || typeof spec.agent !== 'string' || (spec.model !== undefined && typeof spec.model !== 'string')) {
     throw new ApiError(400, 'bad_field', 'Each racer needs an agent id with optional model and profile strings.',
       'Use an agent id or an object with agent, model and profile fields.', 'agents');
   }
@@ -48,7 +47,8 @@ export class Hub extends EventEmitter {
     this.removing = new Map();
     this.preparing = new Set();
     this.pendingTurns = new Set();
-    this.checkpoints = new Checkpoints(store.dir, config.checkpoints, (...args) => this.event(...args));
+    this.checkpoints = new Checkpoints(store.dir, config.checkpoints, (...args) => this.event(...args),
+      (session) => this.profiles.assertWorkspace(session));
     this.git = new GitOps(this);
     this.races = new Map(Object.entries(store.readJson('..', 'races.json', {})));
     const recovery = [];
@@ -211,11 +211,13 @@ export class Hub extends EventEmitter {
       throw new ApiError(404, 'unknown_agent', `No agent named "${input.agent}".`,
         `Call agents.list and use one of its ids: ${[...this.adapters.keys()].join(', ')}.`, 'agent');
     }
+    this.profiles.envFor(input.profile, input.agent);
     const verifyWorkspace = input.workspace_id === undefined ? undefined : () => requireWorkspace(input.cwd, input.workspace_id);
     verifyWorkspace?.();
     const cwd = verifyWorkspace ? input.cwd : sessionFolder(input.cwd);
     this.#folderAvailable(cwd);
     this.#assertNoGitWrite({ cwd });
+    this.profiles.assertWorkspace({ cwd });
     const session = {
       id: newId('ses'), agent: adapter.id, agent_label: adapter.label, cwd,
       model: input.model || null, mode: input.mode || 'ask',
@@ -239,16 +241,20 @@ export class Hub extends EventEmitter {
         verifyWorkspace?.();
         const tree = await worktrees.prepare(cwd, this.store.dir, name, branch, raceTree);
         verifyWorkspace?.();
+        // A worktree checks out the repository, not only the selected subfolder.
+        this.profiles.assertWorkspace({ cwd: tree.repo });
+        this.profiles.assertWorkspace({ cwd: tree.path });
         session.worktree_intent = { action: 'create', tree };
         this.#saveWorktreeIntent(session, 'worktree_create_failed');
         const intent = session.worktree_intent;
         try {
-          const created = await worktrees.create(tree, (registered) => {
+          const created = await this.profiles.withWorkspace({ cwd: tree.repo }, () => worktrees.create(tree, (registered) => {
             intent.tree = registered;
             this.#saveWorktreeIntent(session, 'worktree_create_failed');
-          }, verifyWorkspace);
+          }, verifyWorkspace));
           Object.assign(session, worktrees.record(created));
           session.cwd = tree.path;
+          this.profiles.assertWorkspace(session);
           session.checkpoint_workspace = await worktrees.bind(created);
           delete session.worktree_intent;
           this.#saveWorktreeIntent(session, 'worktree_create_failed');
@@ -326,6 +332,7 @@ export class Hub extends EventEmitter {
   }
 
   #run(session) {
+    const env = this.profiles.envFor(session.profile, session.agent);
     let run = this.runs.get(session.id);
     if (run) return run;
     const adapter = this.adapters.get(session.agent);
@@ -338,7 +345,6 @@ export class Hub extends EventEmitter {
       store: this.store,
     };
     const cfg = this.config.agents?.[session.agent] || {};
-    const env = this.profiles.envFor(session.profile, session.agent);
     run = adapter.create(session, io, env ? { ...cfg, env: { ...cfg.env, ...env } } : cfg);
     this.runs.set(session.id, run);
     return run;
@@ -350,6 +356,7 @@ export class Hub extends EventEmitter {
     if (this.closing.has(id)) throw this.#closingError();
     if (session.state === 'closed') throw new ApiError(409, 'session_closed', 'This session is closed.', 'Start a new one with sessions.create.');
     this.#assertNoGitWrite(session);
+    this.profiles.assertWorkspace(session);
     this.checkpoints.assertAvailable(session);
     if (session.state !== 'idle') {
       throw new ApiError(409, 'turn_in_progress', 'This session is still working on the last message.',
@@ -366,6 +373,8 @@ export class Hub extends EventEmitter {
     this.event(session, 'turn.started', { turn, text });
     const pending = this.checkpoints.capture(session, turn, 'start').then(() => {
       if (this.stopping || session.state === 'closed' || progress.interrupted) return { stop_reason: 'cancelled' };
+      this.profiles.assertWorkspace(session);
+      this.profiles.envFor(session.profile, session.agent);
       if (session.parent) requireWorkspace(session.cwd, session.checkpoint_workspace);
       progress.started = true;
       return run.prompt(text);
@@ -687,9 +696,15 @@ export class Hub extends EventEmitter {
   }
 
   async #startRace({ prompt, root, mode, specs }) {
-    if (mode !== 'ask' && !(await worktrees.inspect(root, { bare: true })).git) {
-      throw new ApiError(409, 'race_needs_git', 'A race in edits or full needs a git repository for its worktrees.',
-        'Run the race in "ask" to share the folder, or use a git repository with a commit.', 'cwd');
+    this.profiles.assertWorkspace({ cwd: root });
+    if (mode !== 'ask') {
+      const info = await worktrees.inspect(root, { bare: true });
+      if (!info.git) {
+        throw new ApiError(409, 'race_needs_git', 'A race in edits or full needs a git repository for its worktrees.',
+          'Run the race in "ask" to share the folder, or use a git repository with a commit.', 'cwd');
+      }
+      // The checkout contains the repository, including folders outside the selected subfolder.
+      this.profiles.assertWorkspace({ cwd: info.repo });
     }
     const race = { id: newId('race'), prompt, cwd: root, mode, created_at: now(), session_ids: [], worktrees: [] };
     const members = [];
@@ -703,7 +718,7 @@ export class Hub extends EventEmitter {
           title: `${spec.agent}${spec.model ? ` (${spec.model})` : ''}: ${brief(prompt, 48)}` }, raceTree);
         members.push(session);
         race.session_ids.push(session.id);
-        if (raceTree) {
+        if (session.worktree) {
           race.base ??= session.worktree.base;
           race.repo ??= session.worktree.repo;
           race.worktrees.push(session.cwd);
@@ -715,17 +730,31 @@ export class Hub extends EventEmitter {
         catch { /* The folder disappeared during setup. */ }
         throw new ApiError(409, 'worktree_changed', 'A race folder moved during setup.', 'Choose the folder again.', 'cwd');
       }
-      for (const session of members) this.#assertNoGitWrite(session);
-      this.saveRaces({ ...Object.fromEntries(this.races), [race.id]: race });
+      for (const session of members) {
+        this.#assertNoGitWrite(session);
+        this.profiles.assertWorkspace(session);
+        this.profiles.envFor(session.profile, session.agent);
+      }
+      const saved = { ...Object.fromEntries(this.races), [race.id]: race };
+      this.saveRaces(saved);
+      this.races.set(race.id, race);
     } catch (err) {
       for (const session of members) {
         session.race_id = null;
         this.#publishSession(session);
         this.#stopSession(session);
       }
+      if (members.length || race.worktrees.length) {
+        race.error = err instanceof ApiError ? err.toJSON().error : {
+          code: 'race_prepare_failed', message: 'The host could not prepare every racer.',
+        };
+        try {
+          this.saveRaces({ ...Object.fromEntries(this.races), [race.id]: race });
+          this.races.set(race.id, race);
+        } catch { /* An unsaved race stays out of the list. The original failure stands. */ }
+      }
       throw err;
     }
-    this.races.set(race.id, race);
     for (const session of members) this.sessions.set(session.id, session);
     for (const session of members) this.#publishSession(session);
     for (const session of members) this.prompt(session.id, prompt);

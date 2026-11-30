@@ -40,8 +40,9 @@ function loadConfig(home) { try { return JSON.parse(readFileSync(join(home, 'con
 
 /** Build a host: storage, agents, the hub and an HTTP server that is not listening yet. */
 export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts = [] } = {}) {
-  const release = claimHostHome(home);
-  try { return buildHost({ home, port, listen, allowHosts }, release); }
+  const claim = claimHostHome(home);
+  const { release } = claim;
+  try { return buildHost({ home: claim.home, port, listen, allowHosts }, release); }
   catch (error) { release(); throw error; }
 }
 

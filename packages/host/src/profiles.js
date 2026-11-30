@@ -1,19 +1,37 @@
-import { closeSync, constants, fchmodSync, fstatSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, sep } from 'node:path';
 import { publishSecretShapes } from './secret-shapes.js';
+import { overlaps } from './checkpoint-workspace.js';
 import { ApiError, newId } from './util.js';
 
 // The built-in provider endpoints are configured with base_url, a field rather than an env key.
 export const PROFILE_KEYS = Object.freeze(['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GEMINI_CLI_HOME', 'XDG_CONFIG_HOME', 'HOME']);
+const sharedKeys = ['XDG_CONFIG_HOME', 'HOME'];
+const agentKeys = new Map([
+  ['claude', ['CLAUDE_CONFIG_DIR', ...sharedKeys]],
+  ['codex', ['CODEX_HOME', ...sharedKeys]],
+  ['codex-local', ['CODEX_HOME', ...sharedKeys]],
+  ['gemini', ['GEMINI_CLI_HOME', ...sharedKeys]],
+]);
 const credentialKey = /KEY|TOKEN|SECRET|PASSWORD|AUTH|CREDENTIAL/i;
-const credentialValue = (value) => /sk-|AKIA|ghp_|github_pat_|-----BEGIN|[A-Za-z0-9+_-]{32,}/.test(value)
-  || (!isAbsolute(value) && /^[A-Za-z0-9+/]{32,}={0,2}$/.test(value))
-  // A slash can be a folder separator. For absolute paths, recognize a standard
-  // base64 run spanning separators when it has a plus or padding.
-  || (value.match(/[A-Za-z0-9+/]+={0,2}/g) || []).some((run) =>
-    run.replace(/=+$/, '').length >= 32 && (run.includes('+') || run.endsWith('=')))
-  || publishSecretShapes.some(([pattern]) => pattern.test(value));
+// A slash counts as Base64 only inside a run that also has a mixed-case or '+' segment.
+// `/private/var/folders/.../T/...` stays a directory path. `Zm9v/q5oQ/...` does not.
+function encodedPath(value) {
+  const text = String(value);
+  if (/[A-Za-z0-9+]{32,}/.test(text)) return true;
+  // One mixed-case segment is a normal directory name. Several, joined by slashes, are an encoded value.
+  return (text.match(/[A-Za-z0-9+/]{32,}/g) || []).some((run) => {
+    const shaped = run.split('/').filter((part) => part.includes('+') || (/[A-Z]/.test(part) && /[a-z0-9+]/.test(part)));
+    return shaped.length >= 2;
+  });
+}
+const credentialValue = (value) =>
+  publishSecretShapes.some(([pattern]) => pattern.test(value))
+  || /(?:^|[^a-z0-9_])(?:sk-[a-z0-9_-]*|AKIA|ghp_|github_pat_|-----BEGIN)(?=\/|$)/i.test(value)
+  || encodedPath(value)
+  // Hyphenated lowercase words are ordinary labels. Also check Base64url runs.
+  || (value.match(/[a-z0-9_-]{32,}/gi) || []).some((run) => !/^[a-z]+(?:-[a-z]+)+$/.test(run));
 const credential = (key) => new ApiError(422, 'credential_in_profile', 'Profiles accept configuration folders and reject credential-shaped entries.',
   'Remove this entry and configure the login through the agent.', key);
 const badField = (field, message, fix) => new ApiError(422, 'bad_field', message, fix, field);
@@ -29,7 +47,11 @@ function checkName(name) {
 }
 
 function checkFolder(key, path) {
-  try { if (statSync(path).isDirectory()) return; } catch { /* invalid or unavailable folder */ }
+  try {
+    const cwd = realpathSync(path);
+    const stat = lstatSync(cwd, { bigint: true });
+    if (stat.isDirectory()) return { cwd, id: `${stat.dev}:${stat.ino}:${stat.birthtimeNs}` };
+  } catch { /* invalid or unavailable folder */ }
   throw badField(key, 'The profile path does not point to an existing folder.', 'Use an absolute path to a folder on the host.');
 }
 
@@ -39,6 +61,7 @@ function checkEnv(env, { saving = false } = {}) {
   }
   const entries = Object.entries(env);
   for (const [key, value] of entries) {
+    if (credentialValue(key)) throw credential('env');
     if (credentialKey.test(key) || (typeof value === 'string' && credentialValue(value))) throw credential(key);
   }
   const validated = {};
@@ -51,16 +74,30 @@ function checkEnv(env, { saving = false } = {}) {
     const path = saving && (value === '~' || value.startsWith('~/')) ? homedir() + (value.length === 1 ? '' : sep + value.slice(2)) : value;
     if (credentialValue(path)) throw credential(key);
     if (!isAbsolute(path)) throw badField(key, 'The profile path must be absolute.', 'Use an absolute path or a path starting with "~/".');
-    if (saving) checkFolder(key, path);
     validated[key] = path;
   }
   return validated;
 }
 
+const changedFolder = (key) => new ApiError(409, 'profile_folder_changed',
+  'The profile path no longer identifies the saved folder, or the profile predates folder verification.',
+  'Close sessions using this profile, verify the intended folder and save the profile again.', key);
+const overlapError = () => new ApiError(409, 'profile_workspace_overlap',
+  'The session workspace and a saved configuration folder overlap.',
+  'Use separate workspace and configuration folders.', 'cwd');
+const publicEntry = ({ name, agent, env }) => ({ name, agent, env });
+const workspaceOverlap = (workspace, cwd) => overlaps(
+  { ...workspace, cwd: realpathIfPresent(workspace.cwd) }, { cwd },
+);
+
+function realpathIfPresent(path) {
+  try { return realpathSync(path); } catch { return path; }
+}
+
 export class Profiles {
   #file;
-  #entries;
   #holds = new Set();
+  #workspaces = new Set();
 
   constructor(home, adapters, sessions) {
     this.#file = join(home, 'profiles.json');
@@ -69,28 +106,36 @@ export class Profiles {
   }
 
   #all() {
-    if (this.#entries) return this.#entries;
     let fd;
     try {
       fd = openSync(this.#file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      if (!fstatSync(fd).isFile()) throw storageError();
-      fchmodSync(fd, 0o600);
+      const stat = fstatSync(fd);
+      if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid()) throw storageError();
+      if ((stat.mode & 0o7777) !== 0o600) fchmodSync(fd, 0o600);
       const records = JSON.parse(readFileSync(fd, 'utf8'));
       if (!Array.isArray(records)) throw storageError();
       const entries = new Map();
-      for (const { name, agent, env } of records) {
+      for (const { name, agent, env, folders } of records) {
         checkName(name);
         if (entries.has(name) || typeof agent !== 'string' || !agent || credentialValue(agent)) throw storageError();
-        entries.set(name, { name, agent, env: checkEnv(env) });
+        const paths = checkEnv(env);
+        if (folders !== undefined) {
+          if (!folders || Object.keys(folders).length !== Object.keys(paths).length) throw storageError();
+          for (const key of Object.keys(paths)) {
+            const folder = folders[key];
+            if (typeof folder?.cwd !== 'string' || !isAbsolute(folder.cwd) || typeof folder.id !== 'string'
+              || credentialValue(folder.cwd)) throw storageError();
+          }
+        }
+        entries.set(name, { name, agent, env: paths, folders });
       }
-      this.#entries = entries;
+      return entries;
     } catch (err) {
       if (fd !== undefined || err.code !== 'ENOENT') throw storageError();
-      this.#entries = new Map();
+      return new Map();
     } finally {
       if (fd !== undefined) closeSync(fd);
     }
-    return this.#entries;
   }
 
   #save(entries) {
@@ -101,7 +146,6 @@ export class Profiles {
       fchmodSync(fd, 0o600);
       writeFileSync(fd, JSON.stringify([...entries.values()], null, 2) + '\n');
       renameSync(tmp, this.#file);
-      this.#entries = entries;
     } catch {
       throw storageError();
     } finally {
@@ -113,7 +157,10 @@ export class Profiles {
   }
 
   list() {
-    return { profiles: [...this.#all().values()], allowed_keys: PROFILE_KEYS };
+    const allowed_keys_by_agent = Object.fromEntries([...this.adapters]
+      .filter(([, adapter]) => adapter.supports_profile !== false)
+      .map(([id]) => [id, agentKeys.get(id) || (id === 'mock' ? PROFILE_KEYS : sharedKeys)]));
+    return { profiles: [...this.#all().values()].map(publicEntry), allowed_keys: PROFILE_KEYS, allowed_keys_by_agent };
   }
 
   set({ name, agent, env }) {
@@ -125,24 +172,41 @@ export class Profiles {
       throw badField('agent', 'This agent uses the host’s configured model endpoint and does not accept an environment profile.',
         'Choose an adapter that runs a vendor program.');
     }
-    const entry = { name, agent, env: checkEnv(env, { saving: true }) };
-    const entries = new Map(this.#all());
+    const paths = checkEnv(env, { saving: true });
+    const relevant = agentKeys.get(agent);
+    if (relevant && !Object.keys(paths).some((key) => relevant.includes(key))) {
+      throw badField('env', 'Include a configuration key for this agent.', `Use ${relevant.join(', ')}.`);
+    }
+    const folders = Object.fromEntries(Object.entries(paths).map(([key, path]) => {
+      const folder = checkFolder(key, path);
+      if (credentialValue(folder.cwd)) throw credential(key);
+      for (const session of this.sessions.values()) {
+        if (session.state !== 'closed' && workspaceOverlap(session, folder.cwd)) throw overlapError();
+      }
+      for (const workspace of this.#workspaces) {
+        if (workspaceOverlap(workspace, folder.cwd)) throw overlapError();
+      }
+      return [key, folder];
+    }));
+    const entry = { name, agent, env: paths, folders };
+    const entries = this.#all();
     const existing = entries.get(name);
     if (existing) {
       const keys = Object.keys(entry.env);
       if (existing.agent === agent && keys.length === Object.keys(existing.env).length
-        && keys.every((key) => entry.env[key] === existing.env[key])) return existing;
+        && keys.every((key) => paths[key] === existing.env[key] && folders[key].cwd === existing.folders?.[key]?.cwd
+          && folders[key].id === existing.folders[key].id)) return publicEntry(existing);
       this.#requireUnused(name);
     }
     entries.set(name, entry);
     this.#save(entries);
-    return entry;
+    return publicEntry(entry);
   }
 
   delete(name) {
     checkName(name);
     this.#requireUnused(name);
-    const entries = new Map(this.#all());
+    const entries = this.#all();
     if (entries.delete(name)) this.#save(entries);
     return { name, deleted: true };
   }
@@ -157,15 +221,36 @@ export class Profiles {
 
   envFor(profile, agent) {
     if (profile === undefined) return undefined;
-    const entry = this.#all().get(profile);
+    const entry = typeof profile === 'string' && profile ? this.#all().get(profile) : undefined;
     if (!entry) throw new ApiError(422, 'unknown_profile', 'No profile has that name.', 'Use a name from profiles.list.', 'profile');
     if (entry.agent !== agent) throw new ApiError(422, 'profile_agent_mismatch', 'This profile belongs to a different agent.',
       'Choose a profile listed for this agent.', 'profile');
     if (this.adapters.get(agent)?.supports_profile === false) {
       throw badField('profile', 'This adapter does not accept an environment profile.', 'Use an adapter that runs a vendor program.');
     }
-    for (const [key, path] of Object.entries(entry.env)) checkFolder(key, path);
-    return entry.env;
+    return Object.fromEntries(Object.entries(entry.env).map(([key, path]) => {
+      const current = checkFolder(key, path);
+      const saved = entry.folders?.[key];
+      if (!saved || current.cwd !== saved.cwd || current.id !== saved.id) throw changedFolder(key);
+      return [key, saved.cwd];
+    }));
+  }
+
+  assertWorkspace(workspace) {
+    for (const { env, folders } of this.#all().values()) {
+      for (const [key, path] of Object.entries(env)) {
+        if (workspaceOverlap(workspace, folders?.[key]?.cwd ?? path)
+          || workspaceOverlap(workspace, realpathIfPresent(path))) throw overlapError();
+      }
+    }
+  }
+
+  async withWorkspace(workspace, run) {
+    this.assertWorkspace(workspace);
+    const hold = { ...workspace };
+    this.#workspaces.add(hold);
+    try { return await run(); }
+    finally { this.#workspaces.delete(hold); }
   }
 
   // Lock profile definitions across worktree setup and the creation of all racers.

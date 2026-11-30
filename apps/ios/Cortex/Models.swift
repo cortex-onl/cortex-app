@@ -125,6 +125,7 @@ struct Session: Codable, Identifiable, Hashable {
     let agentLabel: String
     let cwd: String
     let model: String?
+    let profile: String?
     let mode: String
     let title: String?
     let state: String
@@ -140,7 +141,7 @@ struct Session: Codable, Identifiable, Hashable {
     let worktreeRemoved: Bool?
     let peer: String?
     enum CodingKeys: String, CodingKey {
-        case id, agent, cwd, model, mode, title, state, seq, usage, worktree, peer
+        case id, agent, cwd, model, profile, mode, title, state, seq, usage, worktree, peer
         case agentLabel = "agent_label", updatedAt = "updated_at", lastMessage = "last_message"
         case lastTurn = "last_turn", lastError = "last_error", raceId = "race_id", sourceCwd = "source_cwd"
         case worktreeRemoved = "worktree_removed"

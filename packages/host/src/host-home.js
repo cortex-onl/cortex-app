@@ -1,4 +1,4 @@
-import { closeSync, mkdirSync, chmodSync, openSync, readdirSync, rmSync } from 'node:fs';
+import { closeSync, mkdirSync, chmodSync, openSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { workerAlive } from './checkpoint-journal.js';
@@ -8,6 +8,7 @@ const marker = /^\.host-writer-(\d{1,10})-[0-9a-f]{32}$/;
 
 export function claimHostHome(home) {
   mkdirSync(home, { recursive: true, mode: 0o700 });
+  home = realpathSync(home);
   chmodSync(home, 0o700);
   const name = `.host-writer-${process.pid}-${randomBytes(16).toString('hex')}`;
   const path = join(home, name);
@@ -27,7 +28,7 @@ export function claimHostHome(home) {
       }
       rmSync(join(home, file), { force: true });
     }
-    return release;
+    return { home, release };
   } catch (error) {
     release();
     throw error;

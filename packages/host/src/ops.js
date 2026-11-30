@@ -18,7 +18,7 @@ const PEER_NAME = { type: 'string', required: true, in: 'path', description: 'Th
 const ID = (what) => ({ type: 'string', required: true, in: 'path', description: `The ${what} id.` });
 
 const profileName = { type: 'string', required: true, in: 'path', description: 'The profile name, using letters, digits, underscores or hyphens.' };
-const profileChoice = { type: 'string', description: 'A profile name from profiles.list for this agent.' };
+const profileChoice = { type: 'string', schema: { minLength: 1 }, description: 'A nonempty profile name from profiles.list for this agent. Omit to use the agent default.' };
 const PLAN_STEP = {
   type: 'object',
   required: ['id', 'title', 'agent', 'mode', 'prompt', 'after'],
@@ -45,17 +45,17 @@ export const OPS = [
   { name: 'host.info', method: 'GET', scope: 'read', path: '/v1', summary: 'What this host is, which agents passed detection, and local sessions and approvals that need attention.', input: {} },
   { name: 'agents.list', method: 'GET', scope: 'read', path: '/v1/agents', summary: 'Known adapters and model lists. A CLI must pass detection to be available. A turn can still fail if it is signed out or the account cannot run it. Unavailable registry entries are omitted.',
     input: { fresh: { type: 'boolean', description: 'Detect again instead of using the result from the last 30 seconds.' } } },
-  { name: 'profiles.list', method: 'GET', scope: 'read', path: '/v1/profiles', summary: 'List profile names, agents, environment keys and folder paths.', input: {} },
-  { name: 'profiles.set', method: 'PUT', scope: 'admin', path: '/v1/profiles/{name}', summary: 'Save an agent’s configuration folders in a named profile. HOME changes everything the agent reads from its home directory.',
+  { name: 'profiles.list', method: 'GET', scope: 'read', path: '/v1/profiles', summary: 'List saved profile names, agents, folder paths and the configuration keys shown for each agent.', input: {} },
+  { name: 'profiles.set', method: 'PUT', scope: 'admin', path: '/v1/profiles/{name}', summary: 'Save configuration folder overrides in a named profile. HOME changes everything the agent reads from its home directory. The agent can still use inherited settings for login and endpoints.',
     input: { name: profileName, agent: { type: 'string', required: true, description: 'The CLI agent id from agents.list.' },
-      env: { type: 'object', required: true, description: 'Configuration folder paths. Allowed keys are ' + PROFILE_KEYS.join(', ') + '.',
+      env: { type: 'object', required: true, description: 'Existing configuration folders separate from open workspaces. The host lists agent-specific keys in profiles.list. The supported keys are ' + PROFILE_KEYS.join(', ') + '.',
         schema: { minProperties: 1, properties: Object.fromEntries(PROFILE_KEYS.map((key) => [key, { type: 'string' }])), additionalProperties: false } } } },
   { name: 'profiles.delete', method: 'DELETE', scope: 'admin', path: '/v1/profiles/{name}', summary: 'Delete a profile after all sessions using it have closed.', input: { name: profileName } },
   { name: 'sessions.create', method: 'POST', scope: 'control', path: '/v1/sessions', summary: 'Start a session with one agent in one folder. With "prompt" the first turn starts at once.',
     input: {
       agent: { type: 'string', required: true, description: 'An agent id from agents.list, for example claude, codex, grok, cursor, gemini, opencode, ollama.' },
-      cwd: { type: 'string', required: true, description: 'Absolute path of the folder the agent works in.' },
-      profile: profileChoice,
+      cwd: { type: 'string', required: true, description: 'Absolute path of a workspace separate from saved profile folders.' },
+      profile: { ...profileChoice, preserveSupplied: true },
       prompt: { type: 'string', description: 'The first message. Leave out to create an idle session.' },
       model: { type: 'string', description: 'Model name. For adapters that need a model, omit to use the configured or first detected model. Other CLIs choose their own default.' },
       mode: { type: 'string', enum: MODES, default: 'ask', description: 'For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. The host skips these prompts in full or for tools allowed for the session. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. Cortex relays supported approval requests with complete previews and declines explicit patch requests in edits. Trusted Codex commands can run without asking. The exec JSON fallback uses the sandbox for the mode without Cortex approval prompts.' },
@@ -136,10 +136,10 @@ export const OPS = [
   { name: 'races.create', method: 'POST', scope: 'control', path: '/v1/races', summary: 'Give the same prompt to two or more agents at once and compare. In edits and full, each racer gets its own worktree when the git repository has a commit, Git identifies its primary checkout, and the host worktree directory is outside every checkout and Git metadata. In ask, racers share the folder and use their usual approval rules.',
     input: {
       prompt: { type: 'string', required: true, description: 'The task every agent receives.' },
-      cwd: { type: 'string', required: true, description: 'Absolute path of the project folder.' },
+      cwd: { type: 'string', required: true, description: 'Absolute path of a project folder separate from saved profile folders.' },
       agents: { type: 'array', required: true, description: 'Racers as agent ids, agent:model strings, or objects with agent and optional model and profile fields.',
         items: { oneOf: [{ type: 'string' }, { type: 'object', required: ['agent'],
-          properties: { agent: { type: 'string' }, model: { type: 'string' }, profile: profileChoice } }] } },
+          properties: { agent: { type: 'string' }, model: { type: 'string' }, profile: { type: profileChoice.type, ...profileChoice.schema, description: profileChoice.description } } }] } },
       mode: { type: 'string', enum: MODES, default: 'ask', description: 'The approval mode for every racer.' },
     } },
   { name: 'races.list', method: 'GET', scope: 'read', path: '/v1/races', summary: 'Races on this host, newest first.', input: {} },
@@ -267,11 +267,17 @@ export function bindOps({ hub, adapters, config, push, devices, peers, delegated
     'sessions.prompt': async ({ id, text }) => hub.prompt(id, text),
     'sessions.wait': async ({ id, after, timeout_s }) => hub.wait(id, { after, timeout_s }),
     'sessions.events': async ({ id, after, limit }) => { hub.must(id); const events = hub.store.readEvents(id, after, limit); return { events, next_after: events.length ? events[events.length - 1].seq : after }; },
-    'sessions.changes': async ({ id, max_bytes, turn }) => turn === undefined
-      ? changes(hub.must(id).cwd, max_bytes) : hub.checkpoints.changes(hub.must(id), turn, max_bytes),
+    'sessions.changes': async ({ id, max_bytes, turn }) => {
+      const session = hub.must(id);
+      return hub.profiles.withWorkspace(session, () => turn === undefined
+        ? changes(session.cwd, max_bytes) : hub.checkpoints.changes(session, turn, max_bytes));
+    },
     'sessions.checkpoints': async ({ id }) => hub.checkpoints.list(hub.must(id)),
     'sessions.purge_checkpoints': async ({ id }) => hub.checkpoints.purge(hub.must(id)),
-    'sessions.restore': async ({ id, turn, at }) => hub.restore(id, turn, at),
+    'sessions.restore': async ({ id, turn, at }) => {
+      const session = hub.must(id);
+      return hub.profiles.withWorkspace(session, () => hub.restore(id, turn, at));
+    },
     'git.status': ({ id }) => hub.git.status(hub.must(id)),
     'git.commit': ({ id, ...input }) => hub.git.commit(hub.must(id), input),
     'git.push': ({ id, ...input }) => hub.git.push(hub.must(id), input),

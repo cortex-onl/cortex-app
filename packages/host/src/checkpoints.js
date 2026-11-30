@@ -64,7 +64,7 @@ function shadowGit(directory, { cwd = directory, workTree, index = join(director
 
 class Skip extends Error {}
 const reasonOf = (error) => {
-  if (error instanceof Skip) return error.message;
+  if (error instanceof Skip || error.code === 'profile_workspace_overlap') return error.message;
   if (error.code === 'ENOENT' && error.syscall === 'spawn git') return 'Git is unavailable on this host.';
   if (error.killed || error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return 'Git reached the time or output limit.';
   return 'The host could not read the folder or its shadow repository.';
@@ -195,12 +195,13 @@ async function runRestoreWorker(session, stage, plan, ready) {
 }
 
 export class Checkpoints {
-  constructor(home, config, emit) {
+  constructor(home, config, emit, assertWorkspace) {
     this.home = resolve(home);
     this.maxFiles = limit(config?.max_files, DEFAULT_MAX_FILES);
     this.maxBytes = limit(config?.max_bytes, DEFAULT_MAX_BYTES);
     this.maxHistoryBytes = limit(config?.max_history_bytes, DEFAULT_MAX_HISTORY_BYTES);
     this.emit = emit;
+    this.assertWorkspace = assertWorkspace;
     this.active = new Map();
     this.reserved = new Set();
     this.interrupted = new Map();
@@ -275,6 +276,7 @@ export class Checkpoints {
 
   async #snapshot(directory, session, turn, at) {
     const { cwd } = session;
+    if (this.assertWorkspace) this.assertWorkspace(session);
     checkWorkspace(session);
     const rootMode = Number((await statIfPresent(cwd)).mode & 0o7777n);
     const { root, rules } = await repositoryExcludes(cwd);
@@ -330,6 +332,7 @@ export class Checkpoints {
       await mkdir(staging);
       const git = shadowGit(directory, { cwd, workTree: cwd, index, objects: staging });
       await git(['read-tree', '--empty']);
+      if (this.assertWorkspace) this.assertWorkspace(session);
       if (names.length) await git(['update-index', '--add', '-z', '--stdin'], { input: pathInput(names) });
       const tree = (await git(['write-tree'])).trim();
       const rows = paths(await git(['ls-tree', '-rlz', tree]));
@@ -347,6 +350,7 @@ export class Checkpoints {
         this.#checkBytes(bytes);
       }
       checkWorkspace(session);
+      if (this.assertWorkspace) this.assertWorkspace(session);
       const files = names.length;
       const metadata = JSON.stringify({ rootMode, modes: [...modes], ignored, shared: Boolean(this.active.get(session)?.shared) });
       if (Buffer.byteLength(metadata) > 16 * 1024 * 1024) throw new Skip('The checkpoint metadata exceeds its size limit.');
@@ -448,6 +452,7 @@ export class Checkpoints {
   }
 
   async restore(session, turn, at) {
+    if (this.assertWorkspace) this.assertWorkspace(session);
     const interrupted = this.interrupted.get(session);
     const recovery = Boolean(interrupted && interrupted.saved_as === turn && at === 'start');
     this.assertAvailable(session, recovery);
@@ -507,6 +512,7 @@ export class Checkpoints {
         await load(['read-tree', target.sha]);
         await load(['checkout-index', '--all', `--prefix=${files}/`]);
         checkWorkspace(session);
+        if (this.assertWorkspace) this.assertWorkspace(session);
         const intent = { turn, at, saved_as: interrupted?.saved_as ?? saved_as };
         await runRestoreWorker(session, files, { plan, rootMode: metadata.rootMode }, async (pid) => {
           const record = { ...intent, pid };
@@ -517,6 +523,7 @@ export class Checkpoints {
         this.interrupted.delete(session);
       } catch (error) {
         const intent = this.interrupted.get(session);
+        if (!intent && error instanceof ApiError) throw error;
         if (!intent && error instanceof Skip) throw unavailable(error.message);
         if (intent) this.emit(session, 'checkpoint.restore_interrupted', { saved_as: intent.saved_as });
         throw new ApiError(500, 'checkpoint_restore_failed', 'The host could not finish restoring the folder.',

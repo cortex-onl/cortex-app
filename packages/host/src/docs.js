@@ -45,7 +45,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   const p = (s = '') => lines.push(s);
   p('# cortex-host');
   p();
-  p('> cortex-host runs supported coding agents where your code lives. It starts vendor CLIs with their existing login and can run a built-in tool loop against Ollama, LM Studio or a configured OpenAI-compatible server. Add another Agent Client Protocol agent in the config. MIT license.');
+  p('> cortex-host runs supported coding agents where your code lives. It starts vendor CLIs and can run a built-in tool loop against Ollama, LM Studio or a configured OpenAI-compatible server. Add another Agent Client Protocol agent in the config. MIT license.');
   p();
   p('This guide, the HTTP routes and OpenAPI use the same operations list.');
   p();
@@ -123,7 +123,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p();
   p('When a session approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription.');
   p();
-  p('Agent programs handle their own login. Cortex does not read, store or forward that login. If an ACP session fails to open, the host may send `authenticate` with an advertised method whose id contains `cached`, `token` or `key`. That request carries the method id. Interactive sign-in stays in the agent program. The host starts the program with the host environment, configured overrides and any named session profile, in that order. The profile contains configuration folder paths. The program may send work to its vendor under your account.');
+  p('Agent programs handle their own login. Cortex does not read, store or forward that login. If an ACP session fails to open, the host may send `authenticate` with an advertised method whose id contains `cached`, `token` or `key`. That request carries the method id. Interactive sign-in stays in the agent program. The host starts the program with the host environment, configured overrides and any named session profile, in that order. A profile supplies configuration folder overrides. Inherited settings and configuration can still determine login and endpoint. The program may send work to its vendor under your account.');
   p();
   p('For a model server you add, `api_key_env` names an environment variable. If that variable is set and nonempty, the host sends its value as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.');
   p();

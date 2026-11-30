@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -58,7 +58,7 @@ async function setup(t, { mockEnv, agentConfigs = {} } = {}) {
   });
   await start();
   const call = (name, input = {}, token = host.token) => callOp(name, input, { base, token });
-  const put = (name, folder, agent = 'mock') => call('profiles.set', { name, agent, env: { CLAUDE_CONFIG_DIR: folder } });
+  const put = (name, folder, agent = 'mock') => call('profiles.set', { name, agent, env: { [agent === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR']: folder } });
   const session = (input = {}) => call('sessions.create', { agent: 'mock', cwd, ...input });
   async function wait(id) {
     const result = await call('sessions.wait', { id, timeout_s: 15 });
@@ -71,7 +71,7 @@ async function setup(t, { mockEnv, agentConfigs = {} } = {}) {
     return { status: res.status, data: await res.json() };
   }
   return { root, home, cwd, folders, profileFile, call, put, session, wait, raw, start, stop,
-    url: (path) => base + path, cliEnv: () => ({ ...process.env, CORTEX_HOST_TOKEN: host.token, CORTEX_HOST_URL: base }) };
+    get host() { return host; }, url: (path) => base + path, cliEnv: () => ({ ...process.env, CORTEX_HOST_TOKEN: host.token, CORTEX_HOST_URL: base }) };
 }
 
 function refusal(error, status, code, field) {
@@ -298,7 +298,7 @@ test('Claude and both Codex transports launch with the selected folder and keep 
   assert.equal(readFileSync(join(h.root, 'codex-trace'), 'utf8'), h.folders.personal + '\nkept\n');
 });
 
-async function visit(h, hash) {
+async function visit(h, hash, fetchProfiles) {
   function element(tag, text = '') {
     const attrs = {};
     return {
@@ -331,7 +331,11 @@ async function visit(h, hash) {
     addEventListener() {}, matchMedia: () => ({ matches: true }), AbortController,
     localStorage: { getItem: (key) => key === 'cortex.token' ? h.cliEnv().CORTEX_HOST_TOKEN : null },
     loadPushSettings: async () => ({ pushSettings: () => null }),
-    fetch: (path, request) => path === '/v1/events' ? new Promise(() => {}) : fetch(h.url(path), request),
+    fetch: (path, request) => {
+      if (path === '/v1/events') return new Promise(() => {});
+      if (path === '/v1/profiles' && request.method === 'GET' && fetchProfiles) return fetchProfiles();
+      return fetch(h.url(path), request);
+    },
     FormData: class {
       constructor(form) { this.form = form; }
       get(name) { return findAll(this.form, (node) => node.attrs.name === name)[0]?.value; }
@@ -360,12 +364,17 @@ test('the browser manages profiles and can select two accounts for the same race
   const page = await visit(h, '#/profiles');
   const agentLabel = await page.find((node) => labeled('Agent', 'select')(node)
     && node.children[1].children.some((option) => option.value === 'mock'));
+  agentLabel.children[1].value = 'codex';
+  agentLabel.children[1].handlers.change();
+  assert.ok(page.all(labeled('CODEX_HOME', 'input')).length);
+  assert.equal(page.all(labeled('CLAUDE_CONFIG_DIR', 'input')).length, 0);
   agentLabel.children[1].value = 'mock';
+  agentLabel.children[1].handlers.change();
   (await page.find(labeled('Name', 'input'))).children[1].value = 'office';
   (await page.find(labeled('CLAUDE_CONFIG_DIR', 'input'))).children[1].value = h.folders.office;
   await (await page.find((node) => node.tag === 'form')).handlers.submit(submit);
   await page.find((node) => node.tag === '#text' && node.text === h.folders.office);
-  await page.find((node) => node.text.includes('No credentials are stored in a profile.'));
+  await page.find((node) => node.text.includes('Profiles store configuration folder paths and reject known credential shapes.'));
   await h.put('personal', h.folders.personal);
   await h.put('other-agent', h.folders.personal, 'codex');
 
@@ -423,4 +432,237 @@ test('the browser manages profiles and can select two accounts for the same race
   for (const racer of race.sessions) await h.call('sessions.close', { id: racer.id });
   await (await page.find((node) => node.attrs['aria-label'] === 'Delete profile office')).handlers.click();
   assert.equal((await h.call('profiles.list')).profiles.some(({ name }) => name === 'office'), false);
+});
+
+test('an explicitly invalid profile never falls back to the default', async (t) => {
+  const h = await setup(t);
+  for (const profile of ['', null, 123, {}]) {
+    await assert.rejects(h.session({ profile, prompt: echoEnv }), (err) => refusal(err, 422, 'unknown_profile', 'profile'));
+    await assert.rejects(h.call('races.create', { cwd: h.cwd, prompt: 'hello', agents: ['mock', { agent: 'mock', profile }] }),
+      (err) => refusal(err, 422, 'unknown_profile', 'profile'));
+  }
+  assert.deepEqual((await h.call('sessions.list')).sessions, []);
+});
+
+test('a profile remains bound to its directory across turns and restart', async (t) => {
+  const h = await setup(t);
+  const alias = join(h.root, 'selected');
+  symlinkSync(h.folders.office, alias);
+  await h.put('selected', alias);
+  const first = await h.session({ profile: 'selected', prompt: echoEnv });
+  await h.wait(first.id);
+  rmSync(alias);
+  symlinkSync(h.folders.personal, alias);
+  const prompt = () => h.call('sessions.prompt', { id: first.id, text: echoEnv });
+  await assert.rejects(prompt(), (err) => refusal(err, 409, 'profile_folder_changed', 'CLAUDE_CONFIG_DIR'));
+  rmSync(alias);
+  symlinkSync(h.folders.office, alias);
+  await h.stop();
+  renameSync(h.folders.office, join(h.root, 'old-office'));
+  mkdirSync(h.folders.office);
+  await h.start();
+  await assert.rejects(prompt(), (err) => refusal(err, 409, 'profile_folder_changed', 'CLAUDE_CONFIG_DIR'));
+  assert.equal((await h.call('sessions.get', { id: first.id })).turns, 1);
+});
+
+test('unambiguous ordinary profile names and directory labels are accepted', async (t) => {
+  const h = await setup(t);
+  for (const label of ['task-settings', 'flask-config', 'claude-code-work-account-profile']) {
+    const folder = join(h.root, label);
+    mkdirSync(folder);
+    assert.equal((await h.put('ask-work', folder)).env.CLAUDE_CONFIG_DIR, folder);
+  }
+});
+
+test('ordinary absolute paths with short segments are configuration folders', async (t) => {
+  const h = await setup(t);
+  const folder = join(h.root, 'private/var/folders/8k/2h3j4k5l6m7n8o9p0q1r2s3t4u/T/office');
+  mkdirSync(folder, { recursive: true });
+  assert.equal((await h.put('mac-temp', folder)).env.CLAUDE_CONFIG_DIR, folder);
+});
+
+test('slash-separated unpadded credential shapes are refused even for existing directories', async (t) => {
+  const h = await setup(t);
+  const folder = join(h.root, 'QWJjMDEy/ZEdZNEo3/QmV2NVZq/UXo0UUpY');
+  mkdirSync(folder, { recursive: true });
+  await assert.rejects(h.put('test', folder), (err) => refusal(err, 422, 'credential_in_profile', 'CLAUDE_CONFIG_DIR'));
+  assert.equal(existsSync(h.profileFile), false);
+});
+
+test('a credential-shaped environment key is omitted from the refusal', async (t) => {
+  const h = await setup(t);
+  for (const key of ['sk-' + 'A'.repeat(20), 'ghp_' + 'X'.repeat(16) + '_TOKEN']) {
+    const answer = await h.raw('PUT', profilePath('test'), { agent: 'mock', env: { [key]: h.folders.office } });
+    refusal({ ...answer.data.error, status: answer.status }, 422, 'credential_in_profile', 'env');
+    assert.equal(JSON.stringify(answer.data).includes(key), false);
+  }
+  assert.equal(existsSync(h.profileFile), false);
+});
+
+test('profile storage refuses a multiply linked file without changing its mode', async (t) => {
+  const h = await setup(t);
+  const fixture = join(h.root, 'catalog-fixture.json');
+  writeFileSync(fixture, '[]');
+  chmodSync(fixture, 0o644);
+  linkSync(fixture, h.profileFile);
+  const result = await h.raw('GET', '/v1/profiles');
+  assert.equal(statSync(fixture).mode & 0o777, 0o644);
+  assert.equal(result.status, 500);
+  assert.equal(result.data.error.code, 'profiles_storage_error');
+});
+
+test('one host owns its home across processes until shutdown', async (t) => {
+  const h = await setup(t);
+  const alias = join(h.root, 'host-alias');
+  symlinkSync(h.home, alias);
+  const serverModule = new URL('../src/server.js', import.meta.url).href;
+  const start = 'const {createHost} = await import(process.argv[1]); createHost({home: process.argv[2]}).server.close();';
+  await assert.rejects(exec(process.execPath, ['--input-type=module', '-e', start, serverModule, alias]),
+    (err) => /host_home_in_use/.test(err.stderr));
+  await h.put('office', h.folders.office);
+  await h.session({ profile: 'office' });
+  await h.stop();
+  await h.start();
+  await assert.rejects(h.call('profiles.delete', { name: 'office' }), (err) => refusal(err, 409, 'profile_in_use', 'name'));
+});
+
+test('all racers prepare before any turn starts if a profile folder disappears', async (t) => {
+  const h = await setup(t);
+  await h.put('office', h.folders.office);
+  await h.put('personal', h.folders.personal);
+  const hub = h.host.hub;
+  const envFor = hub.profiles.envFor.bind(hub.profiles);
+  let officeLookups = 0;
+  hub.profiles.envFor = (profile, agent) => {
+    const env = envFor(profile, agent);
+    if (profile === 'office' && ++officeLookups === 3) rmSync(h.folders.personal, { recursive: true });
+    return env;
+  };
+  await assert.rejects(h.call('races.create', { cwd: h.cwd, prompt: echoEnv,
+    agents: [{ agent: 'mock', profile: 'office' }, { agent: 'mock', profile: 'personal' }] }),
+  (err) => refusal(err, 422, 'bad_field', 'CLAUDE_CONFIG_DIR'));
+  const sessions = (await h.call('sessions.list')).sessions;
+  assert.deepEqual(sessions.map((s) => s.turns), [0]);
+  assert.equal(sessions[0].state, 'closed');
+  const { races } = await h.call('races.list');
+  assert.equal(races.length, 1);
+  assert.equal(races[0].error.code, 'bad_field');
+  await h.stop();
+  await h.start();
+  assert.equal((await h.call('races.get', { id: races[0].id })).error.code, 'bad_field');
+});
+
+test('a known agent profile needs a relevant configuration key', async (t) => {
+  const h = await setup(t);
+  await assert.rejects(h.call('profiles.set', { name: 'codex-work', agent: 'codex', env: { CLAUDE_CONFIG_DIR: h.folders.office } }),
+    (err) => refusal(err, 422, 'bad_field', 'env'));
+  assert.equal(existsSync(h.profileFile), false);
+  const { allowed_keys_by_agent: byAgent } = await h.call('profiles.list');
+  assert.deepEqual(byAgent.codex, ['CODEX_HOME', 'XDG_CONFIG_HOME', 'HOME']);
+  assert.deepEqual(byAgent.claude, ['CLAUDE_CONFIG_DIR', 'XDG_CONFIG_HOME', 'HOME']);
+  assert.deepEqual(byAgent.gemini, ['GEMINI_CLI_HOME', 'XDG_CONFIG_HOME', 'HOME']);
+});
+
+test('a workspace cannot overlap any saved configuration folder, including through aliases', async (t) => {
+  const h = await setup(t);
+  const nested = join(h.cwd, 'account-config');
+  const alias = join(h.root, 'config-alias');
+  mkdirSync(nested);
+  symlinkSync(nested, alias);
+  await h.put('nested', nested);
+  await h.put('alias', alias);
+  for (const input of [{ profile: 'nested' }, { profile: 'alias' }, {}, { cwd: alias }]) {
+    await assert.rejects(h.session(input), (err) => refusal(err, 409, 'profile_workspace_overlap', 'cwd'));
+  }
+  assert.deepEqual((await h.call('sessions.list')).sessions, []);
+});
+
+test('a profile cannot cover an open workspace, and older workspace diffs and restores are blocked on overlap', async (t) => {
+  const h = await setup(t);
+  const session = await h.session();
+  const folder = join(h.cwd, 'account-config');
+  mkdirSync(folder);
+  await assert.rejects(h.put('nested', folder), (err) => refusal(err, 409, 'profile_workspace_overlap', 'cwd'));
+  await h.call('sessions.close', { id: session.id });
+  await h.put('nested', folder);
+  const denied = (err) => refusal(err, 409, 'profile_workspace_overlap', 'cwd');
+  await assert.rejects(h.call('sessions.changes', { id: session.id }), denied);
+  await assert.rejects(h.call('sessions.changes', { id: session.id, turn: 1 }), denied);
+  await assert.rejects(h.call('sessions.restore', { id: session.id, turn: 1 }), denied);
+});
+
+test('the browser requires explicit default approval after a profile catalog failure', async (t) => {
+  const h = await setup(t);
+  let rejectCatalog;
+  const pending = new Promise((_, reject) => { rejectCatalog = reject; });
+  const visitNew = await visit(h, '#/new', () => pending);
+  const agent = (node) => node.tag === 'input' && node.attrs.name === 'agent' && node.value === 'mock';
+  await visitNew.find(agent);
+  const start = await visitNew.find(click('Start'));
+  assert.equal(start.disabled, true);
+  await visitNew.find((node) => node.text === 'Loading profiles…');
+  rejectCatalog(new Error('Fixture catalog unavailable'));
+  await visitNew.find((node) => node.attrs.role === 'alert');
+  assert.equal((await visitNew.find(click('Start'))).disabled, true);
+  const selected = await visitNew.find(agent);
+  selected.checked = true;
+  (await visitNew.find((node) => node.className === 'picks')).handlers.change(changed(selected));
+  (await visitNew.find((node) => node.attrs.name === 'cwd')).value = h.cwd;
+  (await visitNew.find((node) => node.attrs.name === 'prompt')).value = echoEnv;
+  const form = await visitNew.find((node) => node.tag === 'form');
+  await form.handlers.submit(submit);
+  assert.deepEqual((await h.call('sessions.list')).sessions, []);
+  const approval = await visitNew.find((node) => node.attrs.name === 'use_agent_defaults');
+  approval.checked = true;
+  approval.handlers.change(changed(approval));
+  assert.equal((await visitNew.find(click('Start'))).disabled, false);
+  await form.handlers.submit(submit);
+  const [session] = (await h.call('sessions.list')).sessions;
+  assert.equal(session.profile, undefined);
+  assert.equal(await h.wait(session.id), h.folders['host-default']);
+});
+
+test('iPhone guards Start until profiles load or the user accepts defaults', () => {
+  const screens = readFileSync(new URL('../../../apps/ios/Cortex/Views/Screens.swift', import.meta.url), 'utf8');
+  assert.match(screens, /profileCatalog == \.loaded \|\| \(profileCatalog == \.failed && useAgentDefaults\)/);
+  assert.match(screens, /Toggle\("Use agent defaults without profiles", isOn: \$useAgentDefaults\)/);
+  assert.match(screens, /guard ready && !starting else/);
+});
+
+test('iPhone decodes optional racer profiles and includes them in race headings', () => {
+  const models = readFileSync(new URL('../../../apps/ios/Cortex/Models.swift', import.meta.url), 'utf8');
+  const screens = readFileSync(new URL('../../../apps/ios/Cortex/Views/Screens.swift', import.meta.url), 'utf8');
+  const session = models.split('struct Session:')[1].split('\nstruct ')[0];
+  assert.match(session, /let profile: String\?/);
+  assert.match(session, /case id, agent, cwd, model, profile,/);
+  const race = screens.split('struct RaceView:')[1];
+  assert.match(race, /let labels = \[session\.agentLabel, session\.model, session\.profile\]/);
+  assert.match(race, /Text\(labels\.joined/);
+});
+
+test('a legacy catalog stays visible but needs an explicit save before use', async (t) => {
+  const h = await setup(t);
+  const old = { name: 'office', agent: 'mock', env: { CLAUDE_CONFIG_DIR: h.folders.office } };
+  writeFileSync(h.profileFile, JSON.stringify([old]), { mode: 0o600 });
+  assert.deepEqual((await h.call('profiles.list')).profiles, [old]);
+  await assert.rejects(h.session({ profile: 'office' }), (err) => refusal(err, 409, 'profile_folder_changed', 'CLAUDE_CONFIG_DIR'));
+  assert.deepEqual(await h.call('profiles.set', old), old);
+  const session = await h.session({ profile: 'office', prompt: echoEnv });
+  assert.equal(await h.wait(session.id), h.folders.office);
+});
+
+test('a worktree checkout cannot include a saved configuration folder outside the selected subfolder', async (t) => {
+  const h = await setup(t);
+  const git = (...args) => exec('git', args, { cwd: h.cwd });
+  await git('init', '-q');
+  await git('-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'initial');
+  const project = join(h.cwd, 'subproject');
+  const folder = join(h.cwd, 'account-config');
+  mkdirSync(project);
+  mkdirSync(folder);
+  await h.put('nested', folder);
+  const denied = (err) => refusal(err, 409, 'profile_workspace_overlap', 'cwd');
+  await assert.rejects(h.session({ cwd: project, worktree: true }), denied);
+  await assert.rejects(h.call('races.create', { cwd: project, mode: 'edits', prompt: echoEnv, agents: ['mock', 'mock'] }), denied);
+  assert.deepEqual((await h.call('sessions.list')).sessions, []);
 });
