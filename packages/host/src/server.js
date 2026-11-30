@@ -227,7 +227,7 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
       const fromPeer = req.headers['x-cortex-peer-call'] === '1';
       if (fromPeer && (/^(peers|devices|terminals)\./.test(op.name) || op.name === 'events.feed')) throw forbidden();
       const context = { identity, fromPeer };
-      const pointer = op.name.startsWith('sessions.') && input.id ? delegated.pointer(input.id) : null;
+      const pointer = input.id && /^(sessions|git)\./.test(op.name) ? delegated.pointer(input.id) : null;
       if (pointer || op.name.startsWith('peers.') || input.peer || (op.name === 'permissions.decide' && input.id.includes(':'))) {
         const abort = new AbortController();
         res.once('close', () => abort.abort());

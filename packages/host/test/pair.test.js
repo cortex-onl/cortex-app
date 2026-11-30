@@ -72,7 +72,7 @@ test('revoking a device returns 401 on every operation with its token and closes
   const host = await setup(t);
   const token = null;
   const session = await host.ok('POST', '/v1/sessions', { agent: 'mock', cwd: host.project });
-  const device = await host.device(['read', 'approve', 'control', 'admin']);
+  const device = await host.device(['read', 'approve', 'control', 'admin', 'git']);
   const invitation = await host.ok('POST', '/v1/devices/pairings', {}, { token: device.token });
   const readers = [];
   for (const path of ['/v1/events', `/v1/sessions/${session.id}/events`]) {
@@ -273,7 +273,7 @@ test('pairing operations are generated for OpenAPI, the host guide, MCP and the 
   assert.equal(list.status, 0, list.stderr);
   const { tools } = JSON.parse(list.stdout).result;
   for (const op of OPS) {
-    assert.ok(['read', 'approve', 'control', 'admin'].includes(op.scope), op.name);
+    assert.ok(['read', 'approve', 'control', 'admin', 'git'].includes(op.scope), op.name);
     const shape = openapi.paths[op.path][op.method.toLowerCase()];
     assert.equal(shape['x-cortex-scope'], op.scope);
     assert.deepEqual(shape.security, op.name === 'devices.claim' ? [] : [{ bearer: [] }]);
@@ -319,7 +319,7 @@ test('every operation has a valid scope and the server denies an invalid scope e
     } finally { op.scope = scope; }
   }
 
-  const valid = ['read', 'approve', 'control', 'admin'];
+  const valid = ['read', 'approve', 'control', 'admin', 'git'];
   const scopes = Object.fromEntries(OPS.map(({ name, scope }) => [name, scope]));
   for (const [name, scope] of Object.entries(scopes)) assert.ok(valid.includes(scope), name);
   for (const name of ['folders.inspect', 'sessions.checkpoints', 'sessions.changes', 'push.key', 'push.list']) {

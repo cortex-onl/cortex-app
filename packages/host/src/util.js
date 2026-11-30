@@ -97,16 +97,20 @@ export function validate(schema, input, opName) {
           `Send "${field}" between ${rule.minimum} and ${rule.maximum}.`, field);
       }
     } else if (rule.type === 'boolean') {
+      if (rule.strict && ![true, false, 'true', 'false', '1', '0'].includes(v)) {
+        throw new ApiError(400, 'bad_field', `"${field}" must be true or false.`, `Send "${field}" as a boolean.`, field);
+      }
       v = v === true || v === 'true' || v === '1';
     } else if (rule.type === 'array') {
-      if (typeof v === 'string') v = v.split(',').map((s) => s.trim()).filter(Boolean);
+      if (!rule.strict && typeof v === 'string') v = v.split(',').map((s) => s.trim()).filter(Boolean);
       if (!Array.isArray(v)) {
-        throw new ApiError(400, 'bad_field', `"${field}" must be a list.`,
-          `Send "${field}" as a JSON array, or as a comma-separated string.`, field);
+        const fix = rule.strict ? `Send "${field}" as a JSON array.` : `Send "${field}" as a JSON array, or as a comma-separated string.`;
+        throw new ApiError(400, 'bad_field', `"${field}" must be a list.`, fix, field);
       }
     } else if (rule.type === 'object' && (typeof v !== 'object' || Array.isArray(v))) {
       throw new ApiError(400, 'bad_field', `"${field}" must be an object.`, `Send "${field}" as a JSON object.`, field);
     } else if (rule.type === 'string' && typeof v !== 'string') {
+      if (rule.strict) throw new ApiError(400, 'bad_field', `"${field}" must be text.`, `Send "${field}" as a string.`, field);
       v = String(v);
     }
     if (rule.items?.enum && !v.every((item) => rule.items.enum.includes(item))) {

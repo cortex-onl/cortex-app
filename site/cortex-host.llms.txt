@@ -125,6 +125,46 @@ Required scope: `read`.
 - `max_bytes` (integer, optional, default 200000): Limit the patch to about this many characters. The patch also includes at most 40 new files. Incomplete patches set "truncated".
 - `turn` (integer, optional): Compare the folder at this turn’s start and end checkpoints. Omit to review changes since the last commit.
 
+### git.status
+
+`GET /v1/sessions/{id}/git` Read the branch, upstream, ahead and behind counts, staged and unstaged files, five recent commits, and GitHub CLI sign-in status.
+Required scope: `read`.
+- `id` (string, required, in the path): The session id.
+
+### git.commit
+
+`POST /v1/sessions/{id}/git/commits` Stage and commit the named files in the session folder.
+Required scope: `git`.
+- `id` (string, required, in the path): The session id.
+- `message` (string, required): Commit message, 1 to 5000 characters.
+- `paths` (array, required): At least one individual file path in the session folder. Repeat --paths for multiple files with the CLI.
+
+### git.push
+
+`POST /v1/sessions/{id}/git/push` Push one local branch to a configured Git remote.
+Required scope: `git`.
+- `id` (string, required, in the path): The session id.
+- `remote` (string, optional): Configured remote name. Defaults to the upstream remote or origin.
+- `branch` (string, optional): Local branch name. Defaults to the current branch.
+
+### git.pr
+
+`POST /v1/sessions/{id}/git/pulls` Use the signed-in GitHub CLI to open a pull request from the published branch.
+Required scope: `git`.
+- `id` (string, required, in the path): The session id.
+- `title` (string, required): Pull request title.
+- `body` (string, optional, default ): Pull request description.
+- `base` (string, optional): Base branch. Defaults to the GitHub repository’s default branch.
+- `draft` (boolean, optional, default true): Open as a draft.
+
+### git.review
+
+`GET /v1/sessions/{id}/git/review` Read the branch’s commits and a bounded patch against a locally available base.
+Required scope: `read`.
+- `id` (string, required, in the path): The session id.
+- `base` (string, optional): Base branch name. Defaults to the local remote-tracking HEAD.
+- `max_bytes` (integer, optional, default 200000): Limit the patch to about this many characters.
+
 ### sessions.checkpoints
 
 `GET /v1/sessions/{id}/checkpoints` List the retained checkpoints for this session and whether checkpoint storage is available.
@@ -298,7 +338,7 @@ Required scope: `approve`.
 `POST /v1/devices/pairings` Create an expiring, single-use pairing code, phone and browser links, and a QR for the phone link.
 Required scope: `admin`.
 - `name` (string, optional): A label for the device.
-- `scopes` (array, optional, default ["read","approve"]): Scopes to grant. A device can grant only scopes it holds.
+- `scopes` (array, optional, default ["read","approve"]): Scopes to grant. A device can grant only scopes it holds. Request git explicitly for Git writes.
 - `ttl_s` (integer, optional, default 600): How many seconds the pairing code is valid.
 
 ### devices.claim

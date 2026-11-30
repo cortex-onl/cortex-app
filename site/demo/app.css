@@ -120,6 +120,14 @@ pre.diff .more { color: var(--ink-muted); }
 .review .files code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .review .files span { color: var(--ink-muted); font-size: var(--text-footnote); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .review pre.diff { overflow-x: auto; }
+.review-content, .git-panel { display: grid; gap: var(--space-sm); min-width: 0; }
+.git-panel { padding-bottom: var(--space-md); border-bottom: 1px solid var(--border); }
+.git-panel h2, .review-content h2 { font-size: var(--text-subheadline); }
+.git-panel .form textarea { min-height: var(--hit-touch); }
+.git-panel .check code, .git-panel [role=status] { overflow-wrap: anywhere; }
+.git-panel [role=status]:empty { display: none; }
+.git-panel .btn, .review > .btn { justify-self: start; align-self: flex-start; }
+
 
 .review.hide { display: none; }
 pre.diff .file { font-weight: 600; margin-top: var(--space-xs); }

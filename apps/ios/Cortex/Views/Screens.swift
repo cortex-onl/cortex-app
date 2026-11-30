@@ -834,13 +834,10 @@ struct ChangesView: View {
             VStack(alignment: .leading, spacing: Theme.Space.sm) {
                 if let changes {
                     Text(changes.summary).font(.callout).foregroundStyle(Theme.Palette.inkMuted)
-                    ForEach(changes.files) { file in
-                        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
-                            Text(file.path).font(.footnote.monospaced()).foregroundStyle(Theme.Palette.ink).lineLimit(1).truncationMode(.middle)
-                            Spacer(minLength: 0)
-                            Text(file.countWord).font(.footnote).monospacedDigit().foregroundStyle(Theme.Palette.inkMuted).fixedSize()
-                        }
-                        .accessibilityElement(children: .combine)
+                    if changes.git && turn == nil {
+                        GitActions(id: id, files: changes.files, refresh: load)
+                    } else {
+                        ForEach(changes.files) { file in ChangeFileLabel(file: file) }
                     }
                     if !changes.patch.isEmpty { PatchView(lines: PatchLine.parse(changes.patch)) }
                     if changes.truncated {
@@ -870,6 +867,107 @@ struct ChangesView: View {
         }
         if let answer { changes = answer }
         loading = false
+    }
+}
+
+private struct ChangeFileLabel: View {
+    let file: Changes.File
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
+            Text(file.path).font(.footnote.monospaced()).foregroundStyle(Theme.Palette.ink).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+            Text(file.countWord).font(.footnote).monospacedDigit().foregroundStyle(Theme.Palette.inkMuted).fixedSize()
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct GitActions: View {
+    @Environment(AppModel.self) private var model
+    let id: String
+    let files: [Changes.File]
+    let refresh: () async -> Void
+    @State private var selected: Set<String> = []
+    @State private var message = ""
+    @State private var title = ""
+    @State private var description = ""
+    @State private var draft = true
+    @State private var working = false
+    @State private var response: String?
+    @State private var url: URL?
+    @State private var problem: ApiFailure?
+
+    private enum Action: String { case commit = "commits", push, pull = "pulls" }
+    private struct Answer: Decodable {
+        let sha: String
+        let branch: String?
+        let remote: String?
+        let url: URL?
+    }
+
+    private var paths: [String] { files.map(\.path).filter { selected.contains($0) } }
+
+    var body: some View {
+        Card {
+            Group {
+                Text("Commit").font(.headline)
+                ForEach(files) { file in
+                    Toggle(isOn: Binding(get: { selected.contains(file.path) }, set: { checked in
+                        if checked { selected.insert(file.path) } else { selected.remove(file.path) }
+                    })) { ChangeFileLabel(file: file) }
+                }
+                TextField("Commit message", text: $message, axis: .vertical).textFieldStyle(.roundedBorder)
+                Button("Commit") { run(.commit, ["message": message, "paths": paths]) }
+                    .buttonStyle(HouseButton(look: .primary))
+                    .disabled(paths.isEmpty || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Push") { run(.push, [:]) }.buttonStyle(HouseButton())
+            }
+            Divider()
+            Group {
+                Text("Pull request").font(.headline)
+                TextField("Title", text: $title).textFieldStyle(.roundedBorder)
+                TextField("Description", text: $description, axis: .vertical).textFieldStyle(.roundedBorder)
+                Toggle("Draft", isOn: $draft)
+                Button("Open pull request") { run(.pull, ["title": title, "body": description, "draft": draft]) }
+                    .buttonStyle(HouseButton())
+                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if working { ProgressView() }
+            if let response { Text(response).font(.callout) }
+            if let url { Link(url.absoluteString, destination: url).font(.callout) }
+            if let problem {
+                Text(problem.message).foregroundStyle(Theme.Palette.danger)
+                if let fix = problem.fix { Text(fix).font(.footnote) }
+            }
+        }
+        .disabled(working)
+    }
+
+    private func run(_ action: Action, _ body: [String: Any]) {
+        guard !working, let client = model.client else { return }
+        working = true
+        response = nil
+        url = nil
+        problem = nil
+        Task {
+            defer { working = false }
+            do {
+                let answer: Answer = try await client.send("POST", "/v1/sessions/\(id)/git/\(action.rawValue)", body: body)
+                switch action {
+                case .commit:
+                    selected.removeAll()
+                    message = ""
+                    response = "Committed \(answer.sha.prefix(12))."
+                    await refresh()
+                case .push:
+                    response = "Pushed \(answer.branch ?? "branch") to \(answer.remote ?? "remote")."
+                case .pull:
+                    url = answer.url
+                }
+            } catch let error as ApiFailure { problem = error }
+            catch { problem = ApiFailure.unreachable(error) }
+        }
     }
 }
 

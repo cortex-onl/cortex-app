@@ -326,6 +326,123 @@ function renderApproval(session, id) {
     h('div', { class: 'scroll' }, pending ? permCard(pending, true) : h('p', { class: 'note' }, 'This approval is no longer waiting.')));
 }
 
+function changeDetails(changes) {
+  return [
+    h('p', { class: 'asked' }, changes.summary),
+    changes.files.length && h('ul', { class: 'files' }, changes.files.map((f) => h('li', null,
+      h('code', null, f.path), h('span', null, f.added == null ? f.change : `${f.change} · +${f.added} −${f.removed}`)))),
+    changes.patch && diffView(changes.patch),
+    changes.truncated && h('p', { class: 'note' }, 'The patch is incomplete. Check the listed files in the project folder.'),
+  ].filter(Boolean);
+}
+
+function gitFailure(error) {
+  return [h('p', null, error.message), error.fix && h('p', { class: 'note' }, error.fix)].filter(Boolean);
+}
+
+function gitPanel(path, initial, refreshChanges, showBranchReview) {
+  const result = () => h('div', { role: 'status', 'aria-live': 'polite' });
+  const selection = h('div', null);
+  const message = h('textarea', { required: true, maxlength: 5000, rows: 2 });
+  const title = h('input', { type: 'text', required: true });
+  const body = h('textarea', { rows: 3 });
+  const draft = h('input', { type: 'checkbox', checked: true });
+  const context = h('p', { class: 'note' }, initial.branch || 'Detached HEAD');
+  const commitResult = result(), pushResult = result(), pullResult = result();
+  const commit = h('button', { type: 'submit', class: 'btn primary' }, 'Commit');
+  const push = h('button', { type: 'button', class: 'btn' }, 'Push');
+  const pull = h('button', { type: 'submit', class: 'btn' }, 'Open pull request');
+  const buttons = [commit, push, pull];
+  let active = false, files = [];
+  function updateButtons() {
+    buttons.forEach((button) => { button.disabled = active; });
+    commit.disabled = active || !files.some((file) => file.checked);
+  }
+  function listFiles(paths) {
+    const picked = new Set(files.filter((file) => file.checked).map((file) => file.value));
+    files = paths.map((value) => h('input', { type: 'checkbox', value, checked: picked.has(value), onchange: updateButtons }));
+    selection.replaceChildren(...(files.length ? files.map((input) => h('label', { class: 'check' }, input, h('code', null, input.value)))
+      : [h('p', { class: 'note' }, 'No changed files to select.')]));
+    updateButtons();
+  }
+
+  async function loadStatus() {
+    try {
+      const status = await api('GET', path);
+      context.textContent = [status.branch || 'Detached HEAD', status.upstream && `${status.ahead} ahead, ${status.behind} behind ${status.upstream}`].filter(Boolean).join(' · ');
+      listFiles([...new Set([...status.staged, ...status.unstaged])]);
+    } catch (error) {
+      context.textContent = [error.message, error.fix].filter(Boolean).join(' ');
+    }
+  }
+
+  async function act(output, endpoint, input, onSuccess) {
+    if (active) return;
+    active = true;
+    updateButtons();
+    output.replaceChildren(h('p', { class: 'note' }, 'Working…'));
+    try {
+      const answer = await api('POST', path + endpoint, input);
+      output.replaceChildren(...onSuccess(answer));
+    } catch (error) { output.replaceChildren(...gitFailure(error)); }
+    finally { active = false; updateButtons(); }
+  }
+
+  const commitForm = h('form', { class: 'form', onsubmit: (event) => {
+    event.preventDefault();
+    const paths = files.filter((file) => file.checked).map((file) => file.value);
+    if (!paths.length) return;
+    return act(commitResult, '/commits', { message: message.value, paths }, ({ sha }) => {
+      message.value = '';
+      files.forEach((file) => { file.checked = false; });
+      refreshChanges().catch(() => {});
+      loadStatus();
+      return [h('p', null, `Committed ${sha.slice(0, 12)}.`)];
+    });
+  } }, h('h2', null, 'Commit'), selection, h('label', null, 'Commit message', message), commit, commitResult);
+  push.addEventListener('click', () => act(pushResult, '/push', {}, ({ branch, remote, sha }) => {
+    loadStatus();
+    return [h('p', null, `Pushed ${branch} to ${remote} at ${sha.slice(0, 12)}.`)];
+  }));
+  const pullForm = h('form', { class: 'form', onsubmit: (event) => {
+    event.preventDefault();
+    return act(pullResult, '/pulls', { title: title.value, body: body.value, draft: draft.checked },
+      ({ url }) => [h('p', null, h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, url))]);
+  } }, h('h2', null, 'Pull request'), h('label', null, 'Title', title), h('label', null, 'Description', body),
+  h('label', { class: 'check' }, draft, 'Draft'), pull, pullResult);
+
+  listFiles(initial.files.map((file) => file.path));
+  loadStatus();
+  return h('section', { class: 'git-panel' }, context, commitForm, h('div', { class: 'form' }, push, pushResult), pullForm,
+    h('button', { class: 'btn quiet', onclick: showBranchReview }, 'Review branch'));
+}
+
+function branchReview(path, back) {
+  const base = h('input', { type: 'text', placeholder: 'Remote default' });
+  const compare = h('button', { class: 'btn', type: 'submit' }, 'Compare');
+  const result = h('div', { class: 'review-content', 'aria-live': 'polite' });
+  async function load() {
+    compare.disabled = true;
+    result.replaceChildren(h('p', { class: 'note' }, 'Reading branch changes…'));
+    try {
+      const value = base.value.trim();
+      const c = await api('GET', path + '/review' + (value ? `?base=${encodeURIComponent(value)}` : ''));
+      result.replaceChildren(...[
+        h('h2', null, `${c.branch || 'HEAD'} against ${c.base}`),
+        c.commits.length ? h('ul', { class: 'files' }, c.commits.map(({ sha, subject }) =>
+          h('li', null, h('code', null, sha.slice(0, 12)), h('p', null, subject)))) : h('p', null, 'No branch commits.'),
+        c.commits_truncated && h('p', { class: 'note' }, 'Showing the latest 100 branch commits.'),
+        ...changeDetails(c),
+      ].filter(Boolean));
+    } catch (error) { result.replaceChildren(...gitFailure(error)); }
+    finally { compare.disabled = false; }
+  }
+  const form = h('form', { class: 'form', onsubmit: (event) => { event.preventDefault(); load(); } },
+    h('label', null, 'Base branch', base), compare);
+  load();
+  return [h('button', { class: 'btn quiet', onclick: back }, '‹ Changes'), form, result];
+}
+
 function renderSession(id) {
   const s = state.sessions.find((x) => x.id === id);
   const timeline = h('div', { class: 'timeline' });
@@ -368,14 +485,20 @@ function renderSession(id) {
     review.classList.remove('hide'); timeline.classList.add('hide'); updateMemory();
     reviewBtn.setAttribute('aria-pressed', 'true'); reviewBtn.textContent = 'Timeline';
     review.replaceChildren(h('p', { class: 'note' }, 'Reading the folder…'));
-    try {
+    const details = h('div', { class: 'review-content' });
+    const refreshChanges = async () => {
       const c = await api('GET', `/v1/sessions/${id}/changes${turn === undefined ? '' : `?turn=${turn}`}`);
-      review.replaceChildren(...[
-        h('p', { class: 'asked' }, c.summary),
-        c.files.length && h('ul', { class: 'files' }, c.files.map((f) => h('li', null, h('code', null, f.path), h('span', null, f.added == null ? f.change : `${f.change} · +${f.added} −${f.removed}`)))),
-        c.patch && diffView(c.patch),
-        c.truncated && h('p', { class: 'note' }, 'The patch is incomplete. Check the listed files in the project folder.'),
-      ].filter(Boolean));
+      details.replaceChildren(...changeDetails(c));
+      return c;
+    };
+    try {
+      const c = await refreshChanges();
+      if (!c.git || turn !== undefined || window.CORTEX_DEMO) review.replaceChildren(details);
+      else {
+        const path = `/v1/sessions/${id}/git`;
+        const showBranch = () => review.replaceChildren(...branchReview(path, () => showReview()));
+        review.replaceChildren(gitPanel(path, c, refreshChanges, showBranch), details);
+      }
     } catch (e) { review.replaceChildren(); toast(e); }
   };
   reviewBtn.addEventListener('click', () => {
@@ -959,7 +1082,7 @@ function renderDevices(adminOnly = false) {
   const items = h('div', { class: 'form' }, h('p', { class: 'note', role: 'status' }, 'Loading devices…'));
   const result = h('div', { class: 'form', 'aria-live': 'polite' });
   const pairButton = h('button', { class: 'btn primary', type: 'submit' }, 'Pair a device');
-  const scopes = ['read', 'approve', 'control', 'admin'].map((scope) =>
+  const scopes = ['read', 'approve', 'control', 'admin', 'git'].map((scope) =>
     h('input', { type: 'checkbox', name: 'scope', value: scope, checked: (adminOnly ? ['admin'] : ['read', 'approve']).includes(scope) }));
   const name = h('input', { type: 'text', name: 'name' });
 

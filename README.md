@@ -86,6 +86,14 @@ The browser graph connects started sessions and shows their state, while the ste
 
 Use `sessions.spawn` over HTTP, MCP or `cortex-host call` to start a child with the same approval mode or a stricter one, up to three spawn links from its root. <!-- claim:C233 --> Plans and session parent links are stored in the host folder and survive restarts. <!-- claim:C234 -->
 
+## Commit, push and open a pull request
+
+In the browser or iPhone session’s **Changes** screen, select the files to commit and enter a commit message. <!-- claim:C250 --> **Push** sends one branch to a configured Git remote. <!-- claim:C251 --> **Open pull request** uses the host’s signed-in GitHub CLI and starts with **Draft** selected. <!-- claim:C252 --> If the client reports that GitHub CLI is signed out, run `gh auth login` on the host. <!-- claim:C252 -->
+
+In the browser, **Review branch** shows the branch’s commits and a bounded diff against a base available in the local checkout. <!-- claim:C253 --> Enter a base branch or use the local remote-tracking default. <!-- claim:C253 --> Git writes require the owner token or a device granted `git`, and refuse while the session has an active turn or pending approval. <!-- claim:C254 -->
+
+`git.status`, `git.commit`, `git.push`, `git.pr` and `git.review` are available through HTTP, OpenAPI, the host guide, MCP and `cortex-host call`. <!-- claim:C255 -->
+
 ## Checkpoints and restore
 
 The host attempts a Git checkpoint before each turn and after it completes or fails, including for folders without a Git repository. <!-- claim:C200 --> Checkpoints live in a separate bare repository at `<host home>/checkpoints/<session-id>.git`, and leave the project repository’s refs, index, stash and config alone. <!-- claim:C201 -->
@@ -198,7 +206,7 @@ CORTEX_HOST_URL=http://your-computer.local:7717 node packages/host/src/cli.js pa
 
 Scan the QR with the iPhone Camera app to open the pairing link in Cortex, or paste the phone link into Cortex. <!-- claim:C181 --> For a browser, open the browser link. <!-- claim:C181 --> Each invitation expires and works once across both links. <!-- claim:C182 -->
 
-The default scopes let the device view sessions and answer approvals. <!-- claim:C182 --> Add `control` to let it start, prompt, interrupt and close sessions, start races, or restore checkpoints. <!-- claim:C182 --> Give `admin` to devices that should list, revoke or pair devices. <!-- claim:C182 --> An admin device can grant only scopes it holds. <!-- claim:C182 --> Use **Devices** to revoke a paired token, close its streams and stop future push deliveries. <!-- claim:C183 -->
+The default scopes let the device view sessions and answer approvals. <!-- claim:C182 --> Add `control` to let it start, prompt, interrupt and close sessions, start races, or restore checkpoints. <!-- claim:C182 --> Give `admin` to devices that should list, revoke or pair devices. <!-- claim:C182 --> Request `git` by name to grant commit, push and pull request creation. <!-- claim:C254 --> An admin device can grant only scopes it holds. <!-- claim:C182 --> Use **Devices** to revoke a paired token, close its streams and stop future push deliveries. <!-- claim:C183 -->
 
 ## Memory proposals
 

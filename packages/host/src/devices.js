@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { qrMatrix, qrSvg } from './qr.js';
 import { ApiError, newId, now } from './util.js';
 
-export const DEVICE_SCOPES = ['read', 'approve', 'control', 'admin'];
+export const DEVICE_SCOPES = ['read', 'approve', 'control', 'admin', 'git'];
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const MINUTE = 60_000;
 const hash = (text) => createHash('sha256').update(text).digest();
@@ -148,7 +148,7 @@ export class Devices {
 export function requireScope(identity, scope, byCode = false) {
   if (!DEVICE_SCOPES.includes(scope)) {
     throw new ApiError(403, 'scope_missing', 'This operation does not declare a valid scope.',
-      'Update the operation to declare read, approve, control or admin.', null);
+      `Declare a scope from ${DEVICE_SCOPES.join(', ')}.`, null);
   }
   if (!byCode && !identity?.scopes.includes(scope)) {
     throw new ApiError(403, 'scope_missing', `This call requires the "${scope}" scope.`,

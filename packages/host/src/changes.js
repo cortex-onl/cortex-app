@@ -48,8 +48,14 @@ export async function changes(cwd, maxBytes = 200_000) {
 
 /** Compare two immutable checkpoint commits, using the same review shape and patch limits. */
 export async function checkpointChanges(runGit, turn, start, end, maxBytes, shared) {
+  return committedChanges(runGit, start, end, maxBytes, null, `between checkpoints for turn ${turn}`, false,
+    `The comparison can include edits from outside this turn.${shared ? ' Another session overlapped this checkpoint window.' : ''}`);
+}
+
+export async function committedChanges(runGit, start, end, maxBytes, branch, since, relativePaths = false, context) {
   const read = (args) => runGit(args).catch(() => null);
-  const diff = ['diff-tree', '--no-commit-id', '-r', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', start, end];
+  const diff = ['diff-tree', '--no-commit-id', '-r', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv',
+    ...(relativePaths ? ['--relative'] : []), start, end];
   const [names, counts, tracked] = await Promise.all([
     read([...diff, '--name-status', '-z']), read([...diff, '--numstat', '-z']),
     read([...diff, '-p', '--diff-filter=a']),
@@ -63,12 +69,12 @@ export async function checkpointChanges(runGit, turn, start, end, maxBytes, shar
       if (fresh.length > NEW_FILE_LIMIT) file.added = file.removed = null;
     }
   }
+  const pathspec = relativePaths ? ':(literal)' : ':(top,literal)';
   const additions = fresh.length ? await read([
-    ...diff, '-p', '--diff-filter=A', '--', ...fresh.slice(0, NEW_FILE_LIMIT).map((path) => `:(top,literal)${path}`),
+    ...diff, '-p', '--diff-filter=A', '--', ...fresh.slice(0, NEW_FILE_LIMIT).map((path) => pathspec + path),
   ]) : '';
-  return patchAnswer({ files, patch: (tracked || '') + (additions || ''), maxBytes, branch: null,
-    since: `between checkpoints for turn ${turn}`,
-    context: `The comparison can include edits from outside this turn.${shared ? ' Another session overlapped this checkpoint window.' : ''}`, omitted: Math.max(0, fresh.length - NEW_FILE_LIMIT),
+  return patchAnswer({ files, patch: (tracked || '') + (additions || ''), maxBytes, branch,
+    since, context, omitted: Math.max(0, fresh.length - NEW_FILE_LIMIT),
     incomplete: names === null || counts === null || tracked === null || additions === null });
 }
 

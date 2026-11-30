@@ -102,6 +102,7 @@ try {
       const op = OPS.find(({ name }) => name === words[0]);
       for (const [field, rule] of Object.entries(op?.input || {})) {
         if (typeof flags[field] !== 'string') continue;
+        if (rule.type === 'array' && rule.strict) { flags[field] = [flags[field]]; continue; }
         const kind = rule.type === 'object' ? 'object'
           : rule.type === 'array' && (rule.items?.type === 'object' || flags[field].trimStart().startsWith('[')) ? 'array' : null;
         if (!kind) continue;

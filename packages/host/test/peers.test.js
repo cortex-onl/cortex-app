@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -198,6 +199,57 @@ test('peer operations enforce local and remote scopes', async (t) => {
   const proxied = await a.request('POST', '/v1/peers/b/call', { op: 'permissions.decide', input: { id: 'missing', decision: 'allow' } });
   assert.equal(proxied.status, 403);
   assert.equal(await proxied.text(), await direct.text());
+});
+
+test('delegated Git writes require Git scope on both hosts and run in the remote session', async (t) => {
+  const { a, b, project } = await linked(t);
+  const gitEnv = { GIT_CONFIG_GLOBAL: join(a.home, 'absent-gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  const previous = Object.fromEntries(Object.keys(gitEnv).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, gitEnv);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const git = (...args) => execFileSync('git', args, { cwd: project, encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Integration fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
+  writeFileSync(join(project, 'chosen.txt'), 'one');
+  const session = await a.ok('POST', '/v1/sessions', { agent: 'mock', cwd: project, peer: 'b' });
+  const base = `/v1/sessions/${session.id}/git`;
+  const commit = { message: 'Commit on B', paths: ['chosen.txt'] };
+
+  const caller = await a.pair(['read', 'control']);
+  const writeCalls = [
+    ['commit', 'commits', commit], ['push', 'push', {}], ['pr', 'pulls', { title: 'Review' }],
+  ];
+  for (const [name, endpoint, input] of writeCalls) {
+    await refusal(await a.request('POST', `${base}/${endpoint}`, input, { token: caller.token }), 403, 'scope_missing');
+    await refusal(await a.request('POST', `${base}/${endpoint}`, input), 403, 'scope_missing');
+    const op = { op: 'git.' + name, input: { id: session.remote_id, ...input } };
+    await refusal(await a.request('POST', '/v1/peers/b/call', op, { token: caller.token }), 403, 'scope_missing');
+    await refusal(await a.request('POST', '/v1/peers/b/call', op), 403, 'scope_missing');
+  }
+  assert.equal(git('status', '--porcelain'), '?? chosen.txt');
+
+  const remote = await b.pair(['read', 'control', 'git']);
+  await a.ok('PUT', '/v1/peers/b', { url: b.base, token: remote.token });
+  const permitted = await a.pair(['git']);
+  const result = await a.ok('POST', base + '/commits', commit, { token: permitted.token });
+  assert.equal(result.sha, git('rev-parse', 'HEAD'));
+  const { events } = await b.ok('GET', `/v1/sessions/${session.remote_id}/events`);
+  assert.ok(events.some((event) => event.type === 'git.committed' && event.data.sha === result.sha));
+  assert.equal(existsSync(join(a.home, 'sessions', session.id, 'events.jsonl')), false);
+  const reviewPath = base + '/review?base=main';
+  await refusal(await a.request('GET', reviewPath, undefined, { token: permitted.token }), 403, 'scope_missing');
+  const review = await a.ok('GET', reviewPath, undefined, { token: caller.token });
+  assert.equal(review.base, 'main');
+  const direct = await a.ok('POST', '/v1/peers/b/call', {
+    op: 'git.review', input: { id: session.remote_id, base: 'main' },
+  });
+  assert.deepEqual(direct, review);
 });
 
 test('delegated approvals and live events retain the local session ID and bind the decision to it', async (t) => {

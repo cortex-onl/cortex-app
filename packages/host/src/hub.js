@@ -7,6 +7,7 @@ import { ApiError, APPROVAL_INPUT_LIMIT, newId, now, clip } from './util.js';
 import { Checkpoints } from './checkpoints.js';
 import { Profiles } from './profiles.js';
 import { bindWorkspace, overlaps } from './checkpoint-workspace.js';
+import { GitOps } from './gitops.js';
 
 export const MODES = ['ask', 'edits', 'full'];
 const short = (session, title) => String(title ?? '').replaceAll(`${session.cwd}/`, '');
@@ -46,6 +47,7 @@ export class Hub extends EventEmitter {
     this.removing = new Map();
     this.preparing = new Set();
     this.checkpoints = new Checkpoints(store.dir, config.checkpoints, (...args) => this.event(...args));
+    this.git = new GitOps(this);
     this.races = new Map(Object.entries(store.readJson('..', 'races.json', {})));
     const recovery = [];
     for (const s of store.loadSessions()) {
@@ -301,6 +303,7 @@ export class Hub extends EventEmitter {
     const session = this.must(id);
     if (this.closing.has(id)) throw this.#closingError();
     if (session.state === 'closed') throw new ApiError(409, 'session_closed', 'This session is closed.', 'Start a new one with sessions.create.');
+    this.#assertNoGitWrite(session);
     this.checkpoints.assertAvailable(session);
     if (session.state !== 'idle') {
       throw new ApiError(409, 'turn_in_progress', 'This session is still working on the last message.',
@@ -339,6 +342,13 @@ export class Hub extends EventEmitter {
     if (session.state !== 'closed') this.event(session, type, { turn, ...data });
   }
 
+  #assertNoGitWrite(session) {
+    if (this.git.isWriting(session)) {
+      throw new ApiError(409, 'turn_in_progress', 'A Git action is in progress in this folder.',
+        'Wait for the Git action to finish, then try again.');
+    }
+  }
+
   interrupt(id) {
     const session = this.must(id);
     const run = this.runs.get(id);
@@ -372,6 +382,7 @@ export class Hub extends EventEmitter {
 
   restore(id, turn, at) {
     const session = this.must(id);
+    this.#assertNoGitWrite(session);
     this.#folderAvailable(session.cwd, true);
     return this.checkpoints.restore(session, turn, at);
   }
