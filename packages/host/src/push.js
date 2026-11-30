@@ -239,7 +239,7 @@ export function createPush({ home, config = {}, hub, deviceActive }) {
   }
 
   function notify(event) {
-    if (event.type !== 'permission.requested') return;
+    if (event.type !== 'permission.requested' || event.race_id) return;
     deliver({ type: 'approval_waiting', session_id: event.session_id, permission_id: event.data.id }).catch(() => {});
   }
   hub.on('event', notify);

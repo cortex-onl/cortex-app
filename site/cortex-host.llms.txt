@@ -242,6 +242,27 @@ Required scope: `read`.
 Required scope: `read`.
 - `id` (string, required, in the path): The race id.
 
+### races.compare
+
+`GET /v1/races/{id}/compare` Compare each racer worktree with the race base and list the files each pair changed in common.
+Required scope: `read`.
+- `id` (string, required, in the path): The race id.
+
+### races.merge
+
+`POST /v1/races/{id}/merge` Build a Git branch from selected racer changes and return its patch or the files that conflict.
+Required scope: `control`.
+- `id` (string, required, in the path): The race id.
+- `pick` (array, required): Each entry names a racer session id. Omit files to take all its changes, or list paths from races.compare.
+- `message` (string, required): Commit message for the selected changes.
+
+### races.apply
+
+`POST /v1/races/{id}/apply` Request approval to merge the built race branch into the current checkout. Every application requires approval.
+Required scope: `control`.
+- `id` (string, required, in the path): The race id.
+- `sha` (string, optional): The expected merge commit from races.get, if already shown to the reviewer.
+
 ### push.key
 
 `GET /v1/push/key` Validate the VAPID contact and get the base64url public key for browser push.
@@ -351,7 +372,7 @@ curl -s "http://127.0.0.1:7717/v1/sessions/$ID/wait?timeout_s=120" -H "Authoriza
 
 ## Events
 
-Stored events have `seq`, `ts`, `type` and `data`. The session event stream can also carry live `message.delta` and `thought.delta` events marked `ephemeral: true`. Those deltas are kept out of the stored log.
+Stored events have `seq`, `ts`, `type` and `data`. The session event stream can also carry live `message.delta` and `thought.delta` events marked `ephemeral: true`. Those deltas are kept out of the stored log. Race events are stored under `races/<id>/events.jsonl` in the host folder and appear on the host event feed.
 
 ## Where the data is
 
@@ -363,6 +384,6 @@ The host has no telemetry, analytics or update check. The host contacts configur
 
 Peer operations contact other Cortex hosts only after a person adds a peer. The calling host stores the peer device token in mode 0600 `peers.json` and sends it to the configured peer. Pair with the narrowest required scopes.
 
-When an approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription.
+When a session approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription.
 
 Agent programs handle their own login. Cortex does not read, store or forward the login or start a sign-in. It starts the program with the host environment, configured overrides and any named session profile, in that order. The profile contains configuration folder paths. The program may send work to its vendor under your account. For a model server you add, `api_key_env` names an environment variable the host reads and sends as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.

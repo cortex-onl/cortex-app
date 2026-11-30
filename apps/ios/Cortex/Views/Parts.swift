@@ -172,7 +172,7 @@ struct ApprovalCard: View {
     var body: some View {
         Card(edge: answer == nil ? Theme.Palette.warning : Theme.Palette.border) {
             Text(permission.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.Palette.ink)
-            if showContext {
+            if showContext && permission.kind != "merge" {
                 Text("\(permission.agent ?? "An agent") in \(permission.folder) wants to \(permission.ask).")
                     .font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
             }
@@ -188,7 +188,7 @@ struct ApprovalCard: View {
                         Button("Deny") { decide("deny") }.buttonStyle(HouseButton(look: .danger))
                     }
                 }
-                if permission.offers("allow_session") {
+                if permission.kind != "merge" && permission.offers("allow_session") {
                     Button("Allow for this session") { decide("allow_session") }.buttonStyle(HouseButton())
                         .accessibilityHint(permission.decisions == nil
                             ? "Stops asking about this tool until the session ends"

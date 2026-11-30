@@ -213,10 +213,17 @@ struct HostEvent: Codable {
 }
 
 struct Race: Codable, Identifiable {
+    struct Merge: Codable {
+        let appliedSha: String?
+        enum CodingKeys: String, CodingKey { case appliedSha = "applied_sha" }
+    }
+
     let id: String
     let prompt: String?
     let sessions: [Session]
     let done: Bool
+    let worktrees: [String]?
+    let merge: Merge?
 }
 
 struct SavedPlan: Decodable, Identifiable {

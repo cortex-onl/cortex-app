@@ -72,6 +72,18 @@ export async function checkpointChanges(runGit, turn, start, end, maxBytes, shar
     incomplete: names === null || counts === null || tracked === null || additions === null });
 }
 
+// Compare a scratch index, holding the racer's current files, with the original race commit.
+export async function raceChanges(runGit, base, branch, maxBytes) {
+  const diff = ['diff', '--cached', '--no-relative', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv',
+    '--src-prefix=a/', '--dst-prefix=b/', '--submodule=short'];
+  const [names, counts, patch] = await Promise.all([
+    runGit([...diff, '--name-status', '-z', base, '--']), runGit([...diff, '--numstat', '-z', base, '--']),
+    runGit([...diff, '--binary', '--full-index', base, '--']),
+  ]);
+  const files = readFiles(names, counts, true);
+  return patchAnswer({ files, patch, maxBytes, branch, since: 'since the race base' });
+}
+
 function readFiles(names, counts, countTabbedPaths = false) {
   const files = new Map();
   const cells = (names || '').split('\0').filter(Boolean);

@@ -9,6 +9,7 @@ import { Plans } from './plans.js';
 import { spawnSession } from './spawn.js';
 import { changes } from './changes.js';
 import { memoryStatus, proposeMemory } from './memory.js';
+import { RaceMerges } from './merge.js';
 import { inspect } from './worktrees.js';
 import { forbidden } from './peers.js';
 import { ApiError, VERSION } from './util.js';
@@ -118,6 +119,15 @@ export const OPS = [
     } },
   { name: 'races.list', method: 'GET', scope: 'read', path: '/v1/races', summary: 'Races on this host, newest first.', input: {} },
   { name: 'races.get', method: 'GET', scope: 'read', path: '/v1/races/{id}', summary: 'One race with the state and last message of each racer.', input: { id: ID('race') } },
+  { name: 'races.compare', method: 'GET', scope: 'read', path: '/v1/races/{id}/compare', summary: 'Compare each racer worktree with the race base and list the files each pair changed in common.',
+    input: { id: ID('race') } },
+  { name: 'races.merge', method: 'POST', scope: 'control', path: '/v1/races/{id}/merge', summary: 'Build a Git branch from selected racer changes and return its patch or the files that conflict.',
+    input: { id: ID('race'), pick: { type: 'array', required: true, items: { type: 'object', required: ['racer'],
+      properties: { racer: { type: 'string' }, files: { type: 'array', items: { type: 'string' } } } },
+      description: 'Each entry names a racer session id. Omit files to take all its changes, or list paths from races.compare.' },
+      message: { type: 'string', required: true, description: 'Commit message for the selected changes.' } } },
+  { name: 'races.apply', method: 'POST', scope: 'control', path: '/v1/races/{id}/apply', summary: 'Request approval to merge the built race branch into the current checkout. Every application requires approval.',
+    input: { id: ID('race'), sha: { type: 'string', description: 'The expected merge commit from races.get, if already shown to the reviewer.' } } },
   { name: 'push.key', method: 'GET', scope: 'read', path: '/v1/push/key', summary: 'Validate the VAPID contact and get the base64url public key for browser push.', input: {} },
   { name: 'push.subscribe', method: 'POST', scope: 'approve', path: '/v1/push/subscriptions', summary: 'Register a device for approval notifications.', input: {
     endpoint: { type: 'string', required: true, description: 'The browser push subscription endpoint.' },
@@ -158,6 +168,7 @@ export function isPairingClaim(op) {
 
 /** Bind each operation name to the function that performs it. */
 export function bindOps({ hub, adapters, config, push, devices, peers, delegated }) {
+  const raceMerges = new RaceMerges(hub);
   /** A local agent named without a model gets the largest one installed. Vendor agents choose their own. */
   async function defaultModel(agentId) {
     const adapter = adapters.get(agentId);
@@ -234,6 +245,9 @@ export function bindOps({ hub, adapters, config, push, devices, peers, delegated
     'push.test': (_input, { identity }) => push.test(identity.id),
     'races.list': async () => ({ races: hub.listRaces() }),
     'races.get': async ({ id }) => hub.getRace(id),
+    'races.compare': ({ id }) => raceMerges.compare(hub.mustRace(id)),
+    'races.merge': ({ id, pick, message }) => raceMerges.merge(hub.mustRace(id), pick, message),
+    'races.apply': ({ id, sha }) => raceMerges.requestApply(hub.mustRace(id), sha),
     'devices.pair': (input, context) => devices.pair(input, context),
     'devices.claim': (input) => devices.claim(input),
     'devices.list': () => devices.list(),

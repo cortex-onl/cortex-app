@@ -100,7 +100,7 @@ export class Hub extends EventEmitter {
     }
     return out;
   }
-  permView(p) { const { _resolve, ...pub } = p; return pub; }
+  permView(p) { const { _resolve, _apply, ...pub } = p; return pub; }
   partial(sessionId) { return this.sessions.get(sessionId)?._partial || ''; }
 
   // ---- the event log -------------------------------------------------------------------------
@@ -198,7 +198,7 @@ export class Hub extends EventEmitter {
         await this.worktreesReady;
         const name = raceTree?.name || session.id;
         const branch = raceTree?.branch || input.branch || `cortex/${session.id}`;
-        const tree = await worktrees.prepare(cwd, this.store.dir, name, branch);
+        const tree = await worktrees.prepare(cwd, this.store.dir, name, branch, raceTree);
         session.worktree_intent = { action: 'create', tree };
         this.#saveWorktreeIntent(session, 'worktree_create_failed');
         const intent = session.worktree_intent;
@@ -400,7 +400,7 @@ export class Hub extends EventEmitter {
       const remove = worktree === 'remove' && saved && !session.worktree_removed;
       let branch;
       if (remove) {
-        release = this.checkpoints.reserveRemoval(session);
+        release = this.checkpoints.reserveWorkspace(session);
         this.#checkRemoval(session);
         this.removing.set(id, saved.path);
         const tree = await worktrees.reattach({ ...saved, ...session.worktree_identity }, this.store.dir, id);
@@ -482,12 +482,48 @@ export class Hub extends EventEmitter {
       throw new ApiError(400, 'bad_field', 'This approval request does not offer that decision.',
         `Use one of the pending request’s decisions: ${perm.decisions.join(', ')}.`, 'decision');
     }
+    if (perm.race_id) return this.#decideRace(perm, decision, note);
     const session = this.must(perm.session_id);
     perm.state = decision === 'deny' ? 'denied' : 'allowed';
     perm.decision = decision; perm.note = note || null; perm.decided_at = now();
     if (decision === 'allow_session' && !perm.decisions && !session.allow_tools.includes(perm.tool)) session.allow_tools.push(perm.tool);
     this.event(session, 'permission.resolved', { id, tool: perm.tool, decision, note: perm.note });
     perm._resolve({ decision, note: perm.note });
+    return this.permView(perm);
+  }
+
+  requestRaceMerge(race, { branch, sha, files }, target, apply) {
+    const perm = {
+      id: newId('perm'), race_id: race.id, session_id: race.id, agent: 'Cortex', cwd: target.cwd,
+      tool: 'races.apply', kind: 'merge', title: clip(`Apply ${branch} into ${target.branch}: ${files.join(', ')}`, 300),
+      input: { branch, sha, files, target: target.branch, target_sha: target.sha },
+      state: 'pending', created_at: now(), _apply: apply,
+    };
+    this.permissions.set(perm.id, perm);
+    this.raceEvent(race, 'permission.requested', this.permView(perm));
+    return this.permView(perm);
+  }
+
+  async #decideRace(perm, decision, note) {
+    const race = this.mustRace(perm.race_id);
+    perm.decision = decision === 'deny' ? 'deny' : 'allow';
+    perm.note = note || null;
+    perm.state = perm.decision === 'deny' ? 'denied' : 'applying';
+    try {
+      if (perm.state === 'applying') {
+        perm.sha = await perm._apply();
+        perm.state = 'allowed';
+      }
+    } catch (error) {
+      perm.state = 'failed';
+      throw error;
+    } finally {
+      delete perm._apply;
+      perm.decided_at = now();
+      this.raceEvent(race, 'permission.resolved', {
+        id: perm.id, tool: perm.tool, decision: perm.state === 'failed' ? 'failed' : perm.decision, note: perm.note,
+      });
+    }
     return this.permView(perm);
   }
 
@@ -555,12 +591,17 @@ export class Hub extends EventEmitter {
       for (const [i, spec] of specs.entries()) {
         const raceTree = mode === 'ask' ? undefined : {
           name: join(race.id, `${i + 1}-${spec.agent}`), branch: `cortex/${race.id}-${i + 1}-${spec.agent}`,
+          base: race.base, source: members[0]?.worktree_identity,
         };
         const session = await this.#prepareSession({ ...spec, cwd: root, mode, race_id: race.id,
           title: `${spec.agent}${spec.model ? ` (${spec.model})` : ''}: ${brief(prompt, 48)}` }, raceTree);
         members.push(session);
         race.session_ids.push(session.id);
-        if (raceTree) race.worktrees.push(session.cwd);
+        if (raceTree) {
+          race.base ??= session.worktree.base;
+          race.repo ??= session.worktree.repo;
+          race.worktrees.push(session.cwd);
+        }
       }
       for (const session of members) {
         this.#folderAvailable(session.cwd);
@@ -568,7 +609,7 @@ export class Hub extends EventEmitter {
         catch { /* The folder disappeared during setup. */ }
         throw new ApiError(409, 'worktree_changed', 'A race folder moved during setup.', 'Choose the folder again.', 'cwd');
       }
-      this.store.writeJson('..', 'races.json', { ...Object.fromEntries(this.races), [race.id]: race }, { atomic: true });
+      this.saveRaces({ ...Object.fromEntries(this.races), [race.id]: race });
     } catch (err) {
       for (const session of members) {
         session.race_id = null;
@@ -587,10 +628,22 @@ export class Hub extends EventEmitter {
     const sessions = race.session_ids.map((id) => this.sessions.get(id)).filter(Boolean).map((s) => this.view(s));
     return { ...race, sessions, done: sessions.every((s) => s.state === 'idle' || s.state === 'closed') };
   }
-  getRace(id) {
+  saveRaces(races = Object.fromEntries(this.races)) { this.store.saveRaces(races); }
+  raceEvent(race, type, data) {
+    const ev = { session_id: race.id, race_id: race.id, seq: race.event_seq = (race.event_seq || 0) + 1, ts: now(), type, data };
+    try {
+      this.saveRaces();
+      this.store.appendRace(race.id, ev);
+    } catch (err) {
+      process.stderr.write(`cortex-host: could not write the log of race ${race.id}: ${err.message}\n`);
+    }
+    this.emit('event', ev);
+  }
+  mustRace(id) {
     const race = this.races.get(id);
     if (!race) throw new ApiError(404, 'unknown_race', `No race with id "${id}".`, 'Call races.list for the ids on this host.', 'id');
-    return this.raceView(race);
+    return race;
   }
+  getRace(id) { return this.raceView(this.mustRace(id)); }
   listRaces() { return [...this.races.values()].map((r) => this.raceView(r)).reverse(); }
 }

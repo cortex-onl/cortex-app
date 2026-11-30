@@ -32,6 +32,16 @@ export class Store {
     appendFileSync(join(this.sessionDir(sessionId), 'events.jsonl'), JSON.stringify(event) + '\n', { mode: 0o600 });
   }
 
+  saveRaces(races) {
+    this.writeJson('..', 'races.json', races, { atomic: true });
+  }
+
+  appendRace(id, event) {
+    const dir = join(this.dir, 'races', id);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    appendFileSync(join(dir, 'events.jsonl'), JSON.stringify(event) + '\n', { mode: 0o600 });
+  }
+
   /** Events with seq greater than `after`, oldest first. */
   readEvents(sessionId, after = 0, limit = 1000) {
     const file = join(this.sessionDir(sessionId), 'events.jsonl');

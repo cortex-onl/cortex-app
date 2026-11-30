@@ -85,7 +85,7 @@ async function checkDirectory(path, id) {
   throw changed();
 }
 
-async function repository(cwd) {
+export async function repository(cwd) {
   const cwdId = await directory(cwd);
   const guard = () => checkDirectory(cwd, cwdId);
   const [working, bare] = (await git(cwd, ['rev-parse', '--is-inside-work-tree', '--is-bare-repository'], { guard })).split('\n');
@@ -118,21 +118,27 @@ async function makeDirectory(path) {
   return directory(path);
 }
 
-export async function prepare(cwd, home, name, branch) {
-  let source;
-  try { source = await repository(cwd); }
+export async function prepare(cwd, home, name, branch, { base: expectedBase, source, existingBranch = false } = {}) {
+  let info;
+  try { info = await repository(cwd); }
   catch (err) {
     if (err instanceof ApiError) throw err;
     if (err.code !== 128) throw createFailed();
   }
-  if (!source) throw error('worktree_needs_git', 'An own worktree needs a git repository.', 'Choose a git repository with a commit.');
-  const { working, ...repo } = source;
+  if (!info) throw error('worktree_needs_git', 'An own worktree needs a git repository.', 'Choose a git repository with a commit.');
+  const { working, ...repo } = info;
+  if (source && (repo.repoId !== source.repoId || repo.commonId !== source.commonId || repo.sourceAdminId !== source.sourceAdminId)) {
+    throw changed();
+  }
   const options = {
     gitDir: repo.sourceAdmin, commonDir: repo.common,
     guard: () => guardRepository(repo),
   };
   let base;
-  try { base = endLine(await git(repo.repo, ['rev-parse', '--verify', 'HEAD^{commit}'], options)); }
+  try {
+    base = endLine(await git(repo.repo, ['rev-parse', '--verify', '--end-of-options', `${expectedBase ?? 'HEAD'}^{commit}`], options));
+    if (expectedBase !== undefined && base !== expectedBase) throw changed();
+  }
   catch (err) {
     if (err instanceof ApiError) throw err;
     throw error('worktree_needs_commit', 'The repository has no HEAD commit.', 'Make a commit before creating a worktree.');
@@ -144,7 +150,10 @@ export async function prepare(cwd, home, name, branch) {
     throw new ApiError(400, 'bad_branch', 'The branch name is invalid.', 'Choose a valid git branch name.', 'branch');
   }
   try {
-    if (await refExists(repo.repo, branch, options)) throw branchExists();
+    if (existingBranch) {
+      const tip = endLine(await git(repo.repo, ['rev-parse', '--verify', `refs/heads/${branch}`], options));
+      if (tip !== base) throw changed();
+    } else if (await refExists(repo.repo, branch, options)) throw branchExists();
     const root = join(await realpath(home), 'worktrees');
     const path = join(root, name);
     if (!inside(root, path) || path === root) throw changed();
@@ -157,7 +166,7 @@ export async function prepare(cwd, home, name, branch) {
     const parent = dirname(path);
     const parentId = parent === root ? rootId : await makeDirectory(parent);
     if (await pathExists(path)) throw changed();
-    return { ...repo, root, rootId, parentId, path, branch, base };
+    return { ...repo, root, rootId, parentId, path, branch, base, ...(existingBranch && { existingBranch }) };
   } catch (err) {
     if (err instanceof ApiError) throw err;
     throw createFailed();
@@ -227,7 +236,7 @@ async function checkout(tree) {
   } catch { throw changed(); }
 }
 
-async function guardRepository(tree) {
+export async function guardRepository(tree) {
   await checkDirectory(tree.repo, tree.repoId);
   await checkDirectory(tree.common, tree.commonId);
   await checkDirectory(tree.sourceAdmin, tree.sourceAdminId);
@@ -241,7 +250,8 @@ export async function create(tree, registered) {
   };
   try {
     // Resolve filters from the new checkout, where onbranch and gitdir includes apply.
-    await git(tree.repo, ['worktree', 'add', '--no-checkout', '-q', '-b', tree.branch, tree.path, tree.base], commonOptions(tree, guard));
+    const checkoutArgs = tree.existingBranch ? [tree.path, tree.branch] : ['-b', tree.branch, tree.path, tree.base];
+    await git(tree.repo, ['worktree', 'add', '--no-checkout', '-q', ...checkoutArgs], commonOptions(tree, guard));
     const entry = await registration(tree);
     if (entry?.branch !== tree.branch || entry.head !== tree.base) throw changed();
     const identity = await checkout(tree);
@@ -329,7 +339,7 @@ async function hiddenEdit(path, ref, mode, algorithm) {
   }
 }
 
-async function guardCheckout(tree) {
+export async function guardCheckout(tree) {
   await checkParent(tree);
   await checkDirectory(tree.common, tree.commonId);
   await checkDirectory(tree.path, tree.pathId);

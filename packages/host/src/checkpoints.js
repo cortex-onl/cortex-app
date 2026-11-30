@@ -223,7 +223,7 @@ export class Checkpoints {
     }
   }
 
-  reserveRemoval(session) {
+  reserveWorkspace(session) {
     this.assertAvailable(session);
     this.reserved.add(session);
     return () => this.reserved.delete(session);

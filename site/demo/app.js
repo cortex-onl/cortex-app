@@ -137,9 +137,10 @@ function toast(err) {
   const el = h('div', { class: 'card fail', role: 'alert' }, h('h3', null, err.message || String(err)), err.fix ? h('p', null, err.fix) : null);
   document.querySelector('.mainpane .scroll')?.prepend(el); setTimeout(() => el.remove(), 9000);
 }
-async function decide(id, decision, btn) {
+async function decide(id, decision, btn, isMerge) {
   if (btn) btn.disabled = true;
-  try { await api('POST', `/v1/permissions/${id}`, { decision }); await refresh(); } catch (e) { toast(e); if (btn) btn.disabled = false; }
+  try { await api('POST', `/v1/permissions/${id}`, { decision }); await refresh(); }
+  catch (e) { toast(e); if (btn) btn.disabled = false; if (isMerge) await refresh().catch(toast); }
 }
 /** What the agent is asking to do, shown the way a person checks it: a command as a command, an edit as a diff. */
 function permBody(p) {
@@ -179,14 +180,27 @@ function permBody(p) {
 function permCard(p, withContext) {
   const can = (decision) => p.decisions?.includes(decision) ?? true;
   const what = p.kind === 'edit' ? 'change a file' : p.kind === 'execute' ? 'run a command' : p.kind === 'fetch' ? 'reach the network' : 'do this';
+  const isMerge = p.kind === 'merge';
   return h('div', { class: 'card need', 'data-perm': p.id, role: 'group', 'aria-label': `Approval: ${p.title}` },
     h('h3', null, p.title),
-    withContext ? h('p', null, `${p.agent} in ${folder(p.cwd)} wants to ${what}.`) : null,
+    withContext && !isMerge ? h('p', null, `${p.agent} in ${folder(p.cwd)} wants to ${what}.`) : null,
     permBody(p),
     h('div', { class: 'acts' },
-      can('allow') && h('button', { class: 'btn primary', onclick: (e) => decide(p.id, 'allow', e.currentTarget) }, 'Allow'),
-      can('allow_session') && h('button', { class: 'btn', onclick: (e) => decide(p.id, 'allow_session', e.currentTarget) }, 'Allow for this session'),
-      can('deny') && h('button', { class: 'btn danger', onclick: (e) => decide(p.id, 'deny', e.currentTarget) }, 'Deny')));
+      can('allow') && h('button', { class: 'btn primary', onclick: (e) => decide(p.id, 'allow', e.currentTarget, isMerge) }, 'Allow'),
+      !isMerge && can('allow_session') && h('button', { class: 'btn', onclick: (e) => decide(p.id, 'allow_session', e.currentTarget) }, 'Allow for this session'),
+      can('deny') && h('button', { class: 'btn danger', onclick: (e) => decide(p.id, 'deny', e.currentTarget, isMerge) }, 'Deny')));
+}
+
+function diffView(patch, showFileModes = false) {
+  const lines = [];
+  for (const line of patch.replace(/\n$/, '').split('\n')) {
+    const file = /^diff --git a\/(.*) b\/\1$/.exec(line);
+    if (file) lines.push(h('span', { class: 'file' }, file[1]));
+    else if (!showFileModes && /^(diff |new file|deleted file|old mode|new mode)/.test(line)) continue;
+    else if (/^(index |--- |\+\+\+ |similarity|\\ No newline)/.test(line)) continue;
+    else lines.push(h('span', { class: line.startsWith('@@') ? 'more' : line[0] === '+' ? 'add' : line[0] === '-' ? 'del' : null }, line || ' '));
+  }
+  return h('pre', { class: 'diff' }, lines);
 }
 
 // ---- the session timeline ----------------------------------------------------------------------
@@ -275,7 +289,7 @@ const route = () => {
   const [, name, id, permission] = location.hash.split('/');
   return { name: name || 'home', id, permission };
 };
-let side, main, notificationSettings;
+let side, main, notificationSettings, syncRaceApproval;
 
 function renderSide() {
   if (!side) return;
@@ -356,18 +370,10 @@ function renderSession(id) {
     review.replaceChildren(h('p', { class: 'note' }, 'Reading the folder…'));
     try {
       const c = await api('GET', `/v1/sessions/${id}/changes${turn === undefined ? '' : `?turn=${turn}`}`);
-      // A patch read by a person: the file name once, the hunks, and none of git's bookkeeping lines.
-      const lines = [];
-      for (const l of c.patch.replace(/\n$/, '').split('\n')) {
-        const file = /^diff --git a\/(.*) b\/\1$/.exec(l);
-        if (file) lines.push(h('span', { class: 'file' }, file[1]));
-        else if (/^(diff |index |--- |\+\+\+ |new file|deleted file|old mode|new mode|similarity|\\ No newline)/.test(l)) continue;
-        else lines.push(h('span', { class: l.startsWith('@@') ? 'more' : l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : null }, l || ' '));
-      }
       review.replaceChildren(...[
         h('p', { class: 'asked' }, c.summary),
         c.files.length && h('ul', { class: 'files' }, c.files.map((f) => h('li', null, h('code', null, f.path), h('span', null, f.added == null ? f.change : `${f.change} · +${f.added} −${f.removed}`)))),
-        c.patch && h('pre', { class: 'diff' }, lines),
+        c.patch && diffView(c.patch),
         c.truncated && h('p', { class: 'note' }, 'The patch is incomplete. Check the listed files in the project folder.'),
       ].filter(Boolean));
     } catch (e) { review.replaceChildren(); toast(e); }
@@ -507,23 +513,117 @@ function renderNew() {
     h('div', { class: 'scroll' }, form));
 }
 
+function raceComparison(race, comparison, onMerge) {
+  const columns = comparison.racers.map((racer, i) => {
+    const session = race.sessions.find((s) => s.id === racer.racer);
+    const sections = racer.patch ? racer.patch.split(/(?=^diff --git )/m) : [];
+    return {
+      ...racer, label: `${i + 1}. ${session.agent_label}${session.model ? ` · ${session.model}` : ''}`,
+      paths: new Map(racer.files.map((file, j) => [file.path, { ...file, patch: sections[j] }])),
+    };
+  });
+  const paths = [...new Set(columns.flatMap((column) => [...column.paths.keys()]))].sort();
+  const inputs = [];
+  const message = h('input', { name: 'message', type: 'text', required: true, value: 'Combine race changes' });
+  const submit = h('button', { class: 'btn primary', type: 'submit', disabled: true }, 'Merge');
+  const rows = paths.map((path) => h('section', { class: 'race-file' }, h('h3', null, h('code', null, path)),
+    h('div', { class: 'race' }, columns.map((racer) => {
+      const file = racer.paths.get(path);
+      if (!file) return h('div', { class: 'card' }, h('b', null, racer.label), h('p', null, 'No change'));
+      const input = h('input', { type: 'checkbox', disabled: racer.truncated,
+        'aria-label': `Select ${path} from ${racer.label}`,
+        onchange: () => { submit.disabled = !inputs.some(({ input }) => input.checked); } });
+      inputs.push({ input, path, racer: racer.racer });
+      return h('div', { class: 'card' }, h('label', { class: 'check' }, input, racer.label),
+        h('p', { class: 'note' }, file.added == null ? file.change : `${file.change} · +${file.added} −${file.removed}`),
+        file.patch && diffView(file.patch, true));
+    }))));
+  if (!paths.length) return h('p', { class: 'note' }, 'No racer changed any files.');
+  return h('form', { class: 'race-compare', onsubmit: async (event) => {
+    event.preventDefault();
+    const files = new Map();
+    for (const { input, path, racer } of inputs) {
+      if (!input.checked) continue;
+      if (!files.has(racer)) files.set(racer, []);
+      files.get(racer).push(path);
+    }
+    submit.disabled = true;
+    try { await onMerge([...files].map(([racer, files]) => ({ racer, files })), message.value); }
+    catch (error) { toast(error); }
+    finally { submit.disabled = !inputs.some(({ input }) => input.checked); }
+  } }, columns.filter((racer) => racer.truncated).map((racer) => h('p', { class: 'note' }, `${racer.label}. ${racer.summary}`)),
+  rows, h('label', null, 'Commit message', message), submit);
+}
+
 async function renderRace(id) {
   const box = h('div', { class: 'race' });
   const asked = h('p', { class: 'asked' });
-  main.replaceChildren(h('header', { class: 'bar' }, h('button', { class: 'btn quiet only-phone', onclick: () => { location.hash = '#/'; } }, '‹ Back'), h('h1', null, 'Race', h('span', { class: 'sub' }, 'The same task, several agents, side by side'))), h('div', { class: 'scroll' }, asked, box));
-  const draw = async () => {
-    if (route().name !== 'race' || route().id !== id) return;
+  const comparison = h('div', { class: 'race-compare' });
+  const result = h('div', { class: 'race-compare', 'aria-live': 'polite' });
+  const approval = h('div');
+  const url = `/v1/races/${id}`;
+  let race, built, shownApproval;
+  const here = () => route().name === 'race' && route().id === id;
+  const apply = h('button', { class: 'btn primary', onclick: async () => {
+    apply.disabled = true;
     try {
-      const race = await api('GET', `/v1/races/${id}`);
+      const { permission } = await api('POST', url + '/apply', { sha: built.sha });
+      state.permissions = [...state.permissions.filter((p) => p.id !== permission.id), permission];
+      if (here()) syncRaceApproval?.();
+      await refresh();
+    } catch (error) { apply.disabled = false; toast(error); }
+  } }, 'Apply');
+  const compare = h('button', { class: 'btn quiet hide', onclick: async () => {
+    compare.disabled = true;
+    try {
+      const data = await api('GET', url + '/compare');
+      comparison.replaceChildren(raceComparison(race, data, async (pick, message) => {
+        if (shownApproval) throw new Error('Answer the pending approval before building again.');
+        result.replaceChildren();
+        built = await api('POST', url + '/merge', { pick, message });
+        if (built.conflicts.length) {
+          result.replaceChildren(h('div', { class: 'card fail' }, h('h3', null, 'Conflicting paths'),
+            h('ul', null, built.conflicts.map((path) => h('li', null, h('code', null, path))))));
+          return;
+        }
+        apply.disabled = Boolean(shownApproval);
+        result.replaceChildren(h('h3', null, built.branch), diffView(built.patch, true), apply);
+      }));
+    } catch (error) { toast(error); }
+    finally { compare.disabled = false; }
+  } }, 'Compare');
+
+  syncRaceApproval = () => {
+    const pending = state.permissions.find((p) => p.race_id === id);
+    if (pending?.id === shownApproval?.id) return;
+    approval.replaceChildren(...(pending ? [permCard(pending, false)] : []));
+    shownApproval = pending;
+    apply.disabled = Boolean(pending);
+    if (!pending) draw();
+  };
+  main.replaceChildren(h('header', { class: 'bar' }, h('button', { class: 'btn quiet only-phone', onclick: () => { location.hash = '#/'; } }, '‹ Back'), h('h1', null, 'Race', h('span', { class: 'sub' }, 'The same task, several agents, side by side')), compare),
+    h('div', { class: 'scroll' }, asked, approval, box, comparison, result));
+  const draw = async () => {
+    if (!here()) return;
+    try {
+      race = await api('GET', url);
+      if (!here()) return;
       asked.textContent = race.prompt;
       box.replaceChildren(...race.sessions.map((s) => h('div', { class: 'card' },
         h('h3', null, h('span', { class: `dot ${dotClass(s)}` }), ` ${s.agent_label}${s.model ? ` · ${s.model}` : ''}${s.profile ? ' · ' + s.profile : ''}`),
         h('p', null, `${stateWord(s)} · ${s.usage.input_tokens + s.usage.output_tokens} tokens${s.usage.cost_usd ? ` · $${s.usage.cost_usd.toFixed(4)}` : ''}`),
         h('div', { class: 'msg' }, s.last_message ? md(s.last_message) : s.last_error ? s.last_error.message : 'No answer yet.'),
         h('div', { class: 'acts' }, h('button', { class: 'btn', onclick: () => { location.hash = `#/s/${s.id}`; } }, 'Open')))));
+      if (!window.CORTEX_DEMO && race.done && race.worktrees?.length) compare.classList.remove('hide');
+      if (race.merge?.applied_sha) {
+        comparison.replaceChildren();
+        compare.disabled = true;
+        result.replaceChildren(h('p', { class: 'note' }, `Applied at ${race.merge.applied_sha.slice(0, 12)}.`));
+      }
       if (!race.done) setTimeout(draw, 1500);
     } catch (e) { toast(e); }
   };
+  syncRaceApproval();
   draw();
 }
 
@@ -912,6 +1012,7 @@ function renderDevices(adminOnly = false) {
 function renderMain() {
   stopPlanView?.();
   stopPlanView = null;
+  syncRaceApproval = null;
   const r = route();
   $app.classList.toggle('detail', r.name !== 'home');
   if (r.name !== 's') { state.timeline?.stop(); state.timeline = null; }
@@ -937,6 +1038,7 @@ function refresh() {
       state.info = info; state.sessions = sessions.sessions; state.permissions = perms.permissions;
       if (route().name === 'approval') renderMain();
       else renderSide();
+      syncRaceApproval?.();
     } finally { refreshing = null; }
   })();
   return refreshing;

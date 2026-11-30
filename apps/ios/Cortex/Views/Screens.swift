@@ -642,12 +642,32 @@ struct RaceView: View {
     @Environment(AppModel.self) private var model
     let id: String
     @State private var race: Race?
+    @State private var built: BuiltMerge?
+    @State private var busy = false
+
+    private struct BuiltMerge: Decodable {
+        let branch: String
+        let patch: String
+        let conflicts: [String]
+        let sha: String?
+    }
+
+    private var approval: Permission? {
+        model.permissions.first { $0.kind == "merge" && $0.sessionId == id }
+    }
+    private var canMerge: Bool {
+        race?.done == true && race?.worktrees?.isEmpty == false && race?.merge?.appliedSha == nil
+    }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Theme.Space.sm) {
                 if let prompt = race?.prompt {
                     Text(prompt).font(.callout).foregroundStyle(Theme.Palette.inkMuted)
+                }
+                if let approval { ApprovalCard(permission: approval) }
+                if let sha = race?.merge?.appliedSha {
+                    Text("Applied at \(sha.prefix(12)).").font(.callout)
                 }
                 ForEach(race?.sessions ?? []) { session in
                     Card {
@@ -659,7 +679,24 @@ struct RaceView: View {
                         if let last = session.lastMessage { MessageText(text: last) }
                         else if let message = session.lastError?.message { Text(message).font(.footnote).foregroundStyle(Theme.Palette.danger) }
                         else { Text("No answer yet.").font(.footnote).foregroundStyle(Theme.Palette.inkMuted) }
+                        if canMerge {
+                            Button("Merge this racer") { Task { await merge(session.id) } }
+                                .buttonStyle(HouseButton(look: .primary))
+                                .disabled(busy || approval != nil)
+                        }
                         Button("Open") { model.path.append(.session(session.id)) }.buttonStyle(HouseButton())
+                    }
+                }
+                if let built, race?.merge?.appliedSha == nil {
+                    if built.conflicts.isEmpty, let sha = built.sha {
+                        Text(built.branch).font(.subheadline.monospaced())
+                        PatchView(lines: PatchLine.parse(built.patch))
+                        Button("Apply") { Task { await apply(sha) } }
+                            .buttonStyle(HouseButton(look: .primary))
+                            .disabled(busy || approval != nil)
+                    } else {
+                        Text("Conflicting paths").font(.subheadline)
+                        Text(built.conflicts.joined(separator: "\n")).font(.footnote.monospaced())
                     }
                 }
             }
@@ -668,13 +705,44 @@ struct RaceView: View {
         .background(Theme.Palette.bg)
         .navigationTitle("Race")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: approval?.id) { _, current in
+            if current == nil {
+                Task {
+                    guard let client = model.client else { return }
+                    if let latest = try? await client.send("GET", "/v1/races/\(id)", as: Race.self) { race = latest }
+                }
+            }
+        }
         .task(id: id) {
             while !Task.isCancelled {
-                if let latest: Race = await model.attempt({ try await $0.send("GET", "/v1/races/\(id)") }) { race = latest }
+                await load()
                 if race?.done == true { return }
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
             }
         }
+    }
+
+    private func load() async {
+        if let latest: Race = await model.attempt({ try await $0.send("GET", "/v1/races/\(id)") }) { race = latest }
+    }
+
+    private func merge(_ racer: String) async {
+        busy = true
+        built = nil
+        defer { busy = false }
+        built = await model.attempt {
+            try await $0.send("POST", "/v1/races/\(id)/merge",
+                              body: ["pick": [["racer": racer]], "message": "Merge race winner"])
+        }
+    }
+
+    private func apply(_ sha: String) async {
+        busy = true
+        defer { busy = false }
+        let _: JSONValue? = await model.attempt {
+            try await $0.send("POST", "/v1/races/\(id)/apply", body: ["sha": sha])
+        }
+        await model.refresh()
     }
 }
 
