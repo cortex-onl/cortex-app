@@ -1,6 +1,5 @@
-// The one list of operations. HTTP routes, the OpenAPI document, llms.txt, the MCP tools and the
-// CLI are all generated from this list, so a person and an agent always have the same abilities
-// and the documents cannot drift from the code.
+// HTTP routes, OpenAPI and the host guide use this list. MCP tools and the CLI's call
+// command use its request-and-reply operations. Live event feeds use HTTP.
 import { hostname } from 'node:os';
 import { MODES } from './hub.js';
 import { detectAgents } from './agents/index.js';
@@ -10,16 +9,16 @@ import { ApiError, VERSION } from './util.js';
 const ID = (what) => ({ type: 'string', required: true, in: 'path', description: `The ${what} id.` });
 
 export const OPS = [
-  { name: 'host.info', method: 'GET', path: '/v1', summary: 'What this host is, which agents are ready, and what needs attention right now.', input: {} },
-  { name: 'agents.list', method: 'GET', path: '/v1/agents', summary: 'Every agent this host knows, whether it is installed, and the local models it found.',
+  { name: 'host.info', method: 'GET', path: '/v1', summary: 'What this host is, which agents passed detection, and what needs attention right now.', input: {} },
+  { name: 'agents.list', method: 'GET', path: '/v1/agents', summary: 'Known adapters and model lists. A CLI must pass its version check to be available. A turn can still fail if it is signed out or the account cannot run it. Unavailable registry entries are omitted.',
     input: { fresh: { type: 'boolean', description: 'Detect again instead of using the result from the last 30 seconds.' } } },
   { name: 'sessions.create', method: 'POST', path: '/v1/sessions', summary: 'Start a session with one agent in one folder. With "prompt" the first turn starts at once.',
     input: {
       agent: { type: 'string', required: true, description: 'An agent id from agents.list, for example claude, codex, grok, cursor, gemini, opencode, ollama.' },
       cwd: { type: 'string', required: true, description: 'Absolute path of the folder the agent works in.' },
       prompt: { type: 'string', description: 'The first message. Leave out to create an idle session.' },
-      model: { type: 'string', description: 'Model name. Needed for local agents when more than one model is installed; otherwise the agent default.' },
-      mode: { type: 'string', enum: MODES, default: 'ask', description: 'ask: every edit and command needs approval. edits: file edits are allowed, commands need approval. full: nothing needs approval.' },
+      model: { type: 'string', description: 'Model name. For adapters that need a model, omit to use the configured or first detected model. Other CLIs choose their own default.' },
+      mode: { type: 'string', enum: MODES, default: 'ask', description: 'For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code and ACP agents submit actions when they would ask for permission. The host skips prompts in full or for tools allowed for the session. Codex uses its sandbox for the whole mode.' },
       title: { type: 'string', description: 'A short name for the session.' },
     } },
   { name: 'sessions.list', method: 'GET', path: '/v1/sessions', summary: 'Sessions on this host, most recently active first.',
@@ -31,14 +30,14 @@ export const OPS = [
     input: { id: ID('session'), after: { type: 'integer', default: 0, description: 'Only consider events after this sequence number. Use next_after from the previous answer.' }, timeout_s: { type: 'integer', default: 60, description: 'Give up after this many seconds (1 to 600) and return reason "timeout".' } } },
   { name: 'sessions.events', method: 'GET', path: '/v1/sessions/{id}/events', stream: true, summary: 'The session log. JSON by default; with "Accept: text/event-stream" it replays from "after" and then stays open with live events.',
     input: { id: ID('session'), after: { type: 'integer', default: 0, description: 'Return events after this sequence number.' }, limit: { type: 'integer', default: 1000, description: 'How many to return (JSON only).' } } },
-  { name: 'sessions.changes', method: 'GET', path: '/v1/sessions/{id}/changes', summary: 'What is different in the session folder since its last commit: each file, the lines added and removed, and the patch. Read it before you tell a person the work is done.',
-    input: { id: ID('session'), max_bytes: { type: 'integer', default: 200000, description: 'Cut the patch at about this many characters and set "truncated".' } } },
+  { name: 'sessions.changes', method: 'GET', path: '/v1/sessions/{id}/changes', summary: 'List changes since the last git commit, including new files, and return a bounded patch. The summary explains when the patch is incomplete.',
+    input: { id: ID('session'), max_bytes: { type: 'integer', default: 200000, description: 'Limit the patch to about this many characters. The patch also includes at most 40 new files. Incomplete patches set "truncated".' } } },
   { name: 'sessions.interrupt', method: 'POST', path: '/v1/sessions/{id}/interrupt', summary: 'Stop the turn in progress. Pending approvals for it are cancelled.', input: { id: ID('session') } },
   { name: 'sessions.close', method: 'DELETE', path: '/v1/sessions/{id}', summary: 'Stop the agent process and close the session. The log stays on disk.', input: { id: ID('session') } },
   { name: 'permissions.list', method: 'GET', path: '/v1/permissions', summary: 'Approval requests waiting for an answer, across all sessions.', input: {} },
   { name: 'permissions.decide', method: 'POST', path: '/v1/permissions/{id}', summary: 'Answer an approval request.',
-    input: { id: ID('approval request'), decision: { type: 'string', required: true, enum: ['allow', 'allow_session', 'deny'], description: 'allow: this once. allow_session: this tool for the rest of the session. deny: refuse; the agent is told.' }, note: { type: 'string', description: 'Shown to the agent when you deny, so it can change course.' } } },
-  { name: 'races.create', method: 'POST', path: '/v1/races', summary: 'Give the same prompt to two or more agents at once and compare. When agents may edit, each gets its own git worktree.',
+    input: { id: ID('approval request'), decision: { type: 'string', required: true, enum: ['allow', 'allow_session', 'deny'], description: 'allow: this once. allow_session: this tool for the rest of the session. deny: refuse; the agent is told.' }, note: { type: 'string', description: 'A denial note sent to Claude Code or the built-in model loop.' } } },
+  { name: 'races.create', method: 'POST', path: '/v1/races', summary: 'Give the same prompt to two or more agents at once and compare. In edits and full, each racer gets its own worktree in a git repository with a commit. In ask, racers share the folder and use their usual approval rules.',
     input: {
       prompt: { type: 'string', required: true, description: 'The task every agent receives.' },
       cwd: { type: 'string', required: true, description: 'Absolute path of the project folder.' },
@@ -47,7 +46,7 @@ export const OPS = [
     } },
   { name: 'races.list', method: 'GET', path: '/v1/races', summary: 'Races on this host, newest first.', input: {} },
   { name: 'races.get', method: 'GET', path: '/v1/races/{id}', summary: 'One race with the state and last message of each racer.', input: { id: ID('race') } },
-  { name: 'events.feed', method: 'GET', path: '/v1/events', stream: true, streamOnly: true, summary: 'A live stream (text/event-stream) of stored events from every session. For clients that show the whole host.', input: {} },
+  { name: 'events.feed', method: 'GET', path: '/v1/events', stream: true, streamOnly: true, summary: 'An HTTP-only live stream (text/event-stream) of new stored events across sessions.', input: {} },
 ];
 
 /** Bind each operation name to the function that performs it. */

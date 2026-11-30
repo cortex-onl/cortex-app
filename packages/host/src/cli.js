@@ -31,7 +31,7 @@ const HELP = `cortex-host ${VERSION}: run coding agents on this machine and driv
   cortex-host serve [--port 7717] [--listen 127.0.0.1] [--allow-host <name>]
   cortex-host url                     print the address to open in a browser or pair a phone with
   cortex-host token                   print the host token
-  cortex-host agents                  which agents and local models are ready
+  cortex-host agents                  show detected agents and model lists
   cortex-host run <agent> <prompt>    start a session here and follow it [--cwd DIR] [--mode ask|edits|full] [--model M]
   cortex-host ls                      sessions on the host
   cortex-host approve <id> | deny <id> [--note TEXT]
@@ -80,7 +80,7 @@ try {
     case 'call': print(await callOp(words[0], flags)); break;
     case 'agents': {
       const { agents } = await callOp('agents.list', flags);
-      print(asJson ? { agents } : agents.map((a) => `${a.available ? 'ready  ' : 'missing'} ${a.id.padEnd(12)} ${a.label.padEnd(26)} ${a.runs.padEnd(9)} ${a.version || ''}${a.models.length ? `  [${a.models.join(', ')}]` : ''}`).join('\n'));
+      print(asJson ? { agents } : agents.map((a) => `${a.available ? 'detected   ' : 'unavailable'} ${a.id.padEnd(12)} ${a.label.padEnd(26)} ${a.runs.padEnd(9)} ${a.version || ''}${a.models.length ? `  [${a.models.join(', ')}]` : ''}`).join('\n'));
       break;
     }
     case 'ls': {

@@ -114,7 +114,7 @@ struct HomeView: View {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 0) {
                     Text("Cortex").font(.headline)
-                    Text(model.online ? "\(model.info?.machine ?? "your host") · \(model.info?.agentsReady.count ?? 0) agents ready" : "Reconnecting to the host…")
+                    Text(model.online ? "\(model.info?.machine ?? "your host") · \(model.info?.agentsReady.count ?? 0) agents detected" : "Reconnecting to the host…")
                         .font(.caption).foregroundStyle(Theme.Palette.inkMuted)
                 }
                 .accessibilityElement(children: .combine)
@@ -351,9 +351,9 @@ struct NewSessionView: View {
     @FocusState private var taskFocused: Bool
 
     private let modes: [(id: String, label: String, help: String)] = [
-        ("ask", "Ask", "Every edit and command waits for you."),
-        ("edits", "Edits", "File edits go ahead. Commands wait for you."),
-        ("full", "Full", "Nothing waits for you."),
+        ("ask", "Ask", "The local tool loop asks about edits and commands. Other agents ask as needed. Codex uses its sandbox."),
+        ("edits", "Edits", "The host allows edit requests. Codex may write in the workspace."),
+        ("full", "Full", "The host skips approvals. Codex runs without its sandbox."),
     ]
     private var listed: [Agent] { model.agents.filter { $0.runs != "test" || $0.available } }
     private var picked: Agent? { chosen.first.flatMap { id in model.agents.first { $0.id == id } } }
@@ -378,7 +378,7 @@ struct NewSessionView: View {
                     .frame(minHeight: Theme.HitTarget.touch)
                     .onChange(of: compare) { _, on in if !on, chosen.count > 1 { chosen = Array(chosen.prefix(1)) } }
                 field("Folder on your computer") {
-                    TextField("Folder", text: $cwd, prompt: Text(verbatim: "/Users/you/project").foregroundStyle(Theme.Palette.inkMuted))
+                    TextField("Folder", text: $cwd, prompt: Text(verbatim: "/path/to/project").foregroundStyle(Theme.Palette.inkMuted))
                         .font(.callout.monospaced()).textInputAutocapitalization(.never).autocorrectionDisabled()
                 }
                 if model.recentFolders.count > 1 {
@@ -531,7 +531,7 @@ struct ChangesView: View {
                     }
                     if !changes.patch.isEmpty { PatchView(lines: PatchLine.parse(changes.patch)) }
                     if changes.truncated {
-                        Text("The patch is longer than this. Run git diff in the folder for the rest.").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+                        Text("The patch is incomplete. Check the listed files in the project folder.").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
                     }
                 } else if loading {
                     Text("Reading the folder…").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)

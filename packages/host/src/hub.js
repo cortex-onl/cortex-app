@@ -266,7 +266,7 @@ export class Hub extends EventEmitter {
     });
   }
 
-  // ---- races: the same prompt to several agents, each in its own worktree ------------------------
+  // ---- races: the same prompt to several agents ------------------------
   createRace({ prompt, cwd, agents, mode = 'ask' }) {
     if (!Array.isArray(agents) || agents.length < 2) {
       throw new ApiError(400, 'bad_field', 'A race needs at least two agents.', 'Send "agents" as a list such as ["claude", "codex", "ollama:qwen3.8:27b"].', 'agents');
@@ -280,8 +280,8 @@ export class Hub extends EventEmitter {
     let isGit = false;
     try { execFileSync('git', ['-C', root, 'rev-parse', '--is-inside-work-tree'], { stdio: 'pipe' }); isGit = true; } catch { /* not a repository */ }
     if (!isGit && mode !== 'ask') {
-      throw new ApiError(409, 'race_needs_git', 'Agents that may edit files each need their own worktree, and this folder is not a git repository.',
-        'Run the race with mode "ask" (nothing is edited without your approval), or run `git init` in the folder first.', 'cwd');
+      throw new ApiError(409, 'race_needs_git', 'A race in edits or full needs a git repository for its worktrees.',
+        'Run the race in "ask" to share the folder, or use a git repository with a commit.', 'cwd');
     }
     const race = { id: newId('race'), prompt, cwd: root, mode, created_at: now(), session_ids: [], worktrees: [] };
     specs.forEach((spec, i) => {
@@ -290,6 +290,7 @@ export class Hub extends EventEmitter {
         dir = join(this.store.dir, 'worktrees', race.id, `${i + 1}-${spec.agent}`);
         mkdirSync(join(this.store.dir, 'worktrees', race.id), { recursive: true });
         execFileSync('git', ['-C', root, 'worktree', 'add', '-q', '-b', `cortex/${race.id}-${i + 1}-${spec.agent}`, dir], { stdio: 'pipe' });
+        dir = realpathSync(dir); // the same spelling sessions use for cwd (macOS: /var is /private/var)
         race.worktrees.push(dir);
       }
       const s = this.createSession({ ...spec, cwd: dir, mode, prompt, race_id: race.id, title: `${spec.agent}${spec.model ? ` (${spec.model})` : ''}: ${brief(prompt, 48)}` });

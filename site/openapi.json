@@ -6,13 +6,13 @@
   "license": {
    "name": "MIT"
   },
-  "description": "Run coding agents on your own machine and drive them from anywhere. See /llms.txt for the agent guide."
+  "description": "Run coding agents on one machine and drive them over HTTP. See /llms.txt for the agent guide."
  },
  "paths": {
   "/v1": {
    "get": {
     "operationId": "host.info",
-    "summary": "What this host is, which agents are ready, and what needs attention right now.",
+    "summary": "What this host is, which agents passed detection, and what needs attention right now.",
     "parameters": [],
     "security": [
      {
@@ -46,7 +46,7 @@
   "/v1/agents": {
    "get": {
     "operationId": "agents.list",
-    "summary": "Every agent this host knows, whether it is installed, and the local models it found.",
+    "summary": "Known adapters and model lists. A CLI must pass its version check to be available. A turn can still fail if it is signed out or the account cannot run it. Unavailable registry entries are omitted.",
     "parameters": [
      {
       "name": "fresh",
@@ -140,7 +140,7 @@
          },
          "model": {
           "type": "string",
-          "description": "Model name. Needed for local agents when more than one model is installed; otherwise the agent default."
+          "description": "Model name. For adapters that need a model, omit to use the configured or first detected model. Other CLIs choose their own default."
          },
          "mode": {
           "type": "string",
@@ -150,7 +150,7 @@
            "full"
           ],
           "default": "ask",
-          "description": "ask: every edit and command needs approval. edits: file edits are allowed, commands need approval. full: nothing needs approval."
+          "description": "For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code and ACP agents submit actions when they would ask for permission. The host skips prompts in full or for tools allowed for the session. Codex uses its sandbox for the whole mode."
          },
          "title": {
           "type": "string",
@@ -505,7 +505,7 @@
   "/v1/sessions/{id}/changes": {
    "get": {
     "operationId": "sessions.changes",
-    "summary": "What is different in the session folder since its last commit: each file, the lines added and removed, and the patch. Read it before you tell a person the work is done.",
+    "summary": "List changes since the last git commit, including new files, and return a bounded patch. The summary explains when the patch is incomplete.",
     "parameters": [
      {
       "name": "id",
@@ -520,7 +520,7 @@
       "name": "max_bytes",
       "in": "query",
       "required": false,
-      "description": "Cut the patch at about this many characters and set \"truncated\".",
+      "description": "Limit the patch to about this many characters. The patch also includes at most 40 new files. Incomplete patches set \"truncated\".",
       "schema": {
        "type": "integer",
        "default": 200000
@@ -694,7 +694,7 @@
          },
          "note": {
           "type": "string",
-          "description": "Shown to the agent when you deny, so it can change course."
+          "description": "A denial note sent to Claude Code or the built-in model loop."
          }
         },
         "required": [
@@ -709,7 +709,7 @@
   "/v1/races": {
    "post": {
     "operationId": "races.create",
-    "summary": "Give the same prompt to two or more agents at once and compare. When agents may edit, each gets its own git worktree.",
+    "summary": "Give the same prompt to two or more agents at once and compare. In edits and full, each racer gets its own worktree in a git repository with a commit. In ask, racers share the folder and use their usual approval rules.",
     "parameters": [],
     "security": [
      {
@@ -861,7 +861,7 @@
   "/v1/events": {
    "get": {
     "operationId": "events.feed",
-    "summary": "A live stream (text/event-stream) of stored events from every session. For clients that show the whole host.",
+    "summary": "An HTTP-only live stream (text/event-stream) of new stored events across sessions.",
     "parameters": [],
     "security": [
      {
@@ -922,7 +922,8 @@
       },
       "required": [
        "code",
-       "message"
+       "message",
+       "fix"
       ]
      }
     }

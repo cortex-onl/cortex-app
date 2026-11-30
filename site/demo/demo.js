@@ -1,5 +1,5 @@
-// Replays the recording in recording.js inside this page. There is no host, no agent and no
-// network here: the client's calls to /v1 are answered from the saved session, step by step.
+// Replay the saved session in this page. The browser app’s /v1 calls are answered here,
+// step by step, from the recording.
 (() => {
   const R = window.CORTEX_RECORDING;
   window.CORTEX_DEMO = true;
@@ -12,20 +12,22 @@
   const gates = all.filter((e) => e.type === 'permission.requested').map((e) => e.seq);
   const editDone = all.find((e) => e.type === 'tool.completed' && e.seq > gates[0])?.seq ?? last;
   let shown = gates[0];      // the last event the page has been given: the replay opens on the first approval
-  let denied = false;
+  let refusal = null;
   const streams = new Set();
   const enc = new TextEncoder();
 
   const wire = (ev) => `id: ${ev.seq}\nevent: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`;
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const refuse = () => json({ error: { code: 'recording', message: 'This is a recording, so nothing can be started or sent here.', fix: 'Run Cortex on your own machine to do that.' } }, 409);
-  const pending = () => (denied ? [] : all.filter((e) => e.type === 'permission.requested' && e.seq === shown).map((e) => e.data));
-  const visible = (id) => (id === R.edit ? all.filter((e) => e.seq <= shown) : R.events[id] || []);
+  const pending = () => (refusal ? [] : all.filter((e) => e.type === 'permission.requested' && e.seq === shown).map((e) => e.data));
+  const visible = (id) => id === R.edit
+    ? [...all.filter((e) => e.seq <= (refusal?.at ?? shown)), ...(refusal?.events || [])]
+    : R.events[id] || [];
   const view = (s) => {
     if (s.id !== R.edit) return s;
-    const done = shown >= last;
+    const done = shown >= last && !refusal;
     const waiting = pending().length;
-    return { ...s, seq: shown, state: done || denied ? 'idle' : waiting ? 'waiting' : 'running', pending_permissions: waiting,
+    return { ...s, seq: shown, state: done || refusal ? 'idle' : waiting ? 'waiting' : 'running', pending_permissions: waiting,
       last_message: done ? s.last_message : null, last_turn: done ? s.last_turn : null, usage: done ? s.usage : null };
   };
   const sessions = () => R.sessions.map(view);
@@ -37,7 +39,7 @@
   async function play(to) {
     for (const ev of all.filter((e) => e.seq > shown && e.seq <= to)) {
       await new Promise((ok) => setTimeout(ok, ev.type === 'message.completed' ? 1100 : 500));
-      if (denied) return;
+      if (refusal) return;
       give(ev);
     }
   }
@@ -47,9 +49,12 @@
     if (decision === 'deny') {
       // The recorded person allowed this, so the recording has nothing after a refusal. Say so and stop.
       const at = shown;
-      denied = true;
-      give({ seq: at + 1, ts: new Date().toISOString(), type: 'permission.resolved', data: { id, tool: asked.tool, decision: 'deny', note: null } });
-      give({ seq: at + 2, ts: new Date().toISOString(), type: 'turn.failed', data: { code: 'recording_ends', message: 'You denied it, and the agent was told no. The recording ends here.', fix: 'In the recorded session the person allowed this step. Press "Start over" to replay it.' } });
+      const ts = new Date().toISOString();
+      refusal = { at, events: [
+        { seq: at + 1, ts, type: 'permission.resolved', data: { id, tool: asked.tool, decision: 'deny', note: null } },
+        { seq: at + 2, ts, type: 'turn.failed', data: { code: 'recording_ends', message: 'The recorded session allowed this, so the recording stops here. Nothing was sent to an agent.', fix: 'Press "Start over" to replay it.' } },
+      ] };
+      for (const event of refusal.events) give(event);
     } else {
       play(gates.find((g) => g > shown) ?? last);
     }
@@ -88,7 +93,7 @@
     const session = R.sessions.find((s) => s.id === id);
     if (kind !== 'sessions' || !session) return json({ error: { code: 'not_found', message: 'That is not in the recording.', fix: 'Go back to the list.' } }, 404);
     if (!part) return json(view(session));
-    if (part === 'changes') return json(shown >= editDone && !denied ? R.changes : { ...R.changes, summary: 'Nothing has changed since the last commit.', files: [], patch: '', truncated: false });
+    if (part === 'changes') return json((refusal?.at ?? shown) >= editDone ? R.changes : { ...R.changes, summary: 'Nothing has changed since the last commit.', files: [], patch: '', truncated: false });
     if (part === 'events') {
       const after = Number(url.searchParams.get('after') || 0);
       if (wantsStream) return stream(id, after, init.signal);

@@ -16,6 +16,7 @@ export function readToken() {
 export async function callOp(name, input = {}, { base = baseUrl(), token = readToken() } = {}) {
   const op = OPS.find((o) => o.name === name);
   if (!op) throw new ApiError(404, 'unknown_operation', `No operation named "${name}".`, `Use one of: ${OPS.map((o) => o.name).join(', ')}.`);
+  if (op.streamOnly) throw new ApiError(400, 'stream_only', `${name} is a live HTTP feed.`, `Open ${op.path} over HTTP with the host token.`);
   const rest = { ...input };
   const path = op.path.replace(/\{(\w+)\}/g, (_, key) => {
     const v = rest[key]; delete rest[key];

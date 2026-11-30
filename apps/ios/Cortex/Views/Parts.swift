@@ -111,6 +111,14 @@ struct ApprovalBody: View {
     private var titleNamesPath: Bool { path.map { permission.title.hasSuffix($0) } ?? false }
     private var diff: [DiffLine] {
         guard let input = permission.input else { return [] }
+        if let patch = input["diff"]?.string {
+            return patch.components(separatedBy: "\n").enumerated().map { index, line in
+                if line.hasPrefix("-") || line.hasPrefix("+") {
+                    return DiffLine(id: index, sign: String(line.prefix(1)), text: String(line.dropFirst()))
+                }
+                return DiffLine(id: index, sign: " ", text: line)
+            }
+        }
         var out: [(String, String)] = []
         func add(_ value: JSONValue?, _ sign: String, max: Int = 14) {
             guard let text = value?.string else { return }

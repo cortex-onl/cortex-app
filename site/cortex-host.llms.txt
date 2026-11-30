@@ -1,42 +1,42 @@
 # cortex-host
 
-> cortex-host runs coding agents on the machine it is installed on and lets a person, or another agent, drive them over plain HTTP and JSON. It drives Claude Code, Codex, Grok Build, Cursor Agent, Gemini CLI and OpenCode through each vendor's own CLI under the login already on the machine, and runs local models (Ollama, LM Studio, any OpenAI-compatible server) with no account. Any other agent that speaks the Agent Client Protocol can be added with one block in the config file. MIT license. No telemetry. It listens on 127.0.0.1 unless the person starts it otherwise.
+> cortex-host runs supported coding agents where your code lives. It starts vendor CLIs with their existing login and can run a built-in tool loop against Ollama, LM Studio or a configured OpenAI-compatible server. Add another Agent Client Protocol agent in the config. MIT license.
 
-This file is for an agent that was asked to use a cortex-host. Every operation below is real in this version, and the browser app, the iPhone app, the CLI and the MCP tools use exactly these operations.
+This guide, the HTTP routes and OpenAPI use the same operations list.
 
 ## Connect
 
 - Base URL: `http://127.0.0.1:7717` (the person may give you another).
 - Every `/v1` call needs the header `Authorization: Bearer <token>`. On the host machine the token is printed by `cortex-host token`. Ask the person for it; do not look for it elsewhere.
-- Errors are JSON: `{"error": {"code", "message", "fix", "field"}}`. `fix` says what to change. Read it and correct the call.
-- On the host machine the same operations are available as `cortex-host call <operation> --field value`, and as MCP tools through `cortex-host mcp`.
+- API refusals are JSON with error.code, error.message and error.fix. A field error can also name the field. POST bodies over 2 MB get a 413 refusal.
+- On the host machine use `cortex-host call <operation> --field value` or MCP via `cortex-host mcp` for request-and-reply operations. Live event feeds are HTTP only.
 
 ## The loop
 
-1. `agents.list` to see which agents are installed (`available: true`) and which local models exist.
+1. `agents.list` shows which CLIs passed their version check and which models the servers listed. A turn can still fail if the CLI is signed out or the account cannot run it.
 2. `sessions.create` with `agent`, `cwd` and `prompt`. Keep the returned `id`.
-3. `sessions.wait` with that id. It returns when the turn finished (`turn_completed`), failed (`turn_failed`), or an approval is pending (`permission_requested`). Pass `next_after` from each answer as `after` in the next call.
+3. `sessions.wait` with that id. It returns for a finished or failed turn, a pending approval, an idle or closed session, or a timeout. Pass `next_after` as `after` in the next call.
 4. If an approval is pending, tell the person what the agent wants to do (`pending_permissions[].title`) and send their answer with `permissions.decide`. Then wait again.
-5. Read `last_message` for the agent's answer. If the agent may have edited files, call `sessions.changes` and check the patch yourself before you tell the person the work is done.
+5. Read `last_message` for the answer. Use `sessions.changes` to check the git patch before reporting any edits. Its summary explains when the patch is incomplete.
 6. Send a follow-up with `sessions.prompt`, or finish with `sessions.close`.
 
 ## Rules for agents
 
 - The person decides approvals. Do not call `permissions.decide` with `allow` or `allow_session` unless the person told you to approve that action or that kind of action.
-- Start sessions in mode `ask` unless the person asked for `edits` or `full`. `full` lets the agent run any command without asking.
+- Start in `ask` unless the person requested `edits` or `full`. The built-in model loop asks about edits and commands in `ask`. Claude Code asks about actions it would prompt for itself. The host skips prompts in `full` and for tools allowed for the session. Codex uses its own sandbox for the whole mode.
 - Use an agent the person named. If they named none, list the available ones and ask.
 - Do not point a session at a folder the person did not mention.
-- A local agent (`ollama`, `lmstudio`, `codex-local`) keeps the work on the machine. A frontier agent sends the work to its vendor under the person's own account. Say which one you are starting.
+- Tell the person which model server or vendor CLI you will use. Check the configured model server address before treating it as local.
 
 ## Operations
 
 ### host.info
 
-`GET /v1` What this host is, which agents are ready, and what needs attention right now.
+`GET /v1` What this host is, which agents passed detection, and what needs attention right now.
 
 ### agents.list
 
-`GET /v1/agents` Every agent this host knows, whether it is installed, and the local models it found.
+`GET /v1/agents` Known adapters and model lists. A CLI must pass its version check to be available. A turn can still fail if it is signed out or the account cannot run it. Unavailable registry entries are omitted.
 - `fresh` (boolean, optional): Detect again instead of using the result from the last 30 seconds.
 
 ### sessions.create
@@ -45,8 +45,8 @@ This file is for an agent that was asked to use a cortex-host. Every operation b
 - `agent` (string, required): An agent id from agents.list, for example claude, codex, grok, cursor, gemini, opencode, ollama.
 - `cwd` (string, required): Absolute path of the folder the agent works in.
 - `prompt` (string, optional): The first message. Leave out to create an idle session.
-- `model` (string, optional): Model name. Needed for local agents when more than one model is installed; otherwise the agent default.
-- `mode` (string, optional, one of ask | edits | full, default ask): ask: every edit and command needs approval. edits: file edits are allowed, commands need approval. full: nothing needs approval.
+- `model` (string, optional): Model name. For adapters that need a model, omit to use the configured or first detected model. Other CLIs choose their own default.
+- `mode` (string, optional, one of ask | edits | full, default ask): For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code and ACP agents submit actions when they would ask for permission. The host skips prompts in full or for tools allowed for the session. Codex uses its sandbox for the whole mode.
 - `title` (string, optional): A short name for the session.
 
 ### sessions.list
@@ -82,9 +82,9 @@ This file is for an agent that was asked to use a cortex-host. Every operation b
 
 ### sessions.changes
 
-`GET /v1/sessions/{id}/changes` What is different in the session folder since its last commit: each file, the lines added and removed, and the patch. Read it before you tell a person the work is done.
+`GET /v1/sessions/{id}/changes` List changes since the last git commit, including new files, and return a bounded patch. The summary explains when the patch is incomplete.
 - `id` (string, required, in the path): The session id.
-- `max_bytes` (integer, optional, default 200000): Cut the patch at about this many characters and set "truncated".
+- `max_bytes` (integer, optional, default 200000): Limit the patch to about this many characters. The patch also includes at most 40 new files. Incomplete patches set "truncated".
 
 ### sessions.interrupt
 
@@ -105,11 +105,11 @@ This file is for an agent that was asked to use a cortex-host. Every operation b
 `POST /v1/permissions/{id}` Answer an approval request.
 - `id` (string, required, in the path): The approval request id.
 - `decision` (string, required, one of allow | allow_session | deny): allow: this once. allow_session: this tool for the rest of the session. deny: refuse; the agent is told.
-- `note` (string, optional): Shown to the agent when you deny, so it can change course.
+- `note` (string, optional): A denial note sent to Claude Code or the built-in model loop.
 
 ### races.create
 
-`POST /v1/races` Give the same prompt to two or more agents at once and compare. When agents may edit, each gets its own git worktree.
+`POST /v1/races` Give the same prompt to two or more agents at once and compare. In edits and full, each racer gets its own worktree in a git repository with a commit. In ask, racers share the folder and use their usual approval rules.
 - `prompt` (string, required): The task every agent receives.
 - `cwd` (string, required): Absolute path of the project folder.
 - `agents` (array, required): Agent ids, optionally with a model after a colon: ["claude", "codex", "ollama:qwen3.8:27b"].
@@ -126,7 +126,7 @@ This file is for an agent that was asked to use a cortex-host. Every operation b
 
 ### events.feed
 
-`GET /v1/events` A live stream (text/event-stream) of stored events from every session. For clients that show the whole host.
+`GET /v1/events` An HTTP-only live stream (text/event-stream) of new stored events across sessions.
 
 ## Example
 
@@ -138,8 +138,12 @@ curl -s "http://127.0.0.1:7717/v1/sessions/$ID/wait?timeout_s=120" -H "Authoriza
 
 ## Events
 
-Stored events, in order, each with `seq`, `ts`, `type`, `data`: `session.created`, `turn.started`, `agent.ready`, `message.completed`, `thought.completed`, `tool.started`, `tool.completed`, `plan.updated`, `permission.requested`, `permission.resolved`, `permission.auto`, `usage`, `turn.completed`, `turn.failed`, `session.closed`. Live streams also carry `message.delta` and `thought.delta`, marked `ephemeral: true`; they are not stored, because `message.completed` carries the whole text.
+Stored events have `seq`, `ts`, `type` and `data`. The session event stream can also carry live `message.delta` and `thought.delta` events marked `ephemeral: true`. Those deltas are kept out of the stored log.
 
 ## Where the data is
 
-Each session is a folder under `~/.cortex/host/sessions/<id>/` with `session.json` and `events.jsonl`. They are plain text. Nothing is sent anywhere by cortex-host itself; an agent you start talks to its own vendor, and a local model talks to nobody.
+By default, sessions are plain text files under `~/.cortex/host/sessions/<id>/`, including `session.json` and `events.jsonl`. `CORTEX_HOST_HOME` changes the host folder.
+
+The host has no telemetry, analytics or update check. Its outgoing requests go only to the model server endpoints you configure or the built-in Ollama and LM Studio addresses on this machine. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected model server.
+
+Agent programs handle their own login. Cortex does not read, store or forward the login or start a sign-in. It starts the program with the host environment, plus any configured overrides. The program may send work to its vendor under your account. For a model server you add, `api_key_env` names an environment variable the host reads and sends as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.

@@ -5,12 +5,20 @@ import { ACP_AGENTS, ACP_REGISTRY_AGENTS, acpAdapter } from './acp.js';
 import { LOCAL_PROVIDERS, localAdapter } from './local.js';
 import { mock } from './mock.js';
 
+function providerRuns(baseUrl) {
+  try {
+    const { hostname } = new URL(baseUrl);
+    if (hostname === 'localhost' || hostname === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(hostname)) return 'local';
+  } catch { /* An invalid address cannot be identified as loopback. */ }
+  return 'hosted';
+}
+
 export function buildAdapters(config = {}) {
   const adapters = new Map();
   const add = (a) => adapters.set(a.id, a);
   add(claude); add(codex);
   for (const def of ACP_AGENTS) add(acpAdapter(def));
-  for (const def of LOCAL_PROVIDERS) add(localAdapter(def));
+  for (const def of LOCAL_PROVIDERS) add(localAdapter({ ...def, runs: providerRuns(def.base_url) }));
   add(codexLocal);
   for (const def of ACP_REGISTRY_AGENTS) add(acpAdapter(def));
   // Config: { "agents": { "<id>": { "type": "acp", "command": "...", "args": [...], "label": "..." } },
@@ -19,7 +27,7 @@ export function buildAdapters(config = {}) {
     if (def.type === 'acp' && def.command) add(acpAdapter({ id, label: def.label || id, vendor: def.vendor, command: def.command, args: def.args || [], login: def.login }));
   }
   for (const def of config.providers || []) {
-    if (def.id && def.base_url) add(localAdapter({ label: def.id, runs: /127\.0\.0\.1|localhost/.test(def.base_url) ? 'local' : 'hosted', ...def }));
+    if (def.id && def.base_url) add(localAdapter({ label: def.id, ...def, runs: providerRuns(def.base_url) }));
   }
   if (process.env.CORTEX_HOST_MOCK === '1') add(mock);
   return adapters;
@@ -47,6 +55,7 @@ async function scan(adapters, config) {
   const all = await Promise.all([...adapters.values()].map(async (a) => {
     let found = null;
     try { found = await a.detect(config.agents?.[a.id] || {}); } catch { /* treated as not available */ }
+    if (found?.ok === false) found = null;
     return {
       id: a.id, label: a.label, vendor: a.vendor, runs: a.runs, transport: a.transport, approvals: a.approvals,
       // run: this project has started it and spoken its protocol on a real machine.

@@ -1,31 +1,31 @@
 # Cortex
 
-Run any coding agent on your own machine. Drive it from an iPhone, a browser tab, a terminal, or another agent.
+Run supported coding agents on your own machine. <!-- claim:C1 --> Drive the host from an iPhone, a browser tab, a shell, or another agent. <!-- claim:C2 --> <!-- claim:C14 -->
 
-Cortex is one small program, `cortex-host`, that you start on the machine where your code lives. It starts the coding agents you already have (Claude Code, Codex, Grok Build, Cursor Agent, Gemini CLI, OpenCode) under the login already on that machine, and it runs local models (Ollama, LM Studio, any OpenAI-compatible server) with no account at all. A browser app and an iPhone app show the same sessions. Another agent can drive the same host over HTTP, MCP, or the command line.
+Cortex starts supported coding CLIs with their existing login and can run a built-in tool loop against Ollama, LM Studio or a configured OpenAI-compatible server. <!-- claim:C1 --> The browser and iPhone apps can follow sessions on the same host. <!-- claim:C2 -->
 
 | Approve an edit from a phone | Review what changed | Same task, three agents |
 |---|---|---|
-| ![An approval request on a phone, shown as a diff](docs/shots/web-phone-approval.png) | ![The changes view on a phone](docs/shots/web-phone-changes.png) | ![A race between Claude Code, Codex and a local model](docs/shots/ios-race.png) |
+| ![An approval request on a phone, shown as a diff](docs/shots/web-phone-approval.png) <!-- claim:C6 --> | ![The changes view on a phone](docs/shots/web-phone-changes.png) <!-- claim:C7 --> | ![A race between Claude Code, Codex and a local model](docs/shots/ios-race.png) <!-- claim:C9 --> |
 
-![The browser app on a desktop, showing an approval as a diff](docs/shots/web-desktop-approval.png)
+![The browser app on a desktop, showing an approval as a diff](docs/shots/web-desktop-approval.png) <!-- claim:C38 -->
 
-Every screenshot in `docs/shots/` is a real session: Claude Code, Codex and a local Ollama model working in a small demo repository. Nothing in them is staged. The two desktop screenshots show those sessions replayed from their logs by the same browser app, with the machine's name replaced.
+The screenshots show sessions from the demo repository. <!-- claim:C38 --> The browser replay plays saved events from the demo session. <!-- claim:C5 --> No agent runs and nothing is sent. <!-- claim:C5 --> If you press Deny the replay stops. <!-- claim:C5 --> That branch is not in the recording. <!-- claim:C5 -->
 
 ## Paste this to your agent
 
-If a coding agent is already open in this folder, give it this:
+Give this block to a coding agent already open in this folder. <!-- claim:C40 -->
 
 ```text
 Set up Cortex on this machine for me. The source is in this folder.
 
 1. Run `node --version`. If it is older than 22, stop and tell me.
-2. Start the host and leave it running: `node packages/host/src/cli.js serve`
-   It listens on 127.0.0.1:7717 and nothing else.
-3. Run `node packages/host/src/cli.js agents` and tell me which agents are ready and which are missing.
+2. Start the host and leave it running: `node packages/host/src/cli.js serve`.
+   The default address is 127.0.0.1:7717.
+3. Run `node packages/host/src/cli.js agents` and tell me which agents passed detection.
 4. Run `node packages/host/src/cli.js url` and give me the address to open in my browser.
    That address carries the host token. Show it to me and to nobody else.
-5. Read http://127.0.0.1:7717/llms.txt. It is the whole guide for driving this host.
+5. Read http://127.0.0.1:7717/llms.txt for the operations the host exposes.
 
 Rules: do not install anything, do not sign in to any vendor for me, do not change the
 listen address, and do not approve any agent action on my behalf.
@@ -34,111 +34,108 @@ listen address, and do not approve any agent action on my behalf.
 ## Start it yourself
 
 ```sh
-node packages/host/src/cli.js serve      # starts the host on 127.0.0.1:7717
-node packages/host/src/cli.js url        # the address to open in a browser
-node packages/host/src/cli.js agents     # which agents and local models are ready
+node packages/host/src/cli.js serve
+node packages/host/src/cli.js url
+node packages/host/src/cli.js agents
 node packages/host/src/cli.js run claude "Explain what this project does" --cwd .
 ```
 
-Needs Node 22 or newer. There are no dependencies to install: the host uses the Node standard library and nothing else.
+The host needs Node 22 or newer and uses the Node standard library. <!-- claim:C33 --> The `url` command prints the browser address with the host token. <!-- claim:C40 -->
 
 ## What you can do with it
 
-- **Start a session** with one agent in one folder, and follow it live.
-- **Answer approvals.** An edit is shown as a diff. A command is shown as the command. Allow once, allow for the session, or deny with a note the agent reads.
-- **Review the changes.** One tap shows every file that differs from the last commit, and the patch.
-- **Race agents.** Give the same task to several agents at once and compare the answers side by side. When they may edit, each one works in its own git worktree.
-- **Stop, continue, close.** A session keeps its history. The log is a plain text file you can read.
+- **Start a session** with one agent in one folder and follow it live. <!-- claim:C20 -->
+- **Answer approvals.** The browser and iPhone can show commands and text diff previews in approval requests. <!-- claim:C6 --> The built-in model loop includes removed and added lines for text replacements that fit in the preview. <!-- claim:C6 --> Allow it once, allow that tool for the session, or deny it. <!-- claim:C22 --> Codex uses its own sandbox for the whole mode. <!-- claim:C4 -->
+- **Review the changes.** See files changed since the last git commit, including new files, and a patch marked when incomplete. <!-- claim:C7 -->
+- **Race agents.** Give the same task to several agents and compare the answers side by side. <!-- claim:C8 --> In `edits` and `full`, each racer gets its own git worktree in a repository with a commit. <!-- claim:C8 --> In `ask`, racers share the folder and use their usual approval rules. <!-- claim:C8 -->
+- **Stop, continue, close.** You can interrupt a turn, send a follow-up to an idle session or close it and keep the log. <!-- claim:C35 -->
 
 ## Approval modes
 
-| Mode | What waits for you |
+| Mode | Built-in model loop |
 |---|---|
-| `ask` (the default) | Every edit and every command. |
-| `edits` | Commands. File edits go ahead. |
-| `full` | Nothing. The session log records each action that went ahead unasked. |
+| `ask` (default) | Edit and command tools ask unless allowed for the session. <!-- claim:C3 --> |
+| `edits` | Edits go ahead. <!-- claim:C3 --> Commands ask unless allowed for the session. <!-- claim:C3 --> |
+| `full` | The host skips approval prompts and records each action it auto-allows. <!-- claim:C3 --> |
 
-Codex is the exception: it runs inside its own sandbox instead of asking action by action. `ask` is read-only, `edits` may write inside the folder, `full` is unrestricted.
+Claude Code and ACP agents send the host the actions they would ask about. <!-- claim:C3 --> The host applies the mode and any tool allowed for that session. <!-- claim:C3 -->
+
+Codex uses its own sandbox for the whole mode. <!-- claim:C4 --> `ask` is read-only, `edits` allows workspace writes and `full` is unrestricted. <!-- claim:C4 -->
+
+The browser and iPhone send a plain deny. <!-- claim:C22 --> You can send a denial note through HTTP or the CLI to Claude Code and the built-in model loop. <!-- claim:C22 -->
 
 ## Agents
 
-| Agent | How Cortex drives it | State on our test machine |
-|---|---|---|
-| Claude Code | `claude -p` with stream-json and its permission prompt tool | Ran real turns with approvals |
-| Codex | `codex exec --json` | Ran real turns |
-| OpenCode | Agent Client Protocol | Ran real turns |
-| Ollama, LM Studio, any OpenAI-compatible server | Built-in tool loop: read, list, search, write, run | Ran real turns on Ollama |
-| Codex on a local model | `codex exec --oss` against Ollama | Starts and runs tools. In our one run the local model repeated the same read until we stopped it, so no answer yet |
-| Grok Build | Agent Client Protocol | Protocol works. The vendor refused the turn: usage balance exhausted on that login |
-| Cursor Agent | Agent Client Protocol | Starts. Not signed in on that machine, so no turn was run |
-| Gemini CLI | Agent Client Protocol | Starts. The vendor refused that account type |
-| goose, GitHub Copilot CLI, Qwen Code, Kiro CLI, Cline, Auggie, Kilo, Factory Droid, Kimi Code, Mistral Vibe, Amp, Junie, Devin | Agent Client Protocol, start command from the public ACP registry | Not run by us yet. Listed only when the command is installed |
+| Agent | Adapter and status |
+|---|---|
+| Claude Code | `claude -p` with stream-json. <!-- claim:C1 --> Recorded with approvals. <!-- claim:C11 --> |
+| Codex | `codex exec --json`. <!-- claim:C1 --> Recorded turns completed. <!-- claim:C11 --> |
+| Ollama, LM Studio, OpenAI-compatible model servers | Built-in tool loop for file reads, listing, search, writes and commands. <!-- claim:C10 --> Recorded on Ollama. <!-- claim:C10 --> |
+| Codex on a local model | `codex exec --oss` with the Ollama provider. <!-- claim:C10 --> |
+| OpenCode, Grok Build, Cursor Agent, Gemini CLI | ACP adapters included. <!-- claim:C12 --> |
+| goose, GitHub Copilot CLI, Qwen Code, Kiro CLI, Cline, Auggie, Kilo, Factory Droid, Kimi Code, Mistral Vibe, Amp, Junie, Devin | Thirteen registry adapters. <!-- claim:C13 --> Listed when their command passes detection. <!-- claim:C13 --> |
 
-Any other agent that speaks the Agent Client Protocol is one block in `~/.cortex/host/config.json`:
+For CLIs, detection means the installed command passed its version check. <!-- claim:C19 --> A turn can still fail if the CLI is signed out or the account cannot run it. <!-- claim:C19 -->
+
+Add another Agent Client Protocol agent with a block in the host’s `config.json`. <!-- claim:C39 -->
 
 ```json
 { "agents": { "myagent": { "type": "acp", "command": "myagent", "args": ["acp"], "label": "My Agent" } } }
 ```
 
-Cortex never reads, stores or forwards a vendor credential, and it never starts a sign-in flow. It starts the vendor's own unmodified program, and that program uses whatever login it already has. If a program is not signed in, Cortex says so and tells you the command to run yourself.
-
 ## For agents
 
-The host is built so that an agent has exactly the abilities a person has.
-
-- `GET /llms.txt` is the guide, written for an agent, generated from the same list as the routes.
-- `GET /openapi.json` describes every operation.
-- `cortex-host mcp` serves every operation as an MCP tool on stdio.
-- `cortex-host call <operation> --field value` does the same from a shell, with JSON out.
-- `sessions.wait` blocks until a session needs attention, so an agent does not poll.
-- `sessions.changes` returns the patch, so an agent can check the work before it reports.
-- Every refusal is JSON with `code`, `message`, `fix` and, when one field is wrong, `field`.
-
-The guide tells agents that the person decides approvals.
+- The HTTP routes, host’s `/llms.txt`, OpenAPI document and MCP tools use one operations list. <!-- claim:C18 -->
+- `cortex-host mcp` and `cortex-host call <operation> --field value` expose the request-and-reply operations. <!-- claim:C14 --> Live event feeds use HTTP. <!-- claim:C14 -->
+- `sessions.wait` can wait for a turn to finish or need approval. <!-- claim:C21 -->
+- `sessions.changes` returns a bounded git patch for review. <!-- claim:C7 -->
+- API refusals are JSON with `code`, `message` and `fix`. <!-- claim:C23 --> A field error can also name the field. <!-- claim:C23 --> POST bodies over 2 MB get a 413 refusal. <!-- claim:C23 -->
 
 ## The iPhone app
 
-The app is in `apps/ios` (SwiftUI, iOS 17 or newer). It is not in the App Store. To build it: `xcodegen generate` in `apps/ios`, then build the `Cortex` scheme.
+The SwiftUI app and its tests are in `apps/ios`. <!-- claim:C15 --> It targets iOS 17 or newer. <!-- claim:C15 --> To build it, run `xcodegen generate` in `apps/ios` and build the `Cortex` scheme. <!-- claim:C15 -->
 
-It pairs with a host by a link (`cortex://pair?url=...&token=...`, or the address the host prints), keeps the token in the Keychain, and opens `cortex://session/<id>`, `cortex://session/<id>/changes`, `cortex://race/<id>` and `cortex://new`.
+It pairs by a link (`cortex://pair?url=...&token=...` or the address the host prints) and keeps the token in the Keychain. <!-- claim:C36 --> It opens `cortex://session/<id>`, `cortex://session/<id>/changes`, `cortex://race/<id>` and `cortex://new`. <!-- claim:C36 -->
 
-The host listens on 127.0.0.1 unless you start it otherwise. A phone reaches it when you start the host on an address your phone can reach, for example your machine's address on a private network you control:
+The host listens on 127.0.0.1 unless you start it on another address. <!-- claim:C24 --> To connect from a phone, choose an address it can reach on a private network you control. <!-- claim:C36 -->
 
 ```sh
-node packages/host/src/cli.js serve --listen <address> --allow-host <name the phone will use>
+node packages/host/src/cli.js serve --listen ADDR --allow-host NAME
 ```
 
-Anyone who can reach that address and has the token can run agents on your machine. Keep it on a network you trust. The app does not yet notify you while the phone is asleep.
+Anyone who can reach the host and has the token can start an agent there. <!-- claim:C37 --> The iPhone app has no background push. <!-- claim:C16 -->
 
 ## What the host does with your data
 
-- It listens on 127.0.0.1 unless you pass `--listen`.
-- Every `/v1` call needs the token in `~/.cortex/host/token`. That file is readable by your user only.
-- Requests under a host name the host was not started with are refused, which stops a web page from reaching it through DNS tricks.
-- The host itself sends nothing anywhere. It has no telemetry, no analytics and no update check. Its only outgoing requests go to the model servers you configured, such as Ollama on your own machine.
-- An agent you start talks to its own vendor under your own account. A local model talks to nobody.
-- Sessions are plain files in `~/.cortex/host/sessions/<id>/`: `session.json` and `events.jsonl`.
-- The built-in local agent's file tools refuse paths outside the session folder. A command it runs is not sandboxed, which is why commands wait for you in `ask` and `edits`.
+- Every `/v1` call needs a token. <!-- claim:C25 --> The token file is made readable by your user only. <!-- claim:C25 -->
+- The host refuses requests with a Host header outside its supported names. <!-- claim:C37 -->
+- The host has no telemetry, analytics or update check. <!-- claim:C26 --> Its outgoing requests go only to the model server endpoints you configure or the built-in Ollama and LM Studio addresses on this machine. <!-- claim:C26 --> In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected server. <!-- claim:C26 -->
+- Agent programs handle their own login. <!-- claim:C27 --> Cortex does not read, store or forward the login or start a sign-in. <!-- claim:C27 --> It starts the program with the host environment, plus any configured overrides. <!-- claim:C27 --> The program may send work to its vendor under your account. <!-- claim:C27 -->
+- For a model server you add, `api_key_env` names an environment variable the host reads and sends as a Bearer header to that server’s configured endpoints. <!-- claim:C28 --> The host does not write the header to session files. <!-- claim:C28 -->
+- By default, sessions are plain text files under `~/.cortex/host/sessions`, including `session.json` and `events.jsonl`. <!-- claim:C29 --> `CORTEX_HOST_HOME` changes the host folder. <!-- claim:C29 -->
+- The built-in model loop checks the resolved path for file tools and refuses paths that lead outside the session folder. <!-- claim:C41 --> Its shell commands run without a sandbox. <!-- claim:C30 --> They ask in `ask` and `edits` unless you allowed that command tool for the session. <!-- claim:C3 --> They go ahead in `full`. <!-- claim:C3 -->
 
-## What is not here yet
+## Current limits
 
-Read `docs/SUPERIORITY.md` for the full scorecard, including where other tools are ahead. The short list: no notifications while the phone sleeps, no QR pairing, no Android or desktop app, no App Store listing, no packaged install, and Codex approvals are by sandbox instead of action by action.
+The source is unreleased. <!-- claim:C17 --> There is no packaged install, Android or desktop app. <!-- claim:C17 -->
+
+[Read the scorecard](docs/SUPERIORITY.md).
 
 ## Layout
 
 ```
-packages/host/src     the host: operations, sessions, approvals, agent adapters
-packages/host/web     the browser app (no build step)
-packages/host/test    the test suite (node --test)
-apps/ios              the iPhone app and its tests
-scripts/shots.mjs     screenshots through headless Chrome
-scripts/build-site.mjs  the site's generated parts, and the guard on what it publishes
-site/                 the public site, with a replay of a recorded session
-docs/                 scorecard, claims, screenshots
+packages/host/src       operations, sessions, approvals, agent adapters
+packages/host/web       browser app
+packages/host/test      host test suite
+apps/ios                iPhone app and tests
+scripts/shots.mjs       screenshots through headless Chrome
+scripts/build-site.mjs  generated site files and publish guard
+site/                   public site and replay
+docs/                   scorecard, claims, screenshots
 ```
 
 ```sh
-npm test    # the host suite: scripted agent and a fake local model, no network, no vendor login
+npm test
 ```
 
-MIT license.
+MIT license. <!-- claim:C32 -->

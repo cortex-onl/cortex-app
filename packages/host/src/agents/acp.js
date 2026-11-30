@@ -195,8 +195,9 @@ export function acpAdapter(def) {
     approvals: 'Every action the agent asks permission for is sent to you.',
     async detect(cfg = {}) {
       const found = await cliVersion(cfg.command || def.command);
+      if (!found?.ok) return null;
       // A registry entry is matched by command name alone, so another tool with that name must not pass for it.
-      if (found && def.support === 'registry' && !cfg.command && !(found.ok && /\d+\.\d+/.test(found.version))) return null;
+      if (def.support === 'registry' && !cfg.command && !/\d+\.\d+/.test(found.version)) return null;
       return found;
     },
     create: (session, io, cfg) => new AcpRun(def, session, io, cfg),

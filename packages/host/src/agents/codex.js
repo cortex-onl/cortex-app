@@ -75,16 +75,17 @@ export const codex = {
   async detect(cfg = {}) { return cliVersion(cfg.command || 'codex'); },
   create: (session, io, cfg) => new CodexRun(session, io, cfg, []),
 };
-/** The same Codex harness on a local open-weight model served by Ollama. No account is used. */
+/** Run Codex with its Ollama provider selected. */
 export const codexLocal = {
   id: 'codex-local', label: 'Codex on a local model', vendor: 'OpenAI harness, your model', runs: 'local', transport: 'codex exec --json --oss', approvals,
   needs_model: true,
   // Needs both the Codex CLI and a running Ollama with at least one model; otherwise it is not offered.
   async detect(cfg = {}) {
     const cli = await cliVersion(cfg.command || 'codex');
-    if (!cli) return null;
+    if (!cli?.ok) return null;
     try {
-      const res = await fetch('http://127.0.0.1:11434/api/tags', { signal: AbortSignal.timeout(1500) });
+      const res = await fetch('http://127.0.0.1:11434/api/tags', { signal: AbortSignal.timeout(1500), redirect: 'error' });
+      if (!res.ok) return null;
       const models = ((await res.json()).models || []).sort((a, b) => (b.size || 0) - (a.size || 0)).map((m) => m.name);
       return models.length ? { ...cli, models } : null;
     } catch { return null; }

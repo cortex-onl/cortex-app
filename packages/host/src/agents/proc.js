@@ -2,7 +2,7 @@
 import { spawn, execFile } from 'node:child_process';
 import { which } from '../util.js';
 
-/** Version string of an installed CLI, or null when it is not installed. */
+/** Probe an installed CLI for its banner and exit status. Return null if it is missing. */
 export function cliVersion(bin, args = ['--version']) {
   const path = which(bin);
   if (!path) return Promise.resolve(null);

@@ -1,8 +1,8 @@
-// The host, end to end, on the scripted agent and a fake local model. No network, no vendor login.
+// The host, end to end, on loopback with scripted agents and a fake model server.
 //   node --test packages/host/test
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, statSync, readFileSync, existsSync, chmodSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, statSync, readFileSync, existsSync, chmodSync, symlinkSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 process.env.CORTEX_HOST_MOCK = '1';
 const { createHost } = await import('../src/server.js');
 const { OPS } = await import('../src/ops.js');
+const { ACP_AGENTS, ACP_REGISTRY_AGENTS } = await import('../src/agents/acp.js');
 const CLI = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 
 const root = mkdtempSync(join(tmpdir(), 'cortex-host-test-'));
@@ -28,14 +29,25 @@ for (const [name, body] of [['devin', 'echo "devin 9.9.9"'], ['goose', 'echo "ho
   chmodSync(join(bin, name), 0o755);
 }
 process.env.PATH = `${bin}:${process.env.PATH}`;
+const noProgram = join(bin, 'absent-agent');
+const cliIds = ['claude', 'codex', 'codex-local', ...ACP_AGENTS.map((a) => a.id), ...ACP_REGISTRY_AGENTS.map((a) => a.id)];
+const agents = Object.fromEntries(cliIds.filter((id) => !['devin', 'goose'].includes(id)).map((id) => [id, { command: noProgram }]));
+// Override built-in model addresses as well, so startup never contacts a running local service.
+const isolatedConfig = { agents, providers: ['ollama', 'lmstudio'].map((id) => ({ id, base_url: 'invalid-for-test' })) };
 
 // ---- a fake OpenAI-compatible model server: scripted answers, records what it was sent ---------
 const modelCalls = [];
+const modelRequests = [];
 let script = [];
 const chunk = (delta, finish = null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
 const toolCall = (name, args) => chunk({ tool_calls: [{ index: 0, id: `call_${Math.random().toString(36).slice(2, 8)}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }) + chunk({}, 'tool_calls');
 const say = (text) => chunk({ content: text }) + chunk({}, 'stop');
 const model = http.createServer((req, res) => {
+  modelRequests.push({ path: req.url, authorization: req.headers.authorization });
+  if (req.url === '/redirect/models') {
+    res.writeHead(302, { location: '/v1/models' });
+    return res.end();
+  }
   if (req.url === '/v1/models') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ data: [{ id: 'fake-1' }] })); }
   let body = '';
   req.on('data', (c) => { body += c; });
@@ -51,7 +63,14 @@ const listen = (server) => new Promise((r) => server.listen(0, '127.0.0.1', () =
 
 before(async () => {
   const modelPort = await listen(model);
-  writeFileSync(join(home, 'config.json'), JSON.stringify({ providers: [{ id: 'fake', label: 'Fake local model', base_url: `http://127.0.0.1:${modelPort}/v1` }] }));
+  writeFileSync(join(home, 'config.json'), JSON.stringify({
+    ...isolatedConfig,
+    providers: [
+      ...isolatedConfig.providers,
+      { id: 'fake', label: 'Fake local model', base_url: `http://127.0.0.1:${modelPort}/v1` },
+      { id: 'keyed', base_url: `http://127.0.0.1:${modelPort}/v1`, api_key_env: 'CORTEX_TEST_MODEL_KEY' },
+    ],
+  }));
   host = createHost({ home });
   base = `http://127.0.0.1:${await listen(host.server)}`;
   token = host.token;
@@ -79,6 +98,51 @@ test('the token file is private and every /v1 call needs it', async () => {
   assert.match(none.json.error.fix, /Authorization: Bearer/);
   assert.equal((await call('GET', '/v1', undefined, { auth: 'x'.repeat(token.length) })).status, 401);
   assert.equal((await ok('GET', '/v1')).name, 'cortex-host');
+});
+
+test('starting the host repairs permissions on an existing token and its folder', () => {
+  const tokenHome = join(root, 'existing-token');
+  mkdirSync(tokenHome, { mode: 0o755 });
+  writeFileSync(join(tokenHome, 'token'), 'existing-test-token\n');
+  chmodSync(join(tokenHome, 'token'), 0o644);
+  writeFileSync(join(tokenHome, 'config.json'), JSON.stringify(isolatedConfig));
+  const existing = createHost({ home: tokenHome });
+  try {
+    assert.equal(existing.token, 'existing-test-token');
+    assert.equal(statSync(join(tokenHome, 'token')).mode & 0o777, 0o600);
+    assert.equal(statSync(tokenHome).mode & 0o777, 0o700);
+  } finally {
+    existing.hub.shutdown();
+  }
+});
+
+test('an oversized POST receives a 413 JSON refusal before the connection closes', async () => {
+  const body = JSON.stringify({ prompt: 'x'.repeat(2_000_000) });
+  for (const headers of [{ 'content-length': Buffer.byteLength(body) }, { 'transfer-encoding': 'chunked' }]) {
+    const response = await new Promise((resolve, reject) => {
+      const req = http.request(`${base}/v1/sessions`, {
+        method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...headers },
+      }, (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => { text += chunk; });
+        res.on('error', reject);
+        res.on('end', () => {
+          try { resolve({ status: res.statusCode, headers: res.headers, error: JSON.parse(text).error }); }
+          catch (err) { reject(err); }
+        });
+      });
+      req.on('error', reject);
+      req.setTimeout(5000, () => req.destroy(new Error('No refusal arrived')));
+      req.end(body);
+    });
+    assert.equal(response.status, 413);
+    assert.match(response.headers['content-type'], /^application\/json/);
+    assert.equal(response.headers.connection, 'close');
+    assert.equal(response.error.code, 'body_too_large');
+    assert.match(response.error.message, /2 MB/);
+    assert.match(response.error.fix, /shorter message/);
+  }
 });
 
 test('a request under another host name is refused (DNS rebinding)', async () => {
@@ -246,6 +310,36 @@ test('a local model reads a file through the built-in tools, with no account any
   assert.match(toolResult.content, /PERSIMMON/);
 });
 
+test('the model API key goes in request headers and stays out of session files', async () => {
+  const key = 'synthetic-model-test-value';
+  process.env.CORTEX_TEST_MODEL_KEY = key;
+  try {
+    modelRequests.length = 0;
+    const listing = await ok('GET', '/v1/agents?fresh=true');
+    assert.equal(listing.agents.find((a) => a.id === 'keyed').available, true);
+    script = [say('Model reply.')];
+    const s = await ok('POST', '/v1/sessions', { agent: 'keyed', cwd: project, model: 'fake-1', prompt: 'Hello' });
+    const w = await ok('GET', `/v1/sessions/${s.id}/wait?timeout_s=10`);
+    assert.equal(w.reason, 'turn_completed');
+    assert.deepEqual(modelRequests.filter((r) => r.authorization === `Bearer ${key}`).map((r) => r.path),
+      ['/v1/models', '/v1/chat/completions']);
+    for (const file of ['session.json', 'events.jsonl', 'local-history.json']) {
+      assert.ok(!readFileSync(join(home, 'sessions', s.id, file), 'utf8').includes(key), file);
+    }
+  } finally {
+    delete process.env.CORTEX_TEST_MODEL_KEY;
+  }
+});
+
+test('model discovery does not follow a redirect away from its configured endpoint', async () => {
+  const { buildAdapters } = await import('../src/agents/index.js');
+  const base_url = `http://127.0.0.1:${model.address().port}/redirect`;
+  const adapters = buildAdapters({ providers: [{ id: 'redirect', base_url }] });
+  modelRequests.length = 0;
+  assert.equal(await adapters.get('redirect').detect(), null);
+  assert.deepEqual(modelRequests.map((r) => r.path), ['/redirect/models']);
+});
+
 test('the local tools cannot read outside the project folder', async () => {
   script = [toolCall('read_file', { path: '../outside.txt' }), say('I could not read it.')];
   modelCalls.length = 0;
@@ -293,6 +387,43 @@ test('a local model asking to run a command waits for the person', async () => {
   assert.match(done.data.output, /hi-from-test/);
 });
 
+test('allowing the local command tool for the session skips its next approval', async () => {
+  script = [
+    toolCall('run_command', { command: 'echo first' }),
+    toolCall('run_command', { command: 'echo second' }),
+    say('Ran both.'),
+  ];
+  const s = await ok('POST', '/v1/sessions', { agent: 'fake', cwd: project, prompt: 'Run two commands' });
+  const waiting = await ok('GET', `/v1/sessions/${s.id}/wait?timeout_s=10`);
+  const [permission] = waiting.pending_permissions;
+  assert.equal(permission.tool, 'run_command');
+  await ok('POST', `/v1/permissions/${permission.id}`, { decision: 'allow_session' });
+  const end = await ok('GET', `/v1/sessions/${s.id}/wait?after=${waiting.next_after}&timeout_s=10`);
+  assert.equal(end.reason, 'turn_completed');
+  assert.ok(end.events.some((e) => e.type === 'permission.auto' && e.data.tool === 'run_command'));
+  assert.ok(end.events.some((e) => e.type === 'tool.completed' && e.data.output === 'second'));
+});
+
+test('ask racers share the folder while edits and full use separate worktrees', async () => {
+  const repo = join(realpathSync(root), 'race-worktrees');
+  mkdirSync(repo);
+  const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { stdio: 'pipe' });
+  git('init', '-q');
+  git('commit', '--allow-empty', '-q', '-m', 'first');
+  for (const mode of ['ask', 'edits', 'full']) {
+    const race = await ok('POST', '/v1/races', { mode, prompt: 'edit one file', cwd: repo, agents: ['mock', 'mock'] });
+    assert.equal(race.worktrees.length, mode === 'ask' ? 0 : 2);
+    assert.deepEqual(race.sessions.map((s) => s.cwd), mode === 'ask' ? [repo, repo] : race.worktrees);
+    for (const s of race.sessions) {
+      const w = await ok('GET', `/v1/sessions/${s.id}/wait?timeout_s=10`);
+      if (mode === 'ask') {
+        assert.equal(w.reason, 'permission_requested');
+        await ok('POST', `/v1/permissions/${w.pending_permissions[0].id}`, { decision: 'deny' });
+      } else assert.equal(w.reason, 'turn_completed');
+    }
+  }
+});
+
 test('a race picks the installed model for a local agent named without one', async () => {
   script = [say('It returns a greeting.')];
   const race = await ok('POST', '/v1/races', { prompt: 'race local', cwd: project, agents: ['mock', 'fake'] });
@@ -327,6 +458,89 @@ test('changes shows what is different in the folder since its last commit, new f
   const none = await ok('GET', `/v1/sessions/${plain.id}/changes`);
   assert.equal(none.git, false);
   assert.match(none.summary, /not a git repository/);
+});
+
+test('the changes patch marks omitted new files and explains the limit', async () => {
+  const repo = join(root, 'many-new-files');
+  mkdirSync(repo);
+  execFileSync('git', ['-C', repo, 'init', '-q']);
+  for (let i = 1; i <= 41; i++) {
+    writeFileSync(join(repo, `new-${String(i).padStart(2, '0')}.txt`), `new content ${i}\n`);
+  }
+  const s = await ok('POST', '/v1/sessions', { agent: 'mock', cwd: repo });
+  const result = await ok('GET', `/v1/sessions/${s.id}/changes`);
+  assert.equal(result.files.length, 41);
+  assert.equal(result.truncated, true);
+  assert.match(result.summary, /1 new file .*40/);
+  assert.match(result.patch, /new content 40/);
+  assert.doesNotMatch(result.patch, /new content 41/);
+  const cut = await ok('GET', `/v1/sessions/${s.id}/changes?max_bytes=1000`);
+  assert.match(cut.summary, /character limit/);
+});
+
+test('provider locality comes from the URL hostname, even when config sets runs', async () => {
+  const { buildAdapters } = await import('../src/agents/index.js');
+  const cases = [
+    ['http://127.0.0.1.evil.invalid/v1', 'hosted'],
+    ['http://127.0.0.1:1234/v1', 'local'],
+    ['http://127.20.0.2/v1', 'local'],
+    ['http://LOCALHOST/v1', 'local'],
+    ['http://[::1]:1234/v1', 'local'],
+    ['https://elsewhere.invalid/localhost', 'hosted'],
+    ['not a URL', 'hosted'],
+  ];
+  for (const [base_url, runs] of cases) {
+    const adapters = buildAdapters({ providers: [{ id: 'provider', base_url, runs: runs === 'local' ? 'hosted' : 'local' }] });
+    assert.equal(adapters.get('provider').runs, runs, base_url);
+    assert.equal(adapters.get('ollama').runs, 'local');
+    assert.equal(adapters.get('lmstudio').runs, 'local');
+  }
+});
+
+test('a CLI that exits 1 on its version check is unavailable', async () => {
+  const { buildAdapters, detectAgents } = await import('../src/agents/index.js');
+  const command = join(bin, 'unready');
+  writeFileSync(command, '#!/bin/sh\necho "fixture 1.2.3"\nexit 1\n', { mode: 0o755 });
+  const config = { agents: { claude: { command }, unready: { type: 'acp', command } } };
+  const allAdapters = buildAdapters(config);
+  assert.equal(await allAdapters.get('unready').detect(), null, 'configured ACP must reject the failed probe');
+  const adapters = new Map([['claude', allAdapters.get('claude')], ['unready', allAdapters.get('unready')]]);
+  const agents = await detectAgents(adapters, config, { fresh: true });
+  assert.deepEqual(agents.map(({ id, available, version }) => [id, available, version]), [
+    ['claude', false, null], ['unready', false, null],
+  ]);
+});
+
+test('an approval for a local file replacement shows removals and additions', async () => {
+  const path = 'replace.txt';
+  const file = join(project, path);
+  writeFileSync(file, 'common\nold line\n');
+  script = [toolCall('write_file', { path, content: 'common\nnew line\n' }), say('Done.')];
+  const s = await ok('POST', '/v1/sessions', { agent: 'fake', cwd: project, prompt: 'Replace the file' });
+  const waiting = await ok('GET', `/v1/sessions/${s.id}/wait?timeout_s=10`);
+  assert.equal(waiting.reason, 'permission_requested');
+  const perm = waiting.pending_permissions[0];
+  assert.match(perm.input.diff, /@@ -2,1 \+2,1 @@\n-old line\n\+new line/);
+  assert.equal(perm.input.content, 'common\nnew line\n');
+  assert.equal(readFileSync(file, 'utf8'), 'common\nold line\n');
+  await ok('POST', `/v1/permissions/${perm.id}`, { decision: 'allow' });
+  await ok('GET', `/v1/sessions/${s.id}/wait?after=${waiting.next_after}&timeout_s=10`);
+  assert.equal(readFileSync(file, 'utf8'), 'common\nnew line\n');
+});
+
+test('a large local file replacement has a bounded approval with a preview notice', async () => {
+  const path = 'replace-large.txt';
+  const file = join(project, path);
+  writeFileSync(file, 'old\n'.repeat(3000));
+  script = [toolCall('write_file', { path, content: 'new\n'.repeat(3000) }), say('Done.')];
+  const s = await ok('POST', '/v1/sessions', { agent: 'fake', cwd: project, prompt: 'Replace the large file' });
+  const waiting = await ok('GET', `/v1/sessions/${s.id}/wait?timeout_s=10`);
+  const perm = waiting.pending_permissions[0];
+  assert.equal(perm.input.path, path);
+  assert.match(perm.input.diff, /too large to preview/);
+  await ok('POST', `/v1/permissions/${perm.id}`, { decision: 'deny' });
+  await ok('GET', `/v1/sessions/${s.id}/wait?after=${waiting.next_after}&timeout_s=10`);
+  assert.equal(readFileSync(file, 'utf8'), 'old\n'.repeat(3000));
 });
 
 test('a registry agent is listed only when its command is installed and answers like a CLI', async () => {
@@ -380,4 +594,10 @@ test('after a restart, sessions are still there and a turn cut short says why', 
   assert.equal(view.last_error.code, 'host_restarted');
   assert.ok(second.hub.list({}).length >= 10);
   second.hub.shutdown();
+});
+
+test('the JSON call client directs live event feeds to HTTP', async () => {
+  const { callOp } = await import('../src/client.js');
+  const rejected = callOp('events.feed', {}, { base: 'invalid-for-test', token });
+  await assert.rejects(rejected, { code: 'stream_only' });
 });

@@ -1,0 +1,159 @@
+// Check proof references and the annotations on the public pages. The host suite runs the tests.
+import { execFileSync } from 'node:child_process';
+import { readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const repo = fileURLToPath(new URL('../', import.meta.url));
+const inline = new Set(['b', 'code', 'em', 'i', 'strong']);
+const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+
+function checkHtml(html, reference, missing) {
+  const stack = [];
+  const tokens = /<!--[\s\S]*?-->|<![^>]*>|<\/?[a-z][\w:-]*(?:"[^"]*"|'[^']*'|[^"'<>])*?>|[^<]+|</gi;
+  for (const { 0: token, index } of html.matchAll(tokens)) {
+    if (token.startsWith('<!')) continue;
+    const tag = /^<(\/?)([\w:-]+)/.exec(token);
+    if (!tag) {
+      const element = stack.at(-1);
+      if (element?.required && !element.claim && /\S/.test(token)) missing(index, token);
+      continue;
+    }
+    const [, end, name] = tag;
+    const lower = name.toLowerCase();
+    if (end) {
+      const opened = stack.findLastIndex((node) => node.name === lower);
+      if (opened >= 0) stack.length = opened;
+      continue;
+    }
+    const attr = (name) => new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(token)?.slice(1).find((v) => v !== undefined);
+    const parent = stack.at(-1);
+    const claim = attr('data-claim');
+    if (claim !== undefined) reference(claim, index);
+    const required = attr('data-claims') === 'required' || Boolean(parent?.required);
+    if (!voidTags.has(lower)) {
+      stack.push({ name: lower, required, claim: claim || (inline.has(lower) ? parent?.claim : undefined) });
+    }
+  }
+}
+
+function checkMarkdown(markdown, reference, missing) {
+  let fenced = false;
+  let offset = 0;
+  const lines = markdown.split('\n');
+  const divider = /^\s*\|(?:[ :|-]+)\|\s*$/;
+  for (const [number, line] of lines.entries()) {
+    const index = offset;
+    offset += line.length + 1;
+    if (/^\s*```/.test(line)) { fenced = !fenced; continue; }
+    if (fenced) continue;
+    const tags = [...line.matchAll(/<!--\s*claim:([^\s>]+)\s*-->/g)];
+    for (const tag of tags) reference(tag[1], index + tag.index);
+    const text = line.trim().replace(/^(?:[-*] |\d+\. )/, '').replace(/^\*\*[^*]+\*\*\.?\s*/, '');
+    if (!text || /^#/.test(text) || /^\[[^\]]+\]\([^)]+\)\.?$/.test(text)) continue;
+    if (text.startsWith('|')) {
+      if (!divider.test(text) && !divider.test(lines[number + 1] || '') && !tags.length) missing(index, text);
+      continue;
+    }
+    const parts = text.split(/<!--\s*claim:[^\s>]+\s*-->/);
+    if (parts.pop().trim()) missing(index, text);
+    for (const part of parts) {
+      const plain = part.replace(/`[^`]+`|!?\[[^\]]+\]\([^)]+\)/g, 'x');
+      if (/[.!?]\s+\p{L}/u.test(plain.trim())) missing(index, plain);
+    }
+  }
+}
+
+function testNames(root) {
+  const dir = join(root, 'packages/host/test');
+  const names = new Set();
+  for (const file of readdirSync(dir).filter((name) => name.endsWith('.test.js'))) {
+    const source = readFileSync(join(dir, file), 'utf8');
+    for (const [, , name] of source.matchAll(/^\s*test\(\s*(['"])([^\n]+?)\1\s*,/gm)) names.add(name);
+  }
+  return names;
+}
+
+export async function checkClaims(directory = repo) {
+  const root = realpathSync(directory);
+  const errors = [];
+  const warnings = [];
+  const claims = new Map();
+  const names = testNames(root);
+  const read = (file) => readFileSync(join(root, file), 'utf8');
+  function proofFile(file) {
+    const path = realpathSync(resolve(root, file));
+    if (!path.startsWith(root + sep)) throw new Error('proof path must stay in this repository');
+    return path;
+  }
+
+  const table = read('docs/CLAIMS.md').split(/^## Claims we make\s*$/m)[1]?.split(/^## /m)[0] || '';
+  for (const line of table.split('\n').filter((row) => /^\|\s*C/.test(row))) {
+    const row = /^\|\s*(C\d+)( \(internal\))?\s*\|[^|]+\|\s*(.+?)\s*\|$/.exec(line);
+    if (!row) { errors.push(`docs/CLAIMS.md: invalid claim row ${line}`); continue; }
+    const [, id, internal, proof] = row;
+    if (claims.has(id)) { errors.push(`docs/CLAIMS.md: duplicate ${id}`); continue; }
+    claims.set(id, { internal, used: false });
+
+    for (const entry of proof.split(/\s*<br>\s*/)) {
+      const test = /^`test: "([^"]+)"`$/.exec(entry);
+      const file = /^`file: ([^`]+)`\s+`has: ([^`]+)`$/.exec(entry);
+      const command = /^`cmd: ([^`]+)`$/.exec(entry);
+      try {
+        if (test) {
+          if (!names.has(test[1])) throw new Error(`no test named "${test[1]}"`);
+        } else if (file) {
+          if (!readFileSync(proofFile(file[1]), 'utf8').includes(file[2])) {
+            throw new Error(`${file[1]} lacks the literal text ${file[2]}`);
+          }
+        } else if (command) {
+          // Proof commands are deliberately read-only. Expand the allowlist when a new form is needed.
+          const check = /^node --check ([\w./-]+)$/.exec(command[1]);
+          if (!check) throw new Error(`unsupported read-only proof command: ${command[1]}`);
+          execFileSync(process.execPath, ['--check', proofFile(check[1])], { cwd: root, stdio: 'pipe', timeout: 5000 });
+        } else throw new Error(`malformed proof: ${entry}`);
+      } catch (err) {
+        errors.push(`docs/CLAIMS.md ${id}: ${err.message.split('\n')[0]}`);
+      }
+    }
+  }
+  if (!claims.size) errors.push('docs/CLAIMS.md: no claim rows found');
+
+  function scan(file, check) {
+    const source = read(file);
+    const location = (index) => `${file}:${source.slice(0, index).split('\n').length}`;
+    check(source, (id, index) => {
+      const claim = claims.get(id);
+      if (claim) claim.used = true;
+      else errors.push(`${location(index)}: unknown claim ${id}`);
+    }, (index, text) => errors.push(`${location(index)}: missing claim tag for ${text.trim().slice(0, 100)}`));
+  }
+  for (const file of ['site/index.html', 'site/404.html', 'site/demo/index.html']) scan(file, checkHtml);
+  for (const file of ['site/index.md', 'README.md']) scan(file, checkMarkdown);
+
+  const { SITE_GUIDE, siteLlmsTxt, llmsTxt, openapi } = await import(pathToFileURL(join(root, 'packages/host/src/docs.js')));
+  for (const [id] of SITE_GUIDE) {
+    const claim = claims.get(id);
+    if (claim) claim.used = true;
+    else errors.push(`SITE_GUIDE: unknown claim ${id}`);
+  }
+  for (const [file, expected] of [
+    ['site/llms.txt', siteLlmsTxt()],
+    ['site/cortex-host.llms.txt', llmsTxt()],
+    ['site/openapi.json', `${JSON.stringify(openapi(), null, 1)}\n`],
+  ]) {
+    if (read(file) !== expected) errors.push(`${file}: stale. Run node scripts/build-site.mjs`);
+  }
+  for (const [id, claim] of claims) {
+    if (!claim.internal && !claim.used) warnings.push(`docs/CLAIMS.md: ${id} is unused in public files`);
+  }
+  return { errors, warnings, count: claims.size };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const { errors, warnings, count } = await checkClaims();
+  for (const warning of warnings) console.warn(`warning: ${warning}`);
+  for (const error of errors) console.error(error);
+  if (errors.length) process.exitCode = 1;
+  else console.log(`claims: ${count} rows checked, ${warnings.length} warning(s)`);
+}

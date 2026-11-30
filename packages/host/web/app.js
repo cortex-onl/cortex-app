@@ -16,8 +16,8 @@ function h(tag, attrs, ...kids) {
 
 // ---- state -------------------------------------------------------------------------------------
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
-const state = { token: store.get('cortex.token') || '', info: null, agents: [], sessions: [], permissions: [], online: true, timeline: null };
-if (location.hash.startsWith('#token=')) {
+const state = { token: window.CORTEX_DEMO ? 'recording' : store.get('cortex.token') || '', info: null, agents: [], sessions: [], permissions: [], online: true, timeline: null };
+if (!window.CORTEX_DEMO && location.hash.startsWith('#token=')) {
   state.token = decodeURIComponent(location.hash.slice(7)); store.set('cortex.token', state.token);
   history.replaceState(null, '', location.pathname);
 }
@@ -110,10 +110,16 @@ function permBody(p) {
   const path = i && (i.file_path || i.path || i.notebook_path);
   if (i && p.kind === 'edit' && path) {
     const body = [];
-    if (typeof i.old_string === 'string') body.push(...lines(i.old_string, '-', 'del'));
-    if (typeof i.new_string === 'string') body.push(...lines(i.new_string, '+', 'add'));
-    if (typeof i.content === 'string') body.push(...lines(i.content, '+', 'add'));
-    if (Array.isArray(i.edits)) i.edits.forEach((e) => { body.push(...lines(e.old_string ?? '', '-', 'del', 6), ...lines(e.new_string ?? '', '+', 'add', 6)); });
+    if (typeof i.diff === 'string') {
+      body.push(...i.diff.split('\n').map((line) => h('span', {
+        class: line.startsWith('-') ? 'del' : line.startsWith('+') ? 'add' : 'more',
+      }, `${line}\n`)));
+    } else {
+      if (typeof i.old_string === 'string') body.push(...lines(i.old_string, '-', 'del'));
+      if (typeof i.new_string === 'string') body.push(...lines(i.new_string, '+', 'add'));
+      if (typeof i.content === 'string') body.push(...lines(i.content, '+', 'add'));
+      if (Array.isArray(i.edits)) i.edits.forEach((e) => { body.push(...lines(e.old_string ?? '', '-', 'del', 6), ...lines(e.new_string ?? '', '+', 'add', 6)); });
+    }
     const rel = p.cwd && path.startsWith(`${p.cwd}/`) ? path.slice(p.cwd.length + 1) : path;
     return [rel === p.title.replace(/^[^:]+: /, '') ? null : h('p', { class: 'path' }, rel), body.length ? h('pre', { class: 'diff' }, body) : null];
   }
@@ -193,7 +199,7 @@ function renderSide() {
   document.title = state.permissions.length ? `(${state.permissions.length}) Cortex` : 'Cortex';
   side.replaceChildren(
     h('header', { class: 'bar' },
-      h('h1', null, 'Cortex', h('span', { class: 'sub' }, state.online ? `${state.info?.machine || 'this host'} · ${state.info?.agents_ready?.length || 0} agents ready` : 'Reconnecting to the host…')),
+      h('h1', null, 'Cortex', h('span', { class: 'sub' }, state.online ? `${state.info?.machine || 'this host'} · ${state.info?.agents_ready?.length || 0} agents detected` : 'Reconnecting to the host…')),
       h('button', { class: 'btn quiet', 'aria-label': 'Switch between light and dark', onclick: () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; store.set('cortex.theme', t); } }, 'Theme'),
       'Notification' in window && Notification.permission === 'default' && !window.CORTEX_DEMO ? h('button', { class: 'btn quiet', title: 'Tell me when an agent needs an answer and this tab is hidden', onclick: () => Notification.requestPermission().then(renderSide) }, 'Alerts') : null,
       h('button', { class: 'btn primary', title: 'New session (n)', onclick: () => { location.hash = '#/new'; } }, 'New')),
@@ -244,7 +250,7 @@ function renderSession(id) {
         h('p', { class: 'asked' }, c.summary),
         c.files.length && h('ul', { class: 'files' }, c.files.map((f) => h('li', null, h('code', null, f.path), h('span', null, f.added == null ? f.change : `${f.change} · +${f.added} −${f.removed}`)))),
         c.patch && h('pre', { class: 'diff' }, lines),
-        c.truncated && h('p', { class: 'note' }, 'The patch is longer than this. Run `git diff` in the folder for the rest.'),
+        c.truncated && h('p', { class: 'note' }, 'The patch is incomplete. Check the listed files in the project folder.'),
       ].filter(Boolean));
     } catch (e) { review.replaceChildren(); toast(e); }
   });
@@ -264,8 +270,9 @@ function renderSession(id) {
 function renderNew() {
   const recent = [...new Set(state.sessions.map((s) => s.cwd))].slice(0, 12);
   const ready = state.agents.filter((a) => a.runs !== 'test' || a.available);
-  const pick = (a, type) => h('label', { class: 'pick' }, h('input', { type, name: 'agent', value: a.id, disabled: !a.available }), h('b', null, a.label), h('span', null, a.available ? (a.runs === 'local' ? 'Stays on this machine' : a.runs === 'test' ? 'Scripted test agent' : `Your ${a.vendor} login`) : 'Not installed here'));
-  const modes = [['ask', 'Ask', 'Every edit and command waits for you.'], ['edits', 'Edits', 'File edits go ahead. Commands wait for you.'], ['full', 'Full', 'Nothing waits for you.']];
+  const agentNotes = { local: 'Local option', hosted: 'Configured model server', test: 'Scripted test agent' };
+  const pick = (a, type) => h('label', { class: 'pick' }, h('input', { type, name: 'agent', value: a.id, disabled: !a.available }), h('b', null, a.label), h('span', null, a.available ? (agentNotes[a.runs] || 'Uses the agent’s own login') : 'Unavailable on this host'));
+  const modes = [['ask', 'Ask', 'The local tool loop asks about edits and commands. Other agents ask as needed. Codex uses its sandbox.'], ['edits', 'Edits', 'The host allows edit requests. Codex may write in the workspace.'], ['full', 'Full', 'The host skips approvals. Codex runs without its sandbox.']];
   const modeHelp = h('p', { class: 'note' }, modes[0][2]);
   const modeSel = h('select', { name: 'mode', 'aria-label': 'Approval mode', onchange: (e) => { modeHelp.textContent = modes.find((m) => m[0] === e.target.value)[2]; } }, modes.map((m) => h('option', { value: m[0] }, m[1])));
   const model = h('select', { name: 'model' }, h('option', { value: '' }, 'Agent default'));
@@ -295,7 +302,7 @@ function renderNew() {
     h('label', null, 'Task', h('textarea', { name: 'prompt', required: true, autofocus: true, placeholder: 'What should the agent do?' })),
     h('div', { class: 'label' }, 'Agent'), agentsBox,
     h('label', { class: 'check' }, raceBox, h('span', null, 'Send the same task to several agents and compare the answers')),
-    h('label', null, 'Folder on this machine', h('input', { type: 'text', name: 'cwd', required: true, placeholder: '/Users/you/project', list: 'recent', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', value: recent[0] || '' }), h('datalist', { id: 'recent' }, recent.map((d) => h('option', { value: d })))),
+    h('label', null, 'Folder on this machine', h('input', { type: 'text', name: 'cwd', required: true, placeholder: '/path/to/project', list: 'recent', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', value: recent[0] || '' }), h('datalist', { id: 'recent' }, recent.map((d) => h('option', { value: d })))),
     h('div', { class: 'pair' }, h('label', null, 'Model', model), h('label', null, 'Approvals', modeSel)), modeHelp,
     h('div', { class: 'submit' }, h('button', { class: 'btn primary', type: 'submit' }, 'Start')));
   main.replaceChildren(

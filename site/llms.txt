@@ -1,50 +1,15 @@
 # Cortex
 
-> Cortex is an open-source host for coding agents. A person starts one small program, cortex-host, on the machine where their code lives. It starts the coding agents already installed there (Claude Code, Codex, Grok Build, Cursor Agent, Gemini CLI, OpenCode, and others that speak the Agent Client Protocol) under the login already on that machine, and it runs local models (Ollama, LM Studio, any OpenAI-compatible server) with no account. A browser app and an iPhone app show the same sessions, and an agent can drive the same host over HTTP, MCP or the command line.
+> Cortex runs coding agents on the machine where your code lives.
 
-This file is for an agent that was asked about Cortex or sent to this site.
+> A browser tab and an iPhone app can follow the same host.
 
-## Status, read this first
+Cortex is unreleased. There is no public install or clone command. If you already have the source, start with its README.
 
-- Cortex is built and tested. It is not released. The source is not public yet.
-- There is no package to install and no repository to clone today. Do not guess an install command, a package name or a repository address, and do not tell a person that one exists.
-- If a person already has the source on their machine, the README in that folder has a block they can paste to you. Follow that block.
-- The address `https://www.cortex.onl/demo/` is a recording replayed in a browser. It is not a host. You cannot start a session there.
+The [replay](/demo/) plays a recorded session. No agent runs and nothing is sent. If you press Deny the replay stops. That branch is not in the recording.
 
-## If a person gives you a running cortex-host
+Read the running host’s /llms.txt for its operations. The site publishes a [copy of the host guide](/cortex-host.llms.txt) and [OpenAPI document](/openapi.json) generated from the same operations list.
 
-Read the host's own guide at `http://127.0.0.1:7717/llms.txt` (the person may give you another address). The same text is published here as [/cortex-host.llms.txt](https://www.cortex.onl/cortex-host.llms.txt), and every operation is described in [/openapi.json](https://www.cortex.onl/openapi.json). Both are generated from the code.
+Use HTTP for live event feeds. MCP and cortex-host call expose the request-and-reply operations.
 
-The loop is five calls:
-
-1. `agents.list` to see which agents and local models are ready.
-2. `sessions.create` with `agent`, `cwd` and `prompt`.
-3. `sessions.wait` until the turn ends or an approval is pending.
-4. `permissions.decide` with the person's answer, when one is pending.
-5. `sessions.changes` to read the patch before you report that the work is done.
-
-## Rules for agents
-
-- The person decides approvals. Do not allow an action unless the person told you to allow that action or that kind of action.
-- Start sessions in mode `ask` unless the person asked for `edits` or `full`.
-- Use an agent the person named. If they named none, list the ready ones and ask.
-- Say whether the agent you are starting keeps the work on the machine (a local model) or sends it to a vendor under the person's own account (a frontier agent).
-- Ask the person for the host token. Do not look for it yourself, and do not show it to anyone else.
-- Do not change the address the host listens on.
-
-## What is true of the host
-
-- It listens on 127.0.0.1 unless the person starts it on another address.
-- It has no telemetry, no analytics and no update check.
-- It never reads, stores or forwards a vendor credential, and it never starts a sign-in flow.
-- A command run by its built-in local agent is not sandboxed. In `ask` and `edits` each command waits for the person.
-
-## What does not exist yet
-
-Notifications while the phone sleeps, an App Store listing, an Android app, a desktop app, and a one-command install.
-
-## Pages
-
-- [This site as Markdown](https://www.cortex.onl/index.md)
-- [The host's guide for agents](https://www.cortex.onl/cortex-host.llms.txt)
-- [OpenAPI document](https://www.cortex.onl/openapi.json)
+[Main page](/) · [Markdown](/index.md)

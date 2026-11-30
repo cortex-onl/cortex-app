@@ -1,6 +1,6 @@
 // The HTTP server: JSON for calls, text/event-stream for live events, and the static web client.
 import { createServer } from 'node:http';
-import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync, chmodSync, writeFileSync } from 'node:fs';
 import { join, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -20,8 +20,12 @@ const SECURITY = {
 
 function loadToken(home) {
   const file = join(home, 'token');
-  if (existsSync(file)) return readFileSync(file, 'utf8').trim();
   mkdirSync(home, { recursive: true, mode: 0o700 });
+  chmodSync(home, 0o700);
+  if (existsSync(file)) {
+    chmodSync(file, 0o600);
+    return readFileSync(file, 'utf8').trim();
+  }
   const token = randomBytes(24).toString('base64url');
   writeFileSync(file, token + '\n', { mode: 0o600 });
   return token;
@@ -46,7 +50,10 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
 
   const json = (res, status, body) => { const text = JSON.stringify(body); res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...SECURITY }); res.end(text); };
   const fail = (res, err) => {
-    if (err instanceof ApiError) return json(res, err.status, err.toJSON());
+    if (err instanceof ApiError) {
+      if (err.status === 413) res.setHeader('connection', 'close');
+      return json(res, err.status, err.toJSON());
+    }
     json(res, 500, { error: { code: 'host_error', message: String(err?.message || err), fix: 'This is a fault in cortex-host. The same call may work again; if not, restart the host.' } });
   };
 
@@ -58,15 +65,37 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
 
   function readBody(req) {
     return new Promise((resolve, reject) => {
-      let size = 0; const chunks = [];
-      req.on('data', (c) => { size += c.length; if (size > 2_000_000) { reject(new ApiError(413, 'body_too_large', 'The request body is larger than 2 MB.', 'Send a shorter message, or put large content in a file the agent can read.')); req.destroy(); } else chunks.push(c); });
+      const limit = 2_000_000;
+      // An oversized body up to this size is read through and dropped, so the refusal is sent after the
+      // upload ends and the client is not reset mid-write. Past it the host refuses at once and closes.
+      const drainLimit = 32_000_000;
+      let size = 0;
+      const chunks = [];
+      const oversized = () => new ApiError(413, 'body_too_large', 'The request body is larger than 2 MB.', 'Send a shorter message, or put large content in a file the agent can read.');
+      req.on('error', reject);
+      if (Number(req.headers['content-length']) > drainLimit) {
+        reject(oversized());
+        return;
+      }
+      req.on('data', function append(chunk) {
+        size += chunk.length;
+        if (size <= limit) {
+          chunks.push(chunk);
+          return;
+        }
+        chunks.length = 0;
+        if (size > drainLimit) {
+          req.off('data', append);
+          reject(oversized());
+        }
+      });
       req.on('end', () => {
+        if (size > limit) return reject(oversized());
         const text = Buffer.concat(chunks).toString('utf8').trim();
         if (!text) return resolve({});
         try { const v = JSON.parse(text); if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not an object'); resolve(v); }
         catch { reject(new ApiError(400, 'bad_json', 'The request body is not a JSON object.', 'Send one JSON object with the header content-type: application/json.')); }
       });
-      req.on('error', reject);
     });
   }
 

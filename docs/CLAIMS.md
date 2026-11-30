@@ -1,46 +1,65 @@
 # Claims
 
-Every sentence this project says in public has to be true of the code. This page lists each claim and the proof. If a proof stops passing, the sentence goes or is changed to say exactly what the code does.
+Run `node scripts/check-claims.mjs` to check references and regenerate the published files with `node scripts/build-site.mjs`. Run the host suite to execute the tests named here. The check verifies that a named test exists. The test run establishes whether it passes.
 
-Run the host suite with `npm test`. Test names below are from `packages/host/test/host.test.js`.
+In HTML, `data-claim` annotates a sentence or a group of sentences with the same proof. The claim-bearing sections carry `data-claims="required"`. In Markdown, `<!-- claim:C1 -->` follows each claim sentence. In tables the row may share a claim between its cells. Headings, link labels and example code blocks provide navigation or instructions.
+
+The site’s short `llms.txt` is generated from the annotated `SITE_GUIDE` in `packages/host/src/docs.js`. IDs are checked there and left out of the published file. The full host guide and OpenAPI document are generated from the same sources as the live host and checked byte for byte. The operation summaries and field descriptions use the definitions and handlers in `ops.js`, with the narrower behavior indexed below. The replay page and screenshots describe the saved recording separately from live host behavior.
 
 ## Claims we make
 
-| Claim | Proof |
-|---|---|
-| The host listens on 127.0.0.1 unless you pass `--listen` | `packages/host/src/cli.js`, the `serve` command: `flags.listen \|\| '127.0.0.1'` |
-| Every `/v1` call needs the token, and the token file is readable by your user only | Test "the token file is private and every /v1 call needs it" |
-| A request under another host name is refused | Test "a request under another host name is refused (DNS rebinding)" |
-| The host has no telemetry, no analytics and no update check | `grep -rn "fetch(\|http.request\|https.request\|net.connect" packages/host/src` shows requests to configured model servers and, in `client.js`, from the CLI to the host itself. Nothing else |
-| The host has no dependencies | `packages/host/package.json` has no `dependencies` field |
-| Cortex never reads, stores or forwards a vendor credential, and never starts a sign-in flow | No adapter in `packages/host/src/agents/` opens a credential file or passes a token. Each starts the vendor's program and reads its output. When an Agent Client Protocol agent says it is not signed in, `acp.js` may ask that agent to use a credential the agent already holds (the protocol's `authenticate` call with a cached, token or key method name). It sends a method name and nothing else, and skips every interactive method |
-| In `ask`, every edit and command waits for the person | Tests "in ask mode an edit waits for the person; allow lets it through" and "a local model asking to run a command waits for the person" |
-| Deny reaches the agent | Test "deny reaches the agent as a refusal" |
-| `full` records what went ahead unasked | Test "full mode never waits, and says so in the log" |
-| A local model runs with no account | Test "a local model reads a file through the built-in tools, with no account anywhere" |
-| The local agent's file tools refuse paths outside the session folder | Test "the local tools cannot read outside the project folder" |
-| An agent can wait instead of polling | Test "a session runs a turn; an agent can wait for the end and read the answer" |
-| Every refusal says how to fix it | Test "every refusal names the field and says how to fix it" |
-| Documents cannot drift from the routes | Test "llms.txt, openapi.json and MCP are generated from the one operations list" |
-| Sessions survive a restart | Test "after a restart, sessions are still there and a turn cut short says why" |
-| The changes view shows new files too | Test "changes shows what is different in the folder since its last commit, new files included" |
-| A registry agent is listed only when installed | Test "a registry agent is listed only when its command is installed and answers like a CLI" |
-| The screenshots are real sessions | Taken with `scripts/shots.mjs` and the simulator against a host running Claude Code, Codex and Ollama in `/private/tmp/cx-demo/greeter` |
+| ID | Claim | Proof |
+|---|---|---|
+| C1 | The host starts supported CLIs and runs a tool loop against model servers | `file: packages/host/src/agents/index.js` `has: add(claude); add(codex);` <br> `file: packages/host/src/agents/claude.js` `has: '--output-format', 'stream-json'` <br> `file: packages/host/src/agents/codex.js` `has: args.push('--json'` <br> `test: "a local model reads a file through the built-in tools, with no account anywhere"` |
+| C2 | The browser and iPhone clients can follow and answer requests on the same host | `file: packages/host/web/app.js` `has: /v1/sessions/` <br> `file: apps/ios/Cortex/AppModel.swift` `has: /v1/sessions/` <br> `file: apps/ios/Cortex/Views/Parts.swift` `has: struct ApprovalCard: View` |
+| C3 | Local edit and command approvals follow mode and tool allowance. Claude Code and ACP ask when their program requests permission | `test: "a local model asking to run a command waits for the person"` <br> `test: "allowing the local command tool for the session skips its next approval"` <br> `test: "in ask mode an edit waits for the person; allow lets it through"` <br> `test: "full mode never waits, and says so in the log"` <br> `file: packages/host/src/hub.js` `has: session.allow_tools.includes(req.tool)` <br> `file: packages/host/src/agents/claude.js` `has: msg.request?.subtype === 'can_use_tool'` <br> `file: packages/host/src/agents/acp.js` `has: session/request_permission` |
+| C4 | Codex uses its own sandbox per mode, without asking through the host | `file: packages/host/src/agents/codex.js` `has: ask: 'read-only', edits: 'workspace-write', full: 'danger-full-access'` |
+| C5 | Allow plays saved replay events. Deny stops at a simulated refusal. No agent runs or receives input in the replay | `test: "denying a replay stops at the simulated refusal without contacting an agent"` <br> `file: site/demo/demo.js` `has: await new Promise((ok) => setTimeout` <br> `file: site/demo/recording.js` `has: greet.js` |
+| C6 | The clients can show a requested command or a text diff. A local replacement uses bounded before-and-after data | `test: "an approval for a local file replacement shows removals and additions"` <br> `test: "a large local file replacement has a bounded approval with a preview notice"` <br> `file: packages/host/web/app.js` `has: typeof i.diff === 'string'` <br> `file: apps/ios/Cortex/Views/Parts.swift` `has: input["diff"]?.string` |
+| C7 | Git changes include new files. The bounded patch is marked and explained when incomplete | `test: "changes shows what is different in the folder since its last commit, new files included"` <br> `test: "the changes patch marks omitted new files and explains the limit"` <br> `file: packages/host/src/ops.js` `has: 'sessions.changes': async` |
+| C8 | A race shares the prompt. Ask racers share the original folder. Edits and full use separate git worktrees | `test: "a race gives the same task to several agents and reports when all are done"` <br> `test: "ask racers share the folder while edits and full use separate worktrees"` <br> `file: packages/host/src/hub.js` `has: if (isGit && mode !== 'ask')` <br> `file: packages/host/src/hub.js` `has: 'worktree', 'add'` |
+| C9 | In the recorded race, Claude Code and Codex returned Hello undefined, and Ollama omitted undefined | `file: site/demo/recording.js` `has: Hello undefined` <br> `file: site/demo/recording.js` `has: "agent": "ollama"` <br> `file: site/demo/recording.js` `has: followed by a space) when called with no argument` |
+| C10 | The built-in model loop speaks OpenAI-compatible chat completions. The replay includes Ollama and Codex can be pointed at Ollama | `file: packages/host/src/agents/local.js` `has: OpenAI-compatible chat completions` <br> `file: packages/host/src/agents/codex.js` `has: ['--oss', '--local-provider', 'ollama']` <br> `file: site/demo/recording.js` `has: "agent": "ollama"` <br> `test: "a local model reads a file through the built-in tools, with no account anywhere"` |
+| C11 | The recording includes completed Claude Code and Codex turns and a Claude Code approval | `file: site/demo/recording.js` `has: "agent": "claude"` <br> `file: site/demo/recording.js` `has: "agent": "codex"` <br> `file: site/demo/recording.js` `has: "type": "turn.completed"` <br> `file: site/demo/recording.js` `has: "type": "permission.requested"` |
+| C12 | ACP adapters are included for OpenCode, Grok Build, Cursor Agent and Gemini CLI | `file: packages/host/src/agents/acp.js` `has: id: 'opencode'` <br> `file: packages/host/src/agents/acp.js` `has: id: 'grok'` <br> `file: packages/host/src/agents/acp.js` `has: id: 'cursor'` <br> `file: packages/host/src/agents/acp.js` `has: id: 'gemini'` |
+| C13 | Thirteen registry adapters are included. Their entries are listed only when their command passes detection | `file: packages/host/src/agents/acp.js` `has: ACP_REGISTRY_AGENTS = [` <br> `test: "a registry agent is listed only when its command is installed and answers like a CLI"` |
+| C14 | HTTP supports requests and live feeds. MCP and CLI call expose request-and-reply operations | `test: "the event stream replays from a sequence number and then stays open"` <br> `test: "the MCP server lists one tool per operation and can call the host"` <br> `test: "the JSON call client directs live event feeds to HTTP"` |
+| C15 | The repo includes the SwiftUI client, its iOS 17 target and a test scheme | `file: apps/ios/Cortex/CortexApp.swift` `has: import SwiftUI` <br> `file: apps/ios/project.yml` `has: iOS: "17.0"` <br> `file: apps/ios/project.yml` `has: CortexTests: [test]` |
+| C16 | The iPhone client handles alerts while active and reconnects on return to the foreground | `file: apps/ios/Cortex/CortexApp.swift` `has: .onChange(of: scenePhase)` <br> `file: apps/ios/Cortex/AppModel.swift` `has: UINotificationFeedbackGenerator` |
+| C17 | Source checkout is the current distribution. The coded clients are browser and iPhone | `file: package.json` `has: "private": true` <br> `file: apps/ios/project.yml` `has: platform: iOS` <br> `file: packages/host/src/server.js` `has: serveStatic(res, pathname)` |
+| C18 | Host routes, guide, OpenAPI and MCP use OPS. The site publishes the generated guide and OpenAPI | `test: "llms.txt, openapi.json and MCP are generated from the one operations list"` <br> `test: "the MCP server lists one tool per operation and can call the host"` <br> `file: scripts/build-site.mjs` `has: writeFileSync(at('site/cortex-host.llms.txt'), llmsTxt());` |
+| C19 | A CLI must pass its version probe. Model endpoints list models. Detection does not test account access | `test: "a CLI that exits 1 on its version check is unavailable"` <br> `file: packages/host/src/agents/proc.js` `has: args = ['--version']` <br> `file: packages/host/src/agents/acp.js` `has: agent_not_signed_in` <br> `file: packages/host/src/agents/local.js` `has: return models.length ?` |
+| C20 | Creating a session selects an adapter and folder, and can start a turn | `test: "a session runs a turn; an agent can wait for the end and read the answer"` <br> `file: packages/host/src/hub.js` `has: if (input.prompt) this.prompt(session.id, input.prompt);` |
+| C21 | Wait can return a turn result or approval and expose a cursor for the next wait | `test: "a session runs a turn; an agent can wait for the end and read the answer"` <br> `test: "in ask mode an edit waits for the person; allow lets it through"` |
+| C22 | The clients submit a plain decision. HTTP and CLI accept a denial note that Claude Code and the built-in model loop use | `test: "deny reaches the agent as a refusal"` <br> `file: packages/host/web/app.js` `has: { decision }` <br> `file: apps/ios/Cortex/Views/Parts.swift` `has: decide("deny")` <br> `file: packages/host/src/cli.js` `has: note: flags.note` <br> `file: packages/host/src/agents/claude.js` `has: answer.note` <br> `file: packages/host/src/agents/local.js` `has: answer.note` |
+| C23 | API refusals carry code, message and fix. Large POST bodies get a JSON 413 | `test: "every refusal names the field and says how to fix it"` <br> `test: "an oversized POST receives a 413 JSON refusal before the connection closes"` |
+| C24 | The host listens on loopback by default and supports another listen address | `file: packages/host/src/cli.js` `has: const listen = flags.listen` <br> `file: packages/host/src/server.js` `has: listen = '127.0.0.1'` |
+| C25 | Every /v1 call needs a token. The host enforces mode 0600 on the token file | `test: "the token file is private and every /v1 call needs it"` <br> `test: "starting the host repairs permissions on an existing token and its folder"` |
+| C26 | The daemon has no telemetry, analytics or update check. Its outbound requests are model discovery and completions to configured or built-in addresses | `test: "a local model reads a file through the built-in tools, with no account anywhere"` <br> `test: "provider locality comes from the URL hostname, even when config sets runs"` <br> `test: "model discovery does not follow a redirect away from its configured endpoint"` <br> `file: packages/host/src/agents/local.js` `has: messages: this.messages, tools: TOOLS` <br> `file: packages/host/src/agents/local.js` `has: the folder ${session.cwd}` <br> `file: packages/host/src/agents/codex.js` `has: http://127.0.0.1:11434/api/tags` |
+| C27 | CLI adapters launch the program with inherited and configured environment. The program handles sign-in and its own requests | `file: packages/host/src/agents/proc.js` `has: env: { ...process.env, ...env }` <br> `file: packages/host/src/agents/acp.js` `has: this.request('authenticate', { methodId: method.id })` |
+| C28 | The built-in loop uses a configured environment variable for the model-server Bearer header. The header is separate from session history | `test: "the model API key goes in request headers and stays out of session files"` <br> `file: packages/host/src/agents/local.js` `has: process.env[this.def.api_key_env]` <br> `file: packages/host/src/agents/local.js` `has: process.env[def.api_key_env]` <br> `file: packages/host/src/agents/local.js` `has: redirect: 'error'` <br> `file: packages/host/src/agents/local.js` `has: 'local-history.json', this.messages` |
+| C29 | Session logs are text and the host-home location can be overridden | `test: "a session runs a turn; an agent can wait for the end and read the answer"` <br> `file: packages/host/src/client.js` `has: process.env.CORTEX_HOST_HOME` <br> `file: packages/host/src/store.js` `has: 'session.json'` |
+| C30 | Built-in local commands run in a shell in the project folder without a sandbox | `file: packages/host/src/agents/local.js` `has: this.exec('/bin/sh', ['-c', command]` |
+| C31 | Site assets load from the same site. The replay stores its theme and marker and handles its input locally | `test: "the replay keeps its marker when a link contains a token fragment"` <br> `test: "denying a replay stops at the simulated refusal without contacting an agent"` <br> `file: site/_headers` `has: default-src 'self'` <br> `file: site/site.js` `has: localStorage.setItem('cortex.theme', next)` <br> `file: site/demo/demo.js` `has: localStorage.setItem('cortex.token', 'recording')` |
+| C32 | MIT license | `file: LICENSE` `has: MIT License` |
+| C33 | Node 22 minimum with no runtime dependencies | `file: packages/host/package.json` `has: "node": ">=22"` <br> `file: packages/host/package.json` `has: "files": ["src", "web", "LICENSE", "README.md"]` |
+| C34 | The host serves the browser client as static files | `file: packages/host/src/server.js` `has: serveStatic(res, pathname)` <br> `file: packages/host/web/index.html` `has: src="/app.js"` |
+| C35 | Sessions start, produce events, can be stopped and continued, and keep their log after close or restart | `test: "a session runs a turn; an agent can wait for the end and read the answer"` <br> `test: "a running turn can be stopped, and a second message has to wait its turn"` <br> `test: "a closed session refuses new messages and keeps its log"` <br> `test: "after a restart, sessions are still there and a turn cut short says why"` |
+| C36 | The iOS client supports pairing and deep links, stores the token in Keychain and connects to the chosen host address | `file: apps/ios/Cortex/AppModel.swift` `has: link.pathComponents` <br> `file: apps/ios/Cortex/HostClient.swift` `has: SecItemAdd` <br> `file: packages/host/src/cli.js` `has: --allow-host` |
+| C37 | The host validates Host names and the bearer token before dispatching operations | `test: "a request under another host name is refused (DNS rebinding)"` <br> `test: "the token file is private and every /v1 call needs it"` |
+| C38 | The screenshots show demo sessions | `file: scripts/shots.mjs` `has: Page.captureScreenshot` <br> `file: site/demo/recording.js` `has: /private/tmp/cx-demo/greeter` |
+| C39 | The host config can name an ACP command and arguments | `file: packages/host/src/agents/index.js` `has: def.type === 'acp' && def.command` <br> `file: packages/host/src/server.js` `has: 'config.json'` |
+| C40 | The CLI prints the browser address with a token fragment | `file: packages/host/src/cli.js` `has: #token=${readToken()}` <br> `cmd: node --check packages/host/src/cli.js` |
+| C41 | The built-in loop checks resolved file paths and refuses paths outside the folder, including dangling links | `test: "the local tools cannot read outside the project folder"` <br> `test: "the local tools cannot write through a link that leads outside, even to a file that does not exist yet"` |
+| C42 (internal) | Operation shapes and fields in the full guides use OPS. Stored events carry seq, ts, type and data. Streaming deltas are ephemeral | `file: packages/host/src/ops.js` `has: export const OPS` <br> `file: packages/host/src/docs.js` `has: for (const op of OPS)` <br> `test: "a session runs a turn; an agent can wait for the end and read the answer"` |
 
 ## Limits we state
 
-| Limit | Where it is stated |
-|---|---|
-| A command run by the built-in local agent is not sandboxed | README, "What the host does with your data" |
-| Codex approvals are by sandbox, not action by action | README, "Approval modes" |
-| Grok Build, Cursor Agent and Gemini CLI have not completed a turn on our machine | README, "Agents" |
-| Thirteen registry agents have not been run by us | README, "Agents"; `support: "registry"` in `agents.list` |
-| No notifications while the phone sleeps; the app is not in the App Store | README, "The iPhone app" |
-| An agent you start sends your work to its vendor under your account | README and `/llms.txt` |
+- The built-in model loop runs shell commands without a sandbox (C30).
+- Codex uses a sandbox for the mode (C4).
+- CLI detection does not verify sign-in or account access (C19).
+- The site’s recorded turns are the ones present in the recording (C5, C9, C10, C11).
+- The replay’s Deny branch is simulated (C5).
+- iOS source and tests are included. There is no background push service in this checkout (C15, C16).
 
-## Claims we do not make
-
-- That Cortex is better than any named product in every way. See `docs/SUPERIORITY.md` for the rows where it is behind.
-- That a vendor permits any particular use of its program or plan. Each vendor's terms govern its own program, and the person running it is the one bound by them.
-- Anything about speed, cost savings, or the quality of an agent's work.
-- That the host is safe to expose to a network you do not control.
+The publish guard scans text and lists PNGs to review by eye. See [the scorecard](SUPERIORITY.md) for the comparison and its date.

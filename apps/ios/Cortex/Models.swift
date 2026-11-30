@@ -82,11 +82,12 @@ struct Agent: Codable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey { case id, label, vendor, runs, available, version, models; case needsModel = "needs_model" }
 
     var note: String {
-        if !available { return "Not installed on the host" }
+        if !available { return "Unavailable on this host" }
         switch runs {
-        case "local": return "Stays on your machine"
+        case "local": return "Local option"
+        case "hosted": return "Configured model server"
         case "test": return "Scripted test agent"
-        default: return "Your \(vendor ?? label) login"
+        default: return "Uses the agent’s own login"
         }
     }
 }

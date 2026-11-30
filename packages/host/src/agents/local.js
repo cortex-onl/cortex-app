@@ -1,7 +1,7 @@
-// A complete agent that needs no account: a tool loop against any OpenAI-compatible server
+// A built-in agent for a model server: a tool loop against an OpenAI-compatible endpoint
 // (Ollama, LM Studio, llama.cpp, MLX, or a hosted endpoint named in the config). Because the
 // loop is ours, every edit and every command passes through the host's approval rules.
-import { readFileSync, writeFileSync, readdirSync, statSync, lstatSync, realpathSync, mkdirSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync, readFileSync, writeFileSync, readdirSync, statSync, lstatSync, realpathSync, mkdirSync } from 'node:fs';
 import { resolve, relative, isAbsolute, dirname, basename, join, sep } from 'node:path';
 import { spawn } from 'node:child_process';
 import { clip } from '../util.js';
@@ -20,6 +20,53 @@ const TOOLS = [
   fn('run_command', 'Run a shell command in the project folder and return its output. The person may be asked to approve.', { command: { type: 'string' } }, ['command']),
 ];
 const KIND = { read_file: 'read', list_dir: 'read', search: 'read', write_file: 'edit', run_command: 'execute' };
+
+// Leave room under the hub's 8,000-character limit, including JSON escaping and the path.
+const APPROVAL_INPUT_LIMIT = 8000;
+const PREVIEW_BYTES = 6000;
+const PREVIEW_LINES = 120;
+const TOO_LARGE = 'This change is too large to preview.';
+const NON_TEXT = 'A text diff is unavailable for this file.';
+
+function fileBefore(path) {
+  let fd;
+  try { fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK); }
+  catch (err) { if (err.code === 'ENOENT') return ''; throw err; }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return null;
+    if (stat.size > PREVIEW_BYTES) return undefined;
+    const bytes = Buffer.alloc(PREVIEW_BYTES + 1);
+    const count = readSync(fd, bytes);
+    if (count > PREVIEW_BYTES) return undefined;
+    try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, count)); }
+    catch { return null; }
+  } finally { closeSync(fd); }
+}
+
+function replacementDiff(path, before, after) {
+  if (before === null || before?.includes('\0') || after.includes('\0')) return NON_TEXT;
+  if (before === undefined || Buffer.byteLength(after) > PREVIEW_BYTES) return TOO_LARGE;
+  if (before === after) return 'No text changes.';
+  const lines = (text) => text.match(/[^\n]*\n|[^\n]+$/g) || [];
+  const oldLines = lines(before);
+  const newLines = lines(after);
+  let start = 0;
+  while (start < oldLines.length && oldLines[start] === newLines[start]) start++;
+  let oldEnd = oldLines.length;
+  let newEnd = newLines.length;
+  while (oldEnd > start && newEnd > start && oldLines[oldEnd - 1] === newLines[newEnd - 1]) {
+    oldEnd--; newEnd--;
+  }
+  const removed = oldEnd - start;
+  const added = newEnd - start;
+  if (removed + added > PREVIEW_LINES) return TOO_LARGE;
+  const range = (count) => `${count ? start + 1 : start},${count}`;
+  const side = (sign, changed) => changed.map((line) => sign + (line.endsWith('\n') ? line.slice(0, -1) : line + '\n\\ No newline at end of file'));
+  const diff = [`@@ -${range(removed)} +${range(added)} @@`,
+    ...side('-', oldLines.slice(start, oldEnd)), ...side('+', newLines.slice(start, newEnd))].join('\n');
+  return JSON.stringify({ path, diff }).length <= APPROVAL_INPUT_LIMIT ? diff : TOO_LARGE;
+}
 
 class LocalRun {
   constructor(def, session, io, cfg) {
@@ -81,7 +128,7 @@ class LocalRun {
     let res;
     try {
       res = await fetch(`${this.def.base_url}/chat/completions`, {
-        method: 'POST', headers, signal: this.abort.signal,
+        method: 'POST', headers, signal: this.abort.signal, redirect: 'error',
         body: JSON.stringify({ model, messages: this.messages, tools: TOOLS, stream: true, stream_options: { include_usage: true } }),
       });
     } catch (err) {
@@ -137,7 +184,20 @@ class LocalRun {
     let output, status = 'completed';
     try {
       if (kind !== 'read') {
-        const answer = await this.io.permission({ tool: name, title, kind, input: args });
+        const run = this;
+        const answer = await this.io.permission({
+          tool: name, title, kind,
+          get input() {
+            if (name !== 'write_file' || typeof args.content !== 'string') return args;
+            const path = String(args.path || '.');
+            const file = run.inside(path);
+            let diff;
+            try { diff = replacementDiff(path, fileBefore(file), args.content); }
+            catch { diff = 'The existing file could not be read for preview.'; }
+            const input = { ...args, path, diff };
+            return JSON.stringify(input).length <= APPROVAL_INPUT_LIMIT ? input : { path, diff };
+          },
+        });
         if (answer.decision === 'deny') throw new Error(`The person declined this action${answer.note ? `: ${answer.note}` : '.'}`);
       }
       output = await this[name](args);
@@ -186,14 +246,14 @@ class LocalRun {
 
 export function localAdapter(def) {
   return {
-    id: def.id, label: def.label, vendor: 'your machine', runs: def.runs || 'local', transport: 'OpenAI-compatible chat completions', needs_model: true,
-    approvals: 'Reads are allowed inside the folder. Every edit and every command is sent to you.',
+    id: def.id, label: def.label, vendor: def.runs === 'hosted' ? 'configured model server' : 'your machine', runs: def.runs, transport: 'OpenAI-compatible chat completions', needs_model: true,
+    approvals: 'In ask, edits and commands ask for approval unless you allowed that tool for the session.',
     async detect() {
       try {
         const headers = {};
         const key = def.api_key_env && process.env[def.api_key_env];
         if (key) headers.authorization = `Bearer ${key}`;
-        const res = await fetch(def.list || `${def.base_url}/models`, { headers, signal: AbortSignal.timeout(1500) });
+        const res = await fetch(def.list || `${def.base_url}/models`, { headers, signal: AbortSignal.timeout(1500), redirect: 'error' });
         if (!res.ok) return null;
         const body = await res.json();
         const rows = body.models || body.data || [];

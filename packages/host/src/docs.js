@@ -4,38 +4,51 @@ import { VERSION } from './util.js';
 
 const fields = (op) => Object.entries(op.input || {});
 
+export const SITE_GUIDE = [
+  ['C1', '> Cortex runs coding agents on the machine where your code lives.'],
+  ['C2', '> A browser tab and an iPhone app can follow the same host.'],
+  ['C17', 'Cortex is unreleased. There is no public install or clone command. If you already have the source, start with its README.'],
+  ['C5', 'The [replay](/demo/) plays a recorded session. No agent runs and nothing is sent. If you press Deny the replay stops. That branch is not in the recording.'],
+  ['C18', 'Read the running host’s /llms.txt for its operations. The site publishes a [copy of the host guide](/cortex-host.llms.txt) and [OpenAPI document](/openapi.json) generated from the same operations list.'],
+  ['C14', 'Use HTTP for live event feeds. MCP and cortex-host call expose the request-and-reply operations.'],
+];
+
+export function siteLlmsTxt() {
+  return ['# Cortex', ...SITE_GUIDE.map(([, line]) => line), '[Main page](/) · [Markdown](/index.md)'].join('\n\n') + '\n';
+}
+
 export function llmsTxt(base = 'http://127.0.0.1:7717') {
   const lines = [];
   const p = (s = '') => lines.push(s);
   p('# cortex-host');
   p();
-  p('> cortex-host runs coding agents on the machine it is installed on and lets a person, or another agent, drive them over plain HTTP and JSON. It drives Claude Code, Codex, Grok Build, Cursor Agent, Gemini CLI and OpenCode through each vendor\'s own CLI under the login already on the machine, and runs local models (Ollama, LM Studio, any OpenAI-compatible server) with no account. Any other agent that speaks the Agent Client Protocol can be added with one block in the config file. MIT license. No telemetry. It listens on 127.0.0.1 unless the person starts it otherwise.');
+  p('> cortex-host runs supported coding agents where your code lives. It starts vendor CLIs with their existing login and can run a built-in tool loop against Ollama, LM Studio or a configured OpenAI-compatible server. Add another Agent Client Protocol agent in the config. MIT license.');
   p();
-  p('This file is for an agent that was asked to use a cortex-host. Every operation below is real in this version, and the browser app, the iPhone app, the CLI and the MCP tools use exactly these operations.');
+  p('This guide, the HTTP routes and OpenAPI use the same operations list.');
   p();
   p('## Connect');
   p();
   p(`- Base URL: \`${base}\` (the person may give you another).`);
   p('- Every `/v1` call needs the header `Authorization: Bearer <token>`. On the host machine the token is printed by `cortex-host token`. Ask the person for it; do not look for it elsewhere.');
-  p('- Errors are JSON: `{"error": {"code", "message", "fix", "field"}}`. `fix` says what to change. Read it and correct the call.');
-  p('- On the host machine the same operations are available as `cortex-host call <operation> --field value`, and as MCP tools through `cortex-host mcp`.');
+  p('- API refusals are JSON with error.code, error.message and error.fix. A field error can also name the field. POST bodies over 2 MB get a 413 refusal.');
+  p('- On the host machine use `cortex-host call <operation> --field value` or MCP via `cortex-host mcp` for request-and-reply operations. Live event feeds are HTTP only.');
   p();
   p('## The loop');
   p();
-  p('1. `agents.list` to see which agents are installed (`available: true`) and which local models exist.');
+  p('1. `agents.list` shows which CLIs passed their version check and which models the servers listed. A turn can still fail if the CLI is signed out or the account cannot run it.');
   p('2. `sessions.create` with `agent`, `cwd` and `prompt`. Keep the returned `id`.');
-  p('3. `sessions.wait` with that id. It returns when the turn finished (`turn_completed`), failed (`turn_failed`), or an approval is pending (`permission_requested`). Pass `next_after` from each answer as `after` in the next call.');
+  p('3. `sessions.wait` with that id. It returns for a finished or failed turn, a pending approval, an idle or closed session, or a timeout. Pass `next_after` as `after` in the next call.');
   p('4. If an approval is pending, tell the person what the agent wants to do (`pending_permissions[].title`) and send their answer with `permissions.decide`. Then wait again.');
-  p('5. Read `last_message` for the agent\'s answer. If the agent may have edited files, call `sessions.changes` and check the patch yourself before you tell the person the work is done.');
+  p('5. Read `last_message` for the answer. Use `sessions.changes` to check the git patch before reporting any edits. Its summary explains when the patch is incomplete.');
   p('6. Send a follow-up with `sessions.prompt`, or finish with `sessions.close`.');
   p();
   p('## Rules for agents');
   p();
   p('- The person decides approvals. Do not call `permissions.decide` with `allow` or `allow_session` unless the person told you to approve that action or that kind of action.');
-  p('- Start sessions in mode `ask` unless the person asked for `edits` or `full`. `full` lets the agent run any command without asking.');
+  p('- Start in `ask` unless the person requested `edits` or `full`. The built-in model loop asks about edits and commands in `ask`. Claude Code asks about actions it would prompt for itself. The host skips prompts in `full` and for tools allowed for the session. Codex uses its own sandbox for the whole mode.');
   p('- Use an agent the person named. If they named none, list the available ones and ask.');
   p('- Do not point a session at a folder the person did not mention.');
-  p('- A local agent (`ollama`, `lmstudio`, `codex-local`) keeps the work on the machine. A frontier agent sends the work to its vendor under the person\'s own account. Say which one you are starting.');
+  p('- Tell the person which model server or vendor CLI you will use. Check the configured model server address before treating it as local.');
   p();
   p('## Operations');
   for (const op of OPS) {
@@ -59,11 +72,15 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p();
   p('## Events');
   p();
-  p('Stored events, in order, each with `seq`, `ts`, `type`, `data`: `session.created`, `turn.started`, `agent.ready`, `message.completed`, `thought.completed`, `tool.started`, `tool.completed`, `plan.updated`, `permission.requested`, `permission.resolved`, `permission.auto`, `usage`, `turn.completed`, `turn.failed`, `session.closed`. Live streams also carry `message.delta` and `thought.delta`, marked `ephemeral: true`; they are not stored, because `message.completed` carries the whole text.');
+  p('Stored events have `seq`, `ts`, `type` and `data`. The session event stream can also carry live `message.delta` and `thought.delta` events marked `ephemeral: true`. Those deltas are kept out of the stored log.');
   p();
   p('## Where the data is');
   p();
-  p('Each session is a folder under `~/.cortex/host/sessions/<id>/` with `session.json` and `events.jsonl`. They are plain text. Nothing is sent anywhere by cortex-host itself; an agent you start talks to its own vendor, and a local model talks to nobody.');
+  p('By default, sessions are plain text files under `~/.cortex/host/sessions/<id>/`, including `session.json` and `events.jsonl`. `CORTEX_HOST_HOME` changes the host folder.');
+  p();
+  p('The host has no telemetry, analytics or update check. Its outgoing requests go only to the model server endpoints you configure or the built-in Ollama and LM Studio addresses on this machine. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected model server.');
+  p();
+  p('Agent programs handle their own login. Cortex does not read, store or forward the login or start a sign-in. It starts the program with the host environment, plus any configured overrides. The program may send work to its vendor under your account. For a model server you add, `api_key_env` names an environment variable the host reads and sends as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.');
   p();
   return lines.join('\n');
 }
@@ -87,11 +104,11 @@ export function openapi() {
     (paths[op.path] ||= {})[op.method.toLowerCase()] = entry;
   }
   return {
-    openapi: '3.1.0', info: { title: 'cortex-host', version: VERSION, license: { name: 'MIT' }, description: 'Run coding agents on your own machine and drive them from anywhere. See /llms.txt for the agent guide.' },
+    openapi: '3.1.0', info: { title: 'cortex-host', version: VERSION, license: { name: 'MIT' }, description: 'Run coding agents on one machine and drive them over HTTP. See /llms.txt for the agent guide.' },
     paths,
     components: {
       securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } },
-      schemas: { Error: { type: 'object', properties: { error: { type: 'object', properties: { code: { type: 'string' }, message: { type: 'string' }, fix: { type: 'string' }, field: { type: 'string' } }, required: ['code', 'message'] } } } },
+      schemas: { Error: { type: 'object', properties: { error: { type: 'object', properties: { code: { type: 'string' }, message: { type: 'string' }, fix: { type: 'string' }, field: { type: 'string' } }, required: ['code', 'message', 'fix'] } } } },
     },
   };
 }

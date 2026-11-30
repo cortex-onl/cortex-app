@@ -37,12 +37,14 @@ export async function changes(cwd, maxBytes = 200_000) {
   }
   let patch = tracked || '';
   const fresh = (others || '').split('\0').filter(Boolean);
+  let failedNew = 0;
   for (const path of fresh.slice(0, NEW_FILE_LIMIT)) {
     // Exit code 1 from `diff --no-index` means "they differ", which is the answer wanted here.
-    const text = (await git(cwd, ['diff', '--no-index', '--no-color', '--no-ext-diff', '--', '/dev/null', path], [0, 1])) || '';
-    const binary = /^Binary files /m.test(text);
-    files.set(path, { path, change: 'new', added: binary ? null : text.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).length, removed: binary ? null : 0 });
-    patch += text;
+    const text = await git(cwd, ['diff', '--no-index', '--no-color', '--no-ext-diff', '--', '/dev/null', path], [0, 1]);
+    if (text === null) failedNew++;
+    const hasCounts = text !== null && !/^Binary files /m.test(text);
+    files.set(path, { path, change: 'new', added: hasCounts ? text.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).length : null, removed: hasCounts ? 0 : null });
+    patch += text || '';
   }
   for (const path of fresh.slice(NEW_FILE_LIMIT)) files.set(path, { path, change: 'new', added: null, removed: null });
 
@@ -50,11 +52,18 @@ export async function changes(cwd, maxBytes = 200_000) {
   const added = list.reduce((n, f) => n + (f.added || 0), 0);
   const removed = list.reduce((n, f) => n + (f.removed || 0), 0);
   const limit = Math.max(1000, Math.min(Number(maxBytes) || 200_000, 2_000_000));
-  const truncated = patch.length > limit;
-  if (truncated) patch = patch.slice(0, patch.lastIndexOf('\n', limit) + 1);
-  return {
-    git: true, branch,
-    summary: list.length ? `${list.length} ${list.length === 1 ? 'file' : 'files'} changed since the last commit: ${added} ${added === 1 ? 'line' : 'lines'} added, ${removed} removed.` : 'Nothing has changed since the last commit.',
-    files: list, patch, truncated,
-  };
+  const reasons = [];
+  const omitted = Math.max(0, fresh.length - NEW_FILE_LIMIT);
+  if (omitted) reasons.push(`${omitted} new ${omitted === 1 ? 'file was' : 'files were'} left out of the patch (limit: ${NEW_FILE_LIMIT} new files).`);
+  if (tracked === null || names === null || counts === null || others === null || failedNew) {
+    reasons.push('Git could not read all changes.');
+  }
+  if (patch.length > limit) {
+    patch = patch.slice(0, patch.lastIndexOf('\n', limit) + 1);
+    reasons.push(`The patch reached the ${limit}-character limit.`);
+  }
+  const summary = list.length
+    ? `${list.length} ${list.length === 1 ? 'file' : 'files'} changed since the last commit: ${added} ${added === 1 ? 'line' : 'lines'} added, ${removed} removed.`
+    : reasons.length ? 'No changes were listed.' : 'Nothing has changed since the last commit.';
+  return { git: true, branch, summary: [summary, ...reasons].join(' '), files: list, patch, truncated: reasons.length > 0 };
 }

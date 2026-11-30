@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+
+const repo = fileURLToPath(new URL('../../../', import.meta.url));
+const check = (cwd) => spawnSync(process.execPath, ['scripts/check-claims.mjs'], { cwd, encoding: 'utf8' });
+
+function changedCopy(t, file, transform) {
+  const temp = mkdtempSync(join(tmpdir(), 'cortex-claims-'));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  cpSync(repo, temp, { recursive: true, filter: (path) => !['.git', 'node_modules'].includes(basename(path)) });
+  const changed = join(temp, file);
+  writeFileSync(changed, transform(readFileSync(changed, 'utf8')));
+  return check(temp);
+}
+
+test('the real repository has proofs for its public claims', () => {
+  const result = check(repo);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /claims: \d+ rows checked/);
+});
+
+test('the claims check refuses an untagged sentence in a required section', (t) => {
+  const result = changedCopy(t, 'site/index.html', (html) => html.replace(
+    '<section id="data" data-claims="required">', '<section id="data" data-claims="required"><p>Unsupported fixture claim.</p>',
+  ));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /missing claim tag for Unsupported fixture claim/);
+});
+
+test('the claims check refuses a row with a test name that does not exist', (t) => {
+  const result = changedCopy(t, 'docs/CLAIMS.md', (md) => md.replace(
+    'test: "an approval for a local file replacement shows removals and additions"', 'test: "nonexistent fixture test"',
+  ));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /C6: no test named "nonexistent fixture test"/);
+});
