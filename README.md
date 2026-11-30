@@ -31,6 +31,12 @@ Rules: do not install anything, do not sign in to any vendor for me, do not chan
 listen address, and do not approve any agent action on my behalf.
 ```
 
+## Session worktrees
+
+Set `worktree: true` on `sessions.create` to create a separate git worktree on a new branch from HEAD; `branch` optionally names the branch. <!-- claim:C43 -->
+
+On `sessions.close`, choose `worktree: "remove"` to remove the folder; dirty worktrees require `force: true`, and the branch is kept. <!-- claim:C43 -->
+
 ## Start it yourself
 
 ```sh

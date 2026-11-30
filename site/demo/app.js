@@ -259,7 +259,7 @@ function renderSession(id) {
       h('button', { class: 'btn quiet only-phone', 'aria-label': 'Back to sessions', onclick: () => { location.hash = '#/'; } }, '‹ Back'),
       h('h1', null, h('span', { class: 't' }, s?.title || 'Session'), h('span', { class: 'sub' }, s ? `${s.agent_label}${s.model ? ` · ${s.model}` : ''} · ${modeWord(s.mode)} · ${s.cwd}${usageWord(s.usage)}` : id)),
       reviewBtn,
-      h('button', { class: 'btn quiet', onclick: async () => { if (confirm('Close this session? The agent process stops. The log stays on the host.')) { await api('DELETE', `/v1/sessions/${id}`).catch(toast); location.hash = '#/'; refresh(); } } }, 'Close')),
+      h('button', { class: 'btn quiet', onclick: async () => { if (!confirm('Close this session? The agent process stops. The log stays on the host.')) return; const remove = s?.worktree && confirm('Remove the worktree folder? The branch will be kept. Cancel keeps the folder.'); try { await api('DELETE', `/v1/sessions/${id}${remove ? '?worktree=remove' : ''}`); location.hash = '#/'; refresh(); } catch (e) { toast(e); } } }, 'Close')),
     h('div', { class: 'scroll' }, timeline, review),
     h('div', { class: 'composer' }, text, send, stopBtn));
   state.timeline?.stop();
@@ -284,6 +284,12 @@ function renderNew() {
     const chosen = state.agents.find((a) => a.id === agentsBox.querySelector('input:checked')?.value);
     model.replaceChildren(h('option', { value: '' }, chosen?.needs_model ? 'Largest installed model' : 'Agent default'), ...(chosen?.models || []).map((m) => h('option', { value: m }, m)));
   });
+  const own = h('input', { type: 'checkbox', name: 'worktree' });
+  const ownLabel = h('label', { class: 'check hide' }, own, h('span', null, 'Own worktree'));
+  const folderInput = h('input', { type: 'text', name: 'cwd', required: true, placeholder: '/path/to/project', list: 'recent', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', value: recent[0] || '' });
+  let probe = 0;
+  const checkFolder = async () => { const current = ++probe; own.checked = false; ownLabel.classList.add('hide'); if (!folderInput.value || raceBox.checked) return; try { const result = await api('GET', `/v1/folders/inspect?cwd=${encodeURIComponent(folderInput.value)}`); if (current === probe && result.git) ownLabel.classList.remove('hide'); } catch { /* folder may not exist yet */ } };
+  folderInput.addEventListener('input', checkFolder); raceBox.addEventListener('change', checkFolder); checkFolder();
   const form = h('form', { class: 'form', onsubmit: async (e) => {
     e.preventDefault();
     const f = new FormData(form); const agents = f.getAll('agent');
@@ -294,7 +300,7 @@ function renderNew() {
         const race = await api('POST', '/v1/races', { prompt: f.get('prompt'), cwd: f.get('cwd'), agents, mode: f.get('mode') });
         await refresh(); location.hash = `#/race/${race.id}`;
       } else {
-        const s = await api('POST', '/v1/sessions', { agent: agents[0], cwd: f.get('cwd'), prompt: f.get('prompt'), mode: f.get('mode'), model: f.get('model') || undefined });
+        const s = await api('POST', '/v1/sessions', { agent: agents[0], cwd: f.get('cwd'), prompt: f.get('prompt'), mode: f.get('mode'), model: f.get('model') || undefined, worktree: own.checked });
         await refresh(); location.hash = `#/s/${s.id}`;
       }
     } catch (err) { toast(err); btn.disabled = false; }
@@ -302,7 +308,7 @@ function renderNew() {
     h('label', null, 'Task', h('textarea', { name: 'prompt', required: true, autofocus: true, placeholder: 'What should the agent do?' })),
     h('div', { class: 'label' }, 'Agent'), agentsBox,
     h('label', { class: 'check' }, raceBox, h('span', null, 'Send the same task to several agents and compare the answers')),
-    h('label', null, 'Folder on this machine', h('input', { type: 'text', name: 'cwd', required: true, placeholder: '/path/to/project', list: 'recent', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', value: recent[0] || '' }), h('datalist', { id: 'recent' }, recent.map((d) => h('option', { value: d })))),
+    h('label', null, 'Folder on this machine', folderInput, h('datalist', { id: 'recent' }, recent.map((d) => h('option', { value: d })))), ownLabel,
     h('div', { class: 'pair' }, h('label', null, 'Model', model), h('label', null, 'Approvals', modeSel)), modeHelp,
     h('div', { class: 'submit' }, h('button', { class: 'btn primary', type: 'submit' }, 'Start')));
   main.replaceChildren(

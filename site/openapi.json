@@ -155,6 +155,15 @@
          "title": {
           "type": "string",
           "description": "A short name for the session."
+         },
+         "worktree": {
+          "type": "boolean",
+          "default": false,
+          "description": "Create a separate git worktree for this session."
+         },
+         "branch": {
+          "type": "string",
+          "description": "New branch name for the worktree; defaults to cortex/<session-id>."
          }
         },
         "required": [
@@ -193,6 +202,50 @@
       "schema": {
        "type": "integer",
        "default": 200
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/folders/inspect": {
+   "get": {
+    "operationId": "folders.inspect",
+    "summary": "Check whether a folder is in a git working tree.",
+    "parameters": [
+     {
+      "name": "cwd",
+      "in": "query",
+      "required": true,
+      "description": "Folder to inspect.",
+      "schema": {
+       "type": "string"
       }
      }
     ],
@@ -279,6 +332,30 @@
       "description": "The session id.",
       "schema": {
        "type": "string"
+      }
+     },
+     {
+      "name": "worktree",
+      "in": "query",
+      "required": false,
+      "description": "Keep or remove the session worktree; the branch is kept.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "keep",
+        "remove"
+       ],
+       "default": "keep"
+      }
+     },
+     {
+      "name": "force",
+      "in": "query",
+      "required": false,
+      "description": "Remove a dirty worktree.",
+      "schema": {
+       "type": "boolean",
+       "default": false
       }
      }
     ],

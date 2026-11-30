@@ -149,7 +149,7 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
         throw new ApiError(404, 'not_found', `There is no operation at ${pathname}.`, 'Read /llms.txt for the list of operations.');
       }
       const { op, params } = match;
-      const raw = { ...Object.fromEntries(url.searchParams), ...(req.method === 'POST' ? await readBody(req) : {}), ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, decodeURIComponent(v)])) };
+      const raw = { ...Object.fromEntries(url.searchParams), ...(['POST', 'DELETE'].includes(req.method) ? await readBody(req) : {}), ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, decodeURIComponent(v)])) };
       const input = validate(op.input, raw, op.name);
       const wantsStream = op.stream && (op.streamOnly || String(req.headers.accept || '').includes('text/event-stream'));
       if (wantsStream) {

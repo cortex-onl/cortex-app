@@ -4,6 +4,7 @@ import { hostname } from 'node:os';
 import { MODES } from './hub.js';
 import { detectAgents } from './agents/index.js';
 import { changes } from './changes.js';
+import { inspect } from './worktrees.js';
 import { ApiError, VERSION } from './util.js';
 
 const ID = (what) => ({ type: 'string', required: true, in: 'path', description: `The ${what} id.` });
@@ -20,7 +21,10 @@ export const OPS = [
       model: { type: 'string', description: 'Model name. For adapters that need a model, omit to use the configured or first detected model. Other CLIs choose their own default.' },
       mode: { type: 'string', enum: MODES, default: 'ask', description: 'For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code and ACP agents submit actions when they would ask for permission. The host skips prompts in full or for tools allowed for the session. Codex uses its sandbox for the whole mode.' },
       title: { type: 'string', description: 'A short name for the session.' },
+      worktree: { type: 'boolean', default: false, description: 'Create a separate git worktree for this session.' },
+      branch: { type: 'string', description: 'New branch name for the worktree; defaults to cortex/<session-id>.' },
     } },
+  { name: 'folders.inspect', method: 'GET', path: '/v1/folders/inspect', summary: 'Check whether a folder is in a git working tree.', input: { cwd: { type: 'string', required: true, description: 'Folder to inspect.' } } },
   { name: 'sessions.list', method: 'GET', path: '/v1/sessions', summary: 'Sessions on this host, most recently active first.',
     input: { state: { type: 'string', enum: ['idle', 'running', 'waiting', 'closed'], description: 'Only sessions in this state. waiting means an approval is pending.' }, limit: { type: 'integer', default: 200, description: 'How many to return.' } } },
   { name: 'sessions.get', method: 'GET', path: '/v1/sessions/{id}', summary: 'One session with its state, usage and last message.', input: { id: ID('session') } },
@@ -33,7 +37,7 @@ export const OPS = [
   { name: 'sessions.changes', method: 'GET', path: '/v1/sessions/{id}/changes', summary: 'List changes since the last git commit, including new files, and return a bounded patch. The summary explains when the patch is incomplete.',
     input: { id: ID('session'), max_bytes: { type: 'integer', default: 200000, description: 'Limit the patch to about this many characters. The patch also includes at most 40 new files. Incomplete patches set "truncated".' } } },
   { name: 'sessions.interrupt', method: 'POST', path: '/v1/sessions/{id}/interrupt', summary: 'Stop the turn in progress. Pending approvals for it are cancelled.', input: { id: ID('session') } },
-  { name: 'sessions.close', method: 'DELETE', path: '/v1/sessions/{id}', summary: 'Stop the agent process and close the session. The log stays on disk.', input: { id: ID('session') } },
+  { name: 'sessions.close', method: 'DELETE', path: '/v1/sessions/{id}', summary: 'Stop the agent process and close the session. The log stays on disk.', input: { id: ID('session'), worktree: { type: 'string', enum: ['keep', 'remove'], default: 'keep', description: 'Keep or remove the session worktree; the branch is kept.' }, force: { type: 'boolean', default: false, description: 'Remove a dirty worktree.' } } },
   { name: 'permissions.list', method: 'GET', path: '/v1/permissions', summary: 'Approval requests waiting for an answer, across all sessions.', input: {} },
   { name: 'permissions.decide', method: 'POST', path: '/v1/permissions/{id}', summary: 'Answer an approval request.',
     input: { id: ID('approval request'), decision: { type: 'string', required: true, enum: ['allow', 'allow_session', 'deny'], description: 'allow: this once. allow_session: this tool for the rest of the session. deny: refuse; the agent is told.' }, note: { type: 'string', description: 'A denial note sent to Claude Code or the built-in model loop.' } } },
@@ -80,6 +84,7 @@ export function bindOps({ hub, adapters, config }) {
     },
     'agents.list': async ({ fresh }) => ({ agents: await detectAgents(adapters, config, { fresh }) }),
     'sessions.create': async (input) => hub.createSession({ ...input, model: input.model || await defaultModel(input.agent) }),
+    'folders.inspect': async ({ cwd }) => inspect(cwd),
     'sessions.list': async (input) => ({ sessions: hub.list(input) }),
     'sessions.get': async ({ id }) => hub.view(hub.must(id)),
     'sessions.prompt': async ({ id, text }) => hub.prompt(id, text),
@@ -87,7 +92,7 @@ export function bindOps({ hub, adapters, config }) {
     'sessions.events': async ({ id, after, limit }) => { hub.must(id); const events = hub.store.readEvents(id, after, limit); return { events, next_after: events.length ? events[events.length - 1].seq : after }; },
     'sessions.changes': async ({ id, max_bytes }) => changes(hub.must(id).cwd, max_bytes),
     'sessions.interrupt': async ({ id }) => hub.interrupt(id),
-    'sessions.close': async ({ id }) => hub.close(id),
+    'sessions.close': async ({ id, worktree, force }) => hub.close(id, { worktree, force }),
     'permissions.list': async () => ({ permissions: hub.pending() }),
     'permissions.decide': async ({ id, decision, note }) => hub.decide(id, decision, note),
     'races.create': async (input) => {

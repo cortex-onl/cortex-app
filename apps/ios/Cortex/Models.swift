@@ -288,3 +288,5 @@ enum Ago {
         return "\(Int(s / 86400))d"
     }
 }
+
+struct FolderInspection: Decodable { let git: Bool }

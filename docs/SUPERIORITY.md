@@ -40,7 +40,7 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 | 20 | Rollback | The changes view shows the folder against its last commit | Checkpoints per turn with rollback, per-turn diffs | A checkpoint ref per turn and a restore operation |
 | 21 | Pull requests | None | Commit, push, open and review pull requests in the app | Operations for commit, push, open; a review screen |
 | 22 | Terminal | None | Terminals in the app | A terminal operation with its own approval scope |
-| 23 | Worktree per session | In races using `edits` or `full` in a git repository with a commit. | Each thread can have its own | A `worktree` field on `sessions.create` |
+| 23 | Worktree per session | Sessions can create their own worktree from HEAD; races in `edits` and `full` use separate worktrees. | Each thread can have its own | Level. Check: `session worktrees isolate agent edits and preserve the checkout` |
 | 24 | Codex approvals | By sandbox per mode | Supervised mode asks | Drive Codex through its app server |
 | 25 | Built-in providers we have not run | ACP adapters for Grok Build, Cursor Agent and Gemini CLI. The replay contains no turns from these or the 13 registry adapters. | Lists more providers, among them Antigravity, Kiro, Pi, Muse Code | Run each to a completed turn and record it here |
 | 26 | Several accounts per provider | Uses the vendor program’s own login. | Supported for Claude | A per-session environment block |

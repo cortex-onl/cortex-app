@@ -48,6 +48,13 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 - `model` (string, optional): Model name. For adapters that need a model, omit to use the configured or first detected model. Other CLIs choose their own default.
 - `mode` (string, optional, one of ask | edits | full, default ask): For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code and ACP agents submit actions when they would ask for permission. The host skips prompts in full or for tools allowed for the session. Codex uses its sandbox for the whole mode.
 - `title` (string, optional): A short name for the session.
+- `worktree` (boolean, optional, default false): Create a separate git worktree for this session.
+- `branch` (string, optional): New branch name for the worktree; defaults to cortex/<session-id>.
+
+### folders.inspect
+
+`GET /v1/folders/inspect` Check whether a folder is in a git working tree.
+- `cwd` (string, required): Folder to inspect.
 
 ### sessions.list
 
@@ -95,6 +102,8 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 
 `DELETE /v1/sessions/{id}` Stop the agent process and close the session. The log stays on disk.
 - `id` (string, required, in the path): The session id.
+- `worktree` (string, optional, one of keep | remove, default keep): Keep or remove the session worktree; the branch is kept.
+- `force` (boolean, optional, default false): Remove a dirty worktree.
 
 ### permissions.list
 

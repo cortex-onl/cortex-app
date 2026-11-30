@@ -175,13 +175,14 @@ final class AppModel {
         await refresh()
     }
 
-    func create(agents chosen: [String], cwd: String, prompt: String, mode: String, model: String?) async {
+    func create(agents chosen: [String], cwd: String, prompt: String, mode: String, model: String?, worktree: Bool) async {
         if chosen.count > 1 {
             let race: Race? = await attempt { try await $0.send("POST", "/v1/races", body: ["prompt": prompt, "cwd": cwd, "agents": chosen, "mode": mode]) }
             await refresh()
             if let race { path = [.race(race.id)] }
         } else if let agent = chosen.first {
             var body: [String: Any] = ["agent": agent, "cwd": cwd, "prompt": prompt, "mode": mode]
+            body["worktree"] = worktree
             if let model, !model.isEmpty { body["model"] = model }
             let made: Session? = await attempt { try await $0.send("POST", "/v1/sessions", body: body) }
             await refresh()

@@ -345,6 +345,8 @@ struct NewSessionView: View {
     @State private var chosen: [String] = []
     @State private var compare = false
     @State private var cwd = ""
+    @State private var worktree = false
+    @State private var folderIsGit = false
     @State private var modelName = ""
     @State private var mode = "ask"
     @State private var starting = false
@@ -381,6 +383,7 @@ struct NewSessionView: View {
                     TextField("Folder", text: $cwd, prompt: Text(verbatim: "/path/to/project").foregroundStyle(Theme.Palette.inkMuted))
                         .font(.callout.monospaced()).textInputAutocapitalization(.never).autocorrectionDisabled()
                 }
+                if folderIsGit && !compare { Toggle("Own worktree", isOn: $worktree) }
                 if model.recentFolders.count > 1 {
                     Menu("Recent folders") {
                         ForEach(model.recentFolders, id: \.self) { folder in Button(folder) { cwd = folder } }
@@ -418,6 +421,14 @@ struct NewSessionView: View {
         }
         .navigationTitle("New session")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: cwd) {
+            worktree = false
+            folderIsGit = false
+            guard !cwd.isEmpty else { return }
+            let folder = cwd
+            let result: FolderInspection? = await model.attempt { try await $0.send("GET", "/v1/folders/inspect", query: ["cwd": folder]) }
+            if !Task.isCancelled && cwd == folder { folderIsGit = result?.git ?? false }
+        }
         .task {
             if cwd.isEmpty { cwd = model.recentFolders.first ?? "" }
             if model.agents.isEmpty { await model.loadAgents() }
@@ -461,7 +472,7 @@ struct NewSessionView: View {
     private func start() {
         starting = true
         Task {
-            await model.create(agents: chosen, cwd: cwd, prompt: task.trimmingCharacters(in: .whitespacesAndNewlines), mode: mode, model: modelName)
+            await model.create(agents: chosen, cwd: cwd, prompt: task.trimmingCharacters(in: .whitespacesAndNewlines), mode: mode, model: modelName, worktree: worktree && folderIsGit && !compare)
             starting = false
         }
     }

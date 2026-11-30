@@ -1,9 +1,9 @@
 // The hub owns sessions, turns, approvals and the event log. Every surface (HTTP, the browser,
 // the phone, the CLI, MCP) goes through these methods, so they cannot disagree.
 import { EventEmitter } from 'node:events';
-import { realpathSync, statSync, mkdirSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { resolve as resolvePath, basename, join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import * as worktrees from './worktrees.js';
 import { ApiError, newId, now, clip } from './util.js';
 
 export const MODES = ['ask', 'edits', 'full'];
@@ -107,7 +107,7 @@ export class Hub extends EventEmitter {
   }
 
   // ---- sessions and turns --------------------------------------------------------------------
-  createSession(input) {
+  async createSession(input) {
     const adapter = this.adapters.get(input.agent);
     if (!adapter) {
       throw new ApiError(404, 'unknown_agent', `No agent named "${input.agent}".`,
@@ -125,9 +125,13 @@ export class Hub extends EventEmitter {
       last_prompt: null, last_message: null, last_turn: null, last_error: null,
       race_id: input.race_id || null, allow_tools: [], native: {},
     };
+    if (input.worktree) {
+      session.worktree = await worktrees.create(cwd, join(this.store.dir, 'worktrees', session.id), input.branch || `cortex/${session.id}`);
+      session.cwd = session.worktree.path;
+    }
     this.sessions.set(session.id, session);
     this.#save(session);
-    this.event(session, 'session.created', { agent: session.agent, cwd, model: session.model, mode: session.mode });
+    this.event(session, 'session.created', { agent: session.agent, cwd: session.cwd, model: session.model, mode: session.mode });
     if (input.prompt) this.prompt(session.id, input.prompt);
     return this.view(session);
   }
@@ -185,13 +189,20 @@ export class Hub extends EventEmitter {
     return { session_id: id, interrupted: true };
   }
 
-  close(id) {
+  async close(id, { worktree = 'keep', force = false } = {}) {
     const session = this.must(id);
+    if (worktree === 'remove' && session.worktree && !session.worktree_removed && !force && await worktrees.dirty(session.worktree))
+      throw new ApiError(409, 'worktree_dirty', 'The worktree has uncommitted changes.', 'Commit the changes, keep the worktree, or set force to true.', 'worktree');
     this.#cancelPermissions(session, 'The session was closed.');
     const run = this.runs.get(id);
     if (run) { try { run.close(); } catch { /* already gone */ } this.runs.delete(id); }
+    if (worktree === 'remove' && session.worktree && !session.worktree_removed) {
+      await worktrees.remove(session.worktree, force);
+      session.worktree_removed = true;
+    }
     if (session.state !== 'closed') this.event(session, 'session.closed', {});
-    return this.view(session);
+    else this.#save(session);
+    return { ...this.view(session), ...(session.worktree ? { branch_kept: session.worktree.branch } : {}) };
   }
 
   shutdown() {
@@ -267,7 +278,7 @@ export class Hub extends EventEmitter {
   }
 
   // ---- races: the same prompt to several agents ------------------------
-  createRace({ prompt, cwd, agents, mode = 'ask' }) {
+  async createRace({ prompt, cwd, agents, mode = 'ask' }) {
     if (!Array.isArray(agents) || agents.length < 2) {
       throw new ApiError(400, 'bad_field', 'A race needs at least two agents.', 'Send "agents" as a list such as ["claude", "codex", "ollama:qwen3.8:27b"].', 'agents');
     }
@@ -277,25 +288,22 @@ export class Hub extends EventEmitter {
     for (const spec of specs) {
       if (!this.adapters.get(spec.agent)) throw new ApiError(404, 'unknown_agent', `No agent named "${spec.agent}".`, `Use ids from agents.list: ${[...this.adapters.keys()].join(', ')}.`, 'agents');
     }
-    let isGit = false;
-    try { execFileSync('git', ['-C', root, 'rev-parse', '--is-inside-work-tree'], { stdio: 'pipe' }); isGit = true; } catch { /* not a repository */ }
+    const isGit = (await worktrees.inspect(root)).git;
     if (!isGit && mode !== 'ask') {
       throw new ApiError(409, 'race_needs_git', 'A race in edits or full needs a git repository for its worktrees.',
         'Run the race in "ask" to share the folder, or use a git repository with a commit.', 'cwd');
     }
     const race = { id: newId('race'), prompt, cwd: root, mode, created_at: now(), session_ids: [], worktrees: [] };
-    specs.forEach((spec, i) => {
+    for (const [i, spec] of specs.entries()) {
       let dir = root;
       if (isGit && mode !== 'ask') {
         dir = join(this.store.dir, 'worktrees', race.id, `${i + 1}-${spec.agent}`);
-        mkdirSync(join(this.store.dir, 'worktrees', race.id), { recursive: true });
-        execFileSync('git', ['-C', root, 'worktree', 'add', '-q', '-b', `cortex/${race.id}-${i + 1}-${spec.agent}`, dir], { stdio: 'pipe' });
-        dir = realpathSync(dir); // the same spelling sessions use for cwd (macOS: /var is /private/var)
+        dir = (await worktrees.create(root, dir, `cortex/${race.id}-${i + 1}-${spec.agent}`)).path;
         race.worktrees.push(dir);
       }
-      const s = this.createSession({ ...spec, cwd: dir, mode, prompt, race_id: race.id, title: `${spec.agent}${spec.model ? ` (${spec.model})` : ''}: ${brief(prompt, 48)}` });
+      const s = await this.createSession({ ...spec, cwd: dir, mode, prompt, race_id: race.id, title: `${spec.agent}${spec.model ? ` (${spec.model})` : ''}: ${brief(prompt, 48)}` });
       race.session_ids.push(s.id);
-    });
+    }
     this.races.set(race.id, race);
     this.store.writeJson('..', 'races.json', Object.fromEntries(this.races));
     return this.raceView(race);
