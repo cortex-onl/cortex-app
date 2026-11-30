@@ -384,7 +384,10 @@ final class TimelineModel {
             if let index = items.lastIndex(where: { if case .approval(let p, _) = $0.entry { return p.id == id }; return false }), case .approval(let permission, _) = items[index].entry {
                 let answer: String
                 switch data["decision"]?.string {
-                case "deny": answer = "Denied."
+                case "deny":
+                    answer = data["requested_decision"]?.string == nil
+                        ? "Denied."
+                        : "Declined by Cortex. " + (data["note"]?.string ?? "")
                 case "cancelled": answer = "Cancelled. \(data["note"]?.string ?? "")"
                 case "allow_session":
                     answer = permission.decisionScopes?["allow_session"] == "persistent"

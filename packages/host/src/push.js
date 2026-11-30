@@ -297,8 +297,9 @@ export function createPush({ home, config = {}, hub, deviceActive }) {
 
   async function notify(event) {
     if (event.type !== 'permission.requested' || event.race_id) return;
+    const type = event.data.agent === 'codex' ? 'approval_review' : 'approval_waiting';
     try {
-      await deliver({ type: 'approval_waiting', session_id: event.session_id, permission_id: event.data.id }, visible());
+      await deliver({ type, session_id: event.session_id, permission_id: event.data.id }, visible());
     } catch { /* An unavailable push store must not interrupt an approval. */ }
   }
   hub.on('event', notify);

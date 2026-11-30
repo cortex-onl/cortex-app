@@ -11,7 +11,7 @@ self.addEventListener('fetch', (e) => {
 });
 
 function approval(data) {
-  return data?.type === 'approval_waiting' &&
+  return (data?.type === 'approval_waiting' || data?.type === 'approval_review') &&
     typeof data.session_id === 'string' && typeof data.permission_id === 'string' &&
     /^ses_[a-f0-9]{12}$/.test(data.session_id) && /^perm_[a-f0-9]{12}$/.test(data.permission_id);
 }
@@ -22,8 +22,10 @@ async function showPush(data) {
   if (data?.type === 'test') {
     await self.registration.showNotification('Cortex test notification', { icon: '/icon.svg' });
   } else if (approval(data)) {
-    const directAllow = state.directAllow === true;
-    const actions = [{ action: 'allow', title: directAllow ? 'Allow' : 'Review to allow' }, { action: 'deny', title: 'Deny' }];
+    const review = data.type === 'approval_review';
+    const directAllow = !review && state.directAllow === true;
+    const actions = review ? [{ action: 'review', title: 'Review' }]
+      : [{ action: 'allow', title: directAllow ? 'Allow' : 'Review to allow' }, { action: 'deny', title: 'Deny' }];
     const maxActions = self.Notification?.maxActions ?? actions.length;
     await self.registration.showNotification('Approval waiting', {
       icon: '/icon.svg', data: { ...data, subscription: state.id, directAllow }, actions: actions.slice(0, maxActions),
@@ -52,6 +54,7 @@ async function openApp(path) {
 
 async function handleClick(action, data) {
   if (!approval(data)) return;
+  if (data.type === 'approval_review') return openApp('/#/approval/' + data.session_id + '/' + data.permission_id);
   if (action === 'allow' || action === 'deny') {
     try {
       const state = await readPushState();

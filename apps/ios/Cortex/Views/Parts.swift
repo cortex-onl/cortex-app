@@ -214,6 +214,9 @@ struct ApprovalCard: View {
                 Text("\(permission.agent ?? "An agent") in \(permission.folder) wants to \(permission.ask).")
                     .font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
             }
+            if permission.agent == "codex", permission.tool == "apply_patch", let cwd = permission.cwd {
+                Text(cwd).font(.footnote.monospaced()).foregroundStyle(Theme.Palette.inkMuted)
+            }
             ApprovalBody(permission: permission)
             if let answer {
                 Text(answer).font(.footnote).foregroundStyle(Theme.Palette.inkMuted)

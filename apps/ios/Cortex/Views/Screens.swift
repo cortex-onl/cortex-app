@@ -477,8 +477,8 @@ struct NewSessionView: View {
     @FocusState private var taskFocused: Bool
 
     private let modes: [(id: String, label: String, help: String)] = [
-        ("ask", "Ask", "The local tool loop asks about edits and commands. The Codex app server starts read-only. Cortex relays supported approval requests with complete previews. Trusted Codex commands can run without asking."),
-        ("edits", "Edits", "The host allows local edit requests. The Codex app server can write in the sandboxed workspace. Cortex declines explicit patch requests and relays supported command requests with complete previews. Trusted commands can run without asking."),
+        ("ask", "Ask", "The local tool loop asks about edits and commands. The Codex app server starts read-only. Cortex declines explicit patch requests and shows supported command approvals. Trusted Codex commands can run without asking."),
+        ("edits", "Edits", "The host allows local edit requests. The Codex app server can write in the sandboxed workspace. Cortex declines explicit patch requests and shows supported command approvals. Trusted commands can run without asking."),
         ("full", "Full", "The host skips approval prompts. Codex runs unrestricted."),
     ]
     private var listed: [Agent] { model.agents.filter { $0.runs != "test" || $0.available } }

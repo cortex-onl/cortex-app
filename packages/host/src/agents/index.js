@@ -57,10 +57,12 @@ async function scan(adapters, config) {
   const all = await Promise.all([...adapters.values()].map(async (a) => {
     let found = null;
     try { found = await a.detect(config.agents?.[a.id] || {}); } catch { /* treated as not available */ }
+    const diagnostic = found?.diagnostic;
     if (found?.ok === false) found = null;
     return {
       id: a.id, label: a.label, vendor: a.vendor, runs: a.runs,
       transport: found?.transport || a.transport, approvals: found?.approvals || a.approvals,
+      ...(diagnostic && { diagnostic }),
       // run: this project has started it and spoken its protocol on a real machine.
       // registry: the start command comes from the public ACP registry and has not been run here yet.
       support: a.support || 'run',

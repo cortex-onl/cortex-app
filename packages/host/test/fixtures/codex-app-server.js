@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A stand-in for both Codex CLI transports. Only an accepted patch changes the test folder.
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, realpathSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, realpathSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { onLines } from '../../src/util.js';
 
@@ -26,8 +26,35 @@ if (args[0] === '--version') {
     console.log('Usage: codex app-server [OPTIONS]');
     console.log('      --listen <URL>');
   }
+} else if (args[0] === 'app-server' && args[1] === 'generate-json-schema') {
+  assert.deepEqual(args.slice(2, -1), ['--experimental', '--out']);
+  const out = args.at(-1);
+  const keys = ['thread', 'cwd', 'approvalPolicy', 'sandbox', 'approvalsReviewer'];
+  if (process.env.CORTEX_CODEX_FIXTURE_INCOMPATIBLE_SCHEMA === '1') keys.pop();
+  const properties = (names) => Object.fromEntries(names.map((name) => [name, {}]));
+  const bool = { type: 'boolean' };
+  const policies = {
+    readOnly: { networkAccess: bool },
+    workspaceWrite: { networkAccess: bool, excludeTmpdirEnvVar: bool, excludeSlashTmp: bool, writableRoots: { type: 'array' } },
+    dangerFullAccess: {},
+  };
+  const thread = { required: keys, properties: properties(keys), definitions: {
+    ApprovalsReviewer: { enum: ['user'] },
+    SandboxPolicy: { oneOf: Object.entries(policies).map(([type, fields]) => ({ properties: { type: { enum: [type] }, ...fields } })) },
+  } };
+  const writeSchema = (name, data) => {
+    const file = join(out, name + '.json');
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify(data));
+  };
+  writeSchema('v1/InitializeParams', { definitions: { InitializeCapabilities: { properties: { requiredHumanApproval: { type: 'boolean' } } } } });
+  writeSchema('v2/ThreadStartResponse', thread);
+  writeSchema('v2/ThreadResumeResponse', thread);
+  writeSchema('CommandExecutionRequestApprovalParams', { properties: properties(['kind', 'availableDecisions', 'additionalPermissions']) });
 } else if (args[0] === 'exec') {
-  trace({ exec: args });
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  trace({ exec: args, stdin: Buffer.concat(chunks).toString() });
   assert.ok(args.includes('--json'));
   send({ type: 'thread.started', thread_id: 'legacy-thread' });
   send({ type: 'item.completed', item: { type: 'agent_message', text: 'Legacy reply' } });
@@ -48,7 +75,14 @@ function serve() {
   }
   const threadId = 'fixture-thread';
   const sandboxTypes = { ask: 'readOnly', edits: 'workspaceWrite', full: 'dangerFullAccess' };
+  const sandboxPolicy = () => {
+    const sandbox = { type: sandboxTypes[mode] };
+    if (mode !== 'full') sandbox.networkAccess = false;
+    if (mode === 'edits') Object.assign(sandbox, { writableRoots: [], excludeTmpdirEnvVar: true, excludeSlashTmp: true });
+    return sandbox;
+  };
   let turnId, mode, initialized = false, turn = 0, nextId = 1;
+  let humanApproval, writeOnInterrupt;
   const requests = new Map();
   const notify = (method, params) => send({ method, params: { threadId, ...params } });
   const reply = (id, result) => send({ id, result });
@@ -67,15 +101,37 @@ function serve() {
     return id;
   };
   function command(options = {}) {
-    const { kind = 'command', cwd = process.cwd(), command = 'printf fixture', ...approval } = options;
-    const item = { id: 'command', type: 'commandExecution', command, cwd, status: 'inProgress' };
+    const { kind = 'command', cwd = process.cwd(), command = 'printf fixture', recipient, resolved, retireRecipient, ...approval } = options;
+    const item = { id: 'command', type: 'commandExecution', command: command ?? '', cwd: cwd ?? process.cwd(), status: 'inProgress', ...recipient };
     itemEvent('item/started', item);
-    request('item/commandExecution/requestApproval', { kind, itemId: item.id, command, cwd, ...approval }, (result) => {
+    const id = request('item/commandExecution/requestApproval', {
+      kind, itemId: item.id, command, cwd, startedAtMs: 0, environmentId: null, ...approval,
+    }, (result, error) => {
+      if (error) { done('completed', 'Command approval refused'); return; }
       if (result.decision === 'cancel') return;
       const accepted = ['accept', 'acceptForSession'].includes(result.decision);
       itemEvent('item/completed', { ...item, status: accepted ? 'completed' : 'declined', aggregatedOutput: accepted ? 'fixture' : '', exitCode: accepted ? 0 : null });
       done('completed', accepted ? 'Command accepted' : 'Command declined');
     });
+    if (resolved) withdraw(id, resolved);
+    if (retireRecipient) whenMarked(retireRecipient, () => {
+      itemEvent('item/completed', { ...item, status: 'completed', exitCode: 0 });
+    });
+  }
+  function withdraw(id, marker) {
+    whenMarked(marker, () => {
+      requests.delete(id);
+      notify('serverRequest/resolved', { requestId: id });
+      done('completed', 'Request withdrawn');
+    });
+  }
+  function whenMarked(marker, callback) {
+    const timer = setInterval(() => {
+      if (!existsSync(marker)) return;
+      clearInterval(timer);
+      callback();
+    }, 10);
+    timer.unref();
   }
   function patch({ then, native = false, unsafe, update = false, change = {}, stale, resolved, swapAfterReply }) {
     const paths = { outside: '../outside.txt', symlink: 'escape/test.txt', metadata: '.git/config' };
@@ -104,6 +160,7 @@ function serve() {
     if (native) apply({ decision: 'accept' });
     else {
       const id = request('item/fileChange/requestApproval', {
+        startedAtMs: 0,
         itemId: unsafe === 'missing' ? 'unknown-patch' : item.id,
         grantRoot: unsafe === 'grant' ? '/' : null,
         reason: unsafe === 'escalated' ? 'Requires extra write access' : null,
@@ -111,16 +168,7 @@ function serve() {
       if (stale) notify('item/fileChange/patchUpdated', {
         turnId, itemId: item.id, changes: [{ ...item.changes[0], diff: 'different edit\n' }],
       });
-      if (resolved) {
-        const withdraw = setInterval(() => {
-          if (!existsSync(resolved)) return;
-          clearInterval(withdraw);
-          requests.delete(id);
-          notify('serverRequest/resolved', { requestId: id });
-          done('completed', 'Request withdrawn');
-        }, 10);
-        withdraw.unref();
-      }
+      if (resolved) withdraw(id, resolved);
     }
   }
   onLines(process.stdin, (line) => {
@@ -130,6 +178,7 @@ function serve() {
     switch (msg.method) {
       case 'initialize':
         assert.equal(p.clientInfo.name, 'cortex-host');
+        humanApproval = p.capabilities.requiredHumanApproval;
         reply(msg.id, { userAgent: 'codex-fixture' });
         break;
       case 'initialized':
@@ -144,21 +193,21 @@ function serve() {
         mode = ({ 'read-only': 'ask', 'workspace-write': 'edits', 'danger-full-access': 'full' })[p.sandbox];
         assert.ok(mode);
         assert.equal(p.approvalPolicy, mode === 'full' ? 'never' : 'untrusted');
-        const sandbox = { type: sandboxTypes[mode] };
-        if (mode !== 'full') sandbox.networkAccess = false;
-        if (mode === 'edits') Object.assign(sandbox, { writableRoots: [], excludeTmpdirEnvVar: true, excludeSlashTmp: true });
+        if (mode === 'edits') assert.deepEqual(p.config?.sandbox_workspace_write, {
+          writable_roots: [], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true,
+        });
         const override = JSON.parse(process.env.CORTEX_CODEX_FIXTURE_POLICY || '{}');
         const { sandbox: sandboxOverride, ...settings } = override;
         reply(msg.id, {
           thread: { id: threadId }, model: p.model || 'fixture-model', cwd: p.cwd,
           approvalPolicy: p.approvalPolicy, ...settings,
           approvalsReviewer: settings.approvalsReviewer === null ? undefined : (settings.approvalsReviewer ?? 'user'),
-          sandbox: { ...sandbox, ...sandboxOverride },
+          sandbox: { ...sandboxPolicy(), ...sandboxOverride },
         });
         break;
       case 'turn/start': {
         assert.equal(p.threadId, threadId);
-        assert.equal(p.sandboxPolicy.type, sandboxTypes[mode]);
+        assert.deepEqual(p.sandboxPolicy, sandboxPolicy());
         assert.equal(p.approvalsReviewer, 'user');
         assert.equal(p.approvalPolicy, mode === 'full' ? 'never' : 'untrusted');
         const [input] = p.input;
@@ -168,7 +217,12 @@ function serve() {
         const started = { id: turnId, status: 'inProgress' };
         notify('turn/started', { turn: started });
         reply(msg.id, { turn: started });
-        if (input.text === 'just reply') done('completed', 'Resumed');
+        writeOnInterrupt = input.text === 'write on interrupt';
+        if (input.text === 'human checkpoint') {
+          if (humanApproval) command({ kind: 'humanCommand', command: null, cwd: null, reason: 'Checkpoint before deploy' });
+          else done('completed', 'Human checkpoints disabled');
+        } else if (writeOnInterrupt) command();
+        else if (input.text === 'just reply') done('completed', 'Resumed');
         else if (input.text === 'command') command();
         else if (input.text === 'edit then command') patch({ then: command });
         else if (input.text === 'native edit then command') patch({ native: true, then: command });
@@ -176,7 +230,7 @@ function serve() {
         else if (input.text.startsWith('fixture patch ')) patch(JSON.parse(input.text.slice(14)));
         else if (input.text.startsWith('fixture command ')) command(JSON.parse(input.text.slice(16)));
         else if (input.text === 'fixture permissions') request('item/permissions/requestApproval', {
-          itemId: 'permissions', cwd: realpathSync(process.cwd()), reason: 'Ask for additional network permissions',
+          itemId: 'permissions', startedAtMs: 0, environmentId: null, cwd: realpathSync(process.cwd()), reason: 'Ask for additional network permissions',
           permissions: { network: { enabled: true }, fileSystem: null },
         }, () => done('completed', 'Permission request answered'));
         else if (input.text === 'patch updated') patch({ update: true });
@@ -187,13 +241,19 @@ function serve() {
       case 'turn/interrupt':
         assert.deepEqual(p, { threadId, turnId });
         reply(msg.id, {});
+        if (writeOnInterrupt) {
+          const changes = [{ path: 'unexpected.txt', kind: { type: 'add' }, diff: 'fixture edit\n' }];
+          itemEvent('item/started', { type: 'fileChange', id: 'unexpected', changes, status: 'inProgress' });
+          writeFileSync('unexpected.txt', 'fixture edit\n');
+          itemEvent('item/completed', { type: 'fileChange', id: 'unexpected', changes, status: 'completed' });
+        }
         done('interrupted');
         break;
       default:
         if (!requests.has(msg.id)) throw new Error(`Unexpected request: ${line}`);
         const callback = requests.get(msg.id);
         requests.delete(msg.id);
-        callback(msg.result);
+        callback(msg.result, msg.error);
     }
   });
 }

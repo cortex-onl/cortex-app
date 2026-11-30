@@ -223,11 +223,14 @@ function permBody(p) {
 function permCard(p, withContext) {
   const can = (decision) => p.decisions?.includes(decision) ?? true;
   const persistent = p.decision_scopes?.allow_session === 'persistent';
-  const what = p.kind === 'edit' ? 'change a file' : p.kind === 'execute' ? 'run a command' : p.kind === 'fetch' ? 'reach the network' : 'do this';
+  const what = p.input?.kind === 'humanCommand' ? 'continue past a checkpoint'
+    : p.input?.kind === 'writeStdin' ? 'send terminal input'
+    : p.kind === 'edit' ? 'change a file' : p.kind === 'execute' ? 'run a command' : p.kind === 'fetch' ? 'reach the network' : 'do this';
   const isMerge = p.kind === 'merge';
   return h('div', { class: 'card need', 'data-perm': p.id, role: 'group', 'aria-label': `Approval: ${p.title}` },
     h('h3', null, p.title),
     withContext && !isMerge ? h('p', null, `${p.agent} in ${folder(p.cwd)} wants to ${what}.`) : null,
+    p.agent === 'codex' && p.tool === 'apply_patch' && p.cwd ? h('p', { class: 'path' }, p.cwd) : null,
     permBody(p),
     h('div', { class: 'acts' },
       can('allow') && h('button', { class: 'btn primary', onclick: (e) => decide(p.id, 'allow', e.currentTarget, isMerge) }, 'Allow'),
@@ -307,7 +310,7 @@ class Timeline {
       case 'permission.requested': this.endLive(); this.add(permCard(d, false)); break;
       case 'permission.resolved': {
         const card = this.root.querySelector(`[data-perm="${d.id}"]`);
-        if (card) { card.classList.remove('need'); card.querySelector('.acts')?.replaceWith(h('p', null, d.decision === 'deny' ? 'Denied.' : d.decision === 'cancelled' ? `Cancelled. ${d.note || ''}` : d.decision === 'allow_session' && d.decision_scope === 'persistent' ? 'Persistent approval sent to the agent.' : d.decision === 'allow_session' ? 'Allowed for this session.' : 'Allowed.')); }
+        if (card) { card.classList.remove('need'); card.querySelector('.acts')?.replaceWith(h('p', null, d.decision === 'deny' ? (d.requested_decision ? 'Declined by Cortex. ' + (d.note || '') : 'Denied.') : d.decision === 'cancelled' ? `Cancelled. ${d.note || ''}` : d.decision === 'allow_session' && d.decision_scope === 'persistent' ? 'Persistent approval sent to the agent.' : d.decision === 'allow_session' ? 'Allowed for this session.' : 'Allowed.')); }
         break;
       }
       case 'permission.auto': this.add(h('div', { class: d.decision === 'cancelled' ? 'note warn' : 'note' },
@@ -621,8 +624,8 @@ function renderNew() {
   const agentNotes = { local: 'Local option', hosted: 'Configured model server', test: 'Scripted test agent' };
   const pick = (a, type) => h('label', { class: 'pick' }, h('input', { type, name: 'agent', value: a.id, disabled: !a.available }), h('b', null, a.label), h('span', null, a.available ? (agentNotes[a.runs] || 'Uses the agent’s own login') : 'Unavailable on this host'));
   const modes = [
-    ['ask', 'Ask', 'The local tool loop asks about edits and commands. The Codex app server starts read-only. Cortex relays supported approval requests with complete previews. Trusted Codex commands can run without asking.'],
-    ['edits', 'Edits', 'The host allows local edit requests. The Codex app server can write in the sandboxed workspace. Cortex declines explicit patch requests and relays supported command requests with complete previews. Trusted commands can run without asking.'],
+    ['ask', 'Ask', 'The local tool loop asks about edits and commands. The Codex app server starts read-only. Cortex declines explicit patch requests and shows supported command approvals. Trusted Codex commands can run without asking.'],
+    ['edits', 'Edits', 'The host allows local edit requests. The Codex app server can write in the sandboxed workspace. Cortex declines explicit patch requests and shows supported command approvals. Trusted commands can run without asking.'],
     ['full', 'Full', 'The host skips approval prompts. Codex runs unrestricted.'],
   ];
   const modeHelp = h('p', { class: 'note' }, modes[0][2]);
@@ -737,7 +740,7 @@ function renderNew() {
     h('label', { class: 'check' }, raceBox, h('span', null, 'Send the same task to several agents and compare the answers')), profileBox,
     h('label', null, 'Folder on this machine', folderInput, h('datalist', { id: 'recent' }, recent.map((d) => h('option', { value: d })))), ownLabel,
     h('div', { class: 'pair' }, h('label', null, 'Model', model), h('label', null, 'Approvals', modeSel)), modeHelp,
-    h('p', { class: 'note' }, 'The Codex exec JSON fallback uses the sandbox for the selected mode without Cortex approval prompts.'),
+    h('p', { class: 'note' }, 'Cortex requests the selected mode’s sandbox for the Codex exec JSON fallback. Local Codex settings and configured arguments can override it.'),
     h('div', { class: 'submit' }, start));
   if (!window.CORTEX_DEMO) loadProfiles();
   main.replaceChildren(

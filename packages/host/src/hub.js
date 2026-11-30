@@ -62,6 +62,9 @@ export class Hub extends EventEmitter {
         this.#apply(s, ev);
       }
       this.checkpoints.register(s);
+      if (s.state === 'running' || s.state === 'waiting' || s.last_error?.code === 'host_restarted') {
+        this.#recoverPermissions(s);
+      }
       const interruptedRace = s.race_id && !this.races.has(s.race_id);
       if (interruptedRace) {
         s.race_id = null;
@@ -115,7 +118,7 @@ export class Hub extends EventEmitter {
     }
     return out;
   }
-  permView(p) { const { _resolve, _apply, ...pub } = p; return pub; }
+  permView(p) { const { _resolve, _apply, _resolveDecision, ...pub } = p; return pub; }
   partial(sessionId) { return this.sessions.get(sessionId)?._partial || ''; }
 
   // ---- the event log -------------------------------------------------------------------------
@@ -536,6 +539,19 @@ export class Hub extends EventEmitter {
   }
 
   // ---- approvals -----------------------------------------------------------------------------
+  #recoverPermissions(session) {
+    const unresolved = new Map();
+    for (const event of this.store.readEvents(session.id, 0, Infinity)) {
+      if (event.session_id !== session.id || !Number.isSafeInteger(event.seq) || !event.data) continue;
+      session.seq = Math.max(session.seq, event.seq);
+      if (event.type === 'permission.requested') unresolved.set(event.data.id, event.data.tool);
+      if (event.type === 'permission.resolved') unresolved.delete(event.data.id);
+    }
+    for (const [id, tool] of unresolved) {
+      this.event(session, 'permission.resolved', { id, tool, decision: 'cancelled', note: 'The host restarted.' });
+    }
+  }
+
   /** Called by an adapter when its agent wants to do something. Resolves to { decision, note }. */
   requestPermission(session, req) {
     if (session.state === 'closed') return Promise.resolve({ decision: 'deny', cancelled: true });
@@ -563,11 +579,13 @@ export class Hub extends EventEmitter {
       ...(decisions && { decisions }),
       ...(req.decisionScopes && { decision_scopes: req.decisionScopes }),
       ...(req.denyCancels && { deny_cancels: true }),
+      _resolveDecision: req.resolveDecision,
     };
     return new Promise((resolve) => {
       const cancel = () => this.#cancelPermission(session, perm, signal.reason);
       perm._resolve = (answer) => {
         signal?.removeEventListener('abort', cancel);
+        delete perm._resolveDecision;
         resolve(answer);
       };
       signal?.addEventListener('abort', cancel, { once: true });
@@ -586,12 +604,20 @@ export class Hub extends EventEmitter {
     }
     if (perm.race_id) return this.#decideRace(perm, decision, note);
     const session = this.must(perm.session_id);
+    // The adapter may refuse a positive answer if the displayed action is no longer current.
+    const effective = perm._resolveDecision?.(decision);
+    if (effective && effective.decision !== decision) {
+      perm.requested_decision = decision;
+      decision = effective.decision;
+      note = effective.note;
+    }
     perm.state = decision === 'deny' ? 'denied' : 'allowed';
     perm.decision = decision; perm.note = note || null; perm.decided_at = now();
     if (decision === 'allow_session' && !perm.decisions && !session.allow_tools.includes(perm.tool)) session.allow_tools.push(perm.tool);
     this.event(session, 'permission.resolved', {
       id, tool: perm.tool, decision, note: perm.note,
       ...(perm.decision_scopes?.[decision] && { decision_scope: perm.decision_scopes[decision] }),
+      ...(perm.requested_decision && { requested_decision: perm.requested_decision }),
     });
     perm._resolve({ decision, note: perm.note });
     return this.permView(perm);

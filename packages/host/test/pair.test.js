@@ -573,8 +573,8 @@ test('Codex approval copy identifies the app server, fallback and full mode', as
   const files = ['README.md', 'site/index.html', 'site/index.md', 'docs/SUPERIORITY.md'];
   const publicText = files.map((file) => readFileSync(new URL('../../../' + file, import.meta.url), 'utf8'));
   for (const copy of [guide, mode, ...publicText]) {
-    assert.match(copy, /When Codex uses its app server in ask or edits, Cortex relays supported approval requests with complete previews/);
-    assert.match(copy, /The exec JSON fallback uses the sandbox for the mode without Cortex approval prompts/);
+    assert.match(copy, /Cortex shows supported Codex app-server command approvals and human checkpoints/);
+    assert.match(copy, /The exec JSON fallback runs without Cortex approval prompts/);
     assert.match(copy, /Full runs without an approval wait/);
   }
 });

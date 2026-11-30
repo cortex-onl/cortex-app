@@ -13,18 +13,19 @@ import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
 
 const command = fileURLToPath(new URL('./fixtures/codex-app-server.js', import.meta.url));
 
-async function setup(t, { legacy = false, policy = {}, probeFailure = false, replaceable = false, resistTerm = false, discoverySentinel = false } = {}) {
+async function setup(t, { legacy = false, policy = {}, probeFailure = false, replaceable = false, resistTerm = false, discoverySentinel = false, incompatibleSchema = false } = {}) {
   process.env.CORTEX_HOST_MOCK = '1';
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'cortex-codex-test-')));
   const home = join(root, 'home');
   const previousHome = process.env.CORTEX_HOST_HOME;
   process.env.CORTEX_HOST_HOME = home;
   const previousPath = process.env.PATH;
+  const invocationMarker = join(root, 'grok-invoked');
   if (discoverySentinel) {
     const bin = join(root, 'bin');
     mkdirSync(bin);
     const sentinel = join(bin, 'grok');
-    writeFileSync(sentinel, '#!/bin/sh\necho "fixture discovery sentinel"\n');
+    writeFileSync(sentinel, '#!/bin/sh\ntouch "' + invocationMarker + '"\necho "fixture discovery sentinel"\nexit 2\n');
     chmodSync(sentinel, 0o755);
     process.env.PATH = `${bin}:${previousPath}`;
   }
@@ -55,6 +56,7 @@ ${old ? legacyHelp : ''}import(${JSON.stringify(new URL('./fixtures/codex-app-se
       codex: { command: replaceable ? executable : command, env: {
         CORTEX_CODEX_FIXTURE_TRACE: traceFile,
         CORTEX_CODEX_FIXTURE_LEGACY: legacy ? '1' : '0',
+        CORTEX_CODEX_FIXTURE_INCOMPATIBLE_SCHEMA: incompatibleSchema ? '1' : '0',
         CORTEX_CODEX_FIXTURE_POLICY: JSON.stringify(policy),
         CORTEX_CODEX_FIXTURE_RESIST_TERM: resistTerm ? '1' : '0',
         ...(probeFailure && { CORTEX_CODEX_FIXTURE_PROBE_MARKER: probeMarker }),
@@ -84,9 +86,9 @@ ${old ? legacyHelp : ''}import(${JSON.stringify(new URL('./fixtures/codex-app-se
   });
   await start();
 
-  const call = async (method, path, body, status = 200) => {
+  const call = async (method, path, body, status = 200, token = host.token) => {
     const response = await fetch(base + path, {
-      method, headers: { authorization: `Bearer ${host.token}`, 'content-type': 'application/json' },
+      method, headers: { ...(token && { authorization: 'Bearer ' + token }), 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const data = await response.json();
@@ -101,32 +103,25 @@ ${old ? legacyHelp : ''}import(${JSON.stringify(new URL('./fixtures/codex-app-se
   };
   const decide = (p, decision, note) => call('POST', `/v1/permissions/${p.id}`, { decision, note });
   const trace = () => existsSync(traceFile) ? readFileSync(traceFile, 'utf8').trim().split('\n').map(JSON.parse) : [];
-  return { call, session, wait, decide, trace, home, project, root, output, start, stop, probeMarker, install, base };
+  return { call, session, wait, decide, trace, home, project, root, output, start, stop, probeMarker, install, base, invocationMarker };
 }
 
 const decisions = (trace) => trace.filter((m) => typeof m.id === 'string' && m.id.startsWith('approval-')).map((m) => m.result);
 
-test('Codex ask waits for file approval with a diff and applies the approved edit', async (t) => {
+test('Codex ask declines explicit patches without waiting or writing', async (t) => {
   const h = await setup(t);
   const s = await h.session('ask', 'patch updated');
-  const w = await h.wait(s.id, 'permission_requested');
-  const [p] = w.pending_permissions;
-  assert.equal(w.session.state, 'waiting');
-  assert.equal(p.tool, 'apply_patch');
-  assert.equal(p.kind, 'edit');
-  assert.deepEqual(p.input.changes, [{ path: 'edited.txt', kind: { type: 'add' }, diff: 'fixture edit\n' }]);
-  assert.ok(!w.events.some((e) => e.type === 'turn.completed'));
+  const end = await h.wait(s.id, 'turn_completed');
+  assert.equal(end.last_message, 'Patch declined');
+  assert.deepEqual(end.pending_permissions, []);
+  assert.ok(!end.events.some((e) => e.type === 'permission.requested' || e.type === 'permission.auto'));
   assert.equal(existsSync(h.output), false);
-  assert.deepEqual(decisions(h.trace()), []);
-  await h.decide(p, 'allow');
-  const end = await h.wait(s.id, 'turn_completed', w.next_after);
-  assert.equal(end.last_message, 'Patch accepted');
-  assert.equal(readFileSync(h.output, 'utf8'), 'fixture edit\n');
-  assert.deepEqual(decisions(h.trace()), [{ decision: 'accept' }]);
+  assert.deepEqual(decisions(h.trace()), [{ decision: 'decline' }]);
   assert.deepEqual(end.session.usage, { input_tokens: 9, output_tokens: 4, cost_usd: 0 });
-  const { events } = await h.call('GET', `/v1/sessions/${s.id}/events`);
+  const { events } = await h.call('GET', '/v1/sessions/' + s.id + '/events');
   assert.deepEqual(events.find((e) => e.type === 'agent.ready').data, { model: 'fixture-model' });
-  assert.deepEqual(events.find((e) => e.type === 'tool.completed').data, { id: 'patch', status: 'completed', output: '' });
+  assert.deepEqual(events.find((e) => e.type === 'tool.started').data.input.changes, [{ path: 'edited.txt', kind: 'add' }]);
+  assert.deepEqual(events.find((e) => e.type === 'tool.completed').data, { id: 'patch', status: 'failed', output: '' });
   const beforeRefresh = h.trace().filter((m) => m.probe === 'app-server').length;
   const { agents } = await h.call('GET', '/v1/agents?fresh=true');
   const codex = agents.find((a) => a.id === 'codex');
@@ -137,11 +132,11 @@ test('Codex ask waits for file approval with a diff and applies the approved edi
 
 test('Codex receives a decline and finishes the turn normally', async (t) => {
   const h = await setup(t);
-  const s = await h.session('ask', 'edit');
+  const s = await h.session('ask', 'command');
   const w = await h.wait(s.id, 'permission_requested');
   await h.decide(w.pending_permissions[0], 'deny', 'Keep the file untouched.');
   const end = await h.wait(s.id, 'turn_completed', w.next_after);
-  assert.equal(end.last_message, 'Patch declined');
+  assert.equal(end.last_message, 'Command declined');
   assert.deepEqual(decisions(h.trace()), [{ decision: 'decline' }]);
   assert.equal(existsSync(h.output), false);
   assert.equal(end.events.find((e) => e.type === 'permission.resolved').data.note, 'Keep the file untouched.');
@@ -200,7 +195,7 @@ test('Codex full uses unrestricted mode with no approval wait', async (t) => {
 
 test('Codex interrupts a pending approval and resumes its saved thread after a restart', async (t) => {
   const h = await setup(t);
-  const s = await h.session('ask', 'edit');
+  const s = await h.session('ask', 'command');
   const w = await h.wait(s.id, 'permission_requested');
   await h.call('POST', `/v1/sessions/${s.id}/interrupt`);
   const end = await h.wait(s.id, 'turn_completed', w.next_after);
@@ -215,7 +210,7 @@ test('Codex interrupts a pending approval and resumes its saved thread after a r
   const resumed = await h.call('POST', `/v1/sessions/${s.id}/turns`, { text: 'just reply' });
   assert.equal((await h.wait(s.id, 'turn_completed', resumed.after)).last_message, 'Resumed');
   assert.equal(h.trace().find((m) => m.method === 'thread/resume').params.threadId, 'fixture-thread');
-  const last = await h.call('POST', `/v1/sessions/${s.id}/turns`, { text: 'edit' });
+  const last = await h.call('POST', `/v1/sessions/${s.id}/turns`, { text: 'command' });
   await h.wait(s.id, 'permission_requested', last.after);
   const { pid } = h.trace().findLast((m) => m.pid);
   assert.equal((await h.call('DELETE', `/v1/sessions/${s.id}`)).state, 'closed');
@@ -268,7 +263,7 @@ async function trySessionApproval(h, p) {
   return answer.status;
 }
 
-test('Codex declines an approval if its complete diff or command will not fit', async (t) => {
+test('Codex declines explicit patches and commands whose previews are too large', async (t) => {
   const h = await setup(t);
   const large = 'x'.repeat(8_001);
   const s = await h.session('ask');
@@ -291,40 +286,38 @@ test('Codex declines an approval if its complete diff or command will not fit', 
   assert.equal(existsSync(h.output), false);
   for (const [i, result] of results.entries()) {
     assert.equal(result.last_message, requests[i][0]);
-    assert.match(result.events.find((e) => e.type === 'permission.skipped').data.note, /too large/i);
+    assert.match(result.events.find((e) => e.type === 'permission.skipped').data.note, i === 0 ? /cannot bind/i : /too large/i);
   }
 });
 
 test('Codex a stale patch cannot create a session allowance or be applied', async (t) => {
   const h = await setup(t);
   const s = await h.session('ask', fixturePatch({ stale: true }));
-  const w = await h.wait(s.id, 'permission_requested');
-  const [p] = w.pending_permissions;
-  const status = await trySessionApproval(h, p);
-  await h.wait(s.id, 'turn_completed', w.next_after);
+  const w = await h.wait(s.id, 'turn_completed');
+  assert.equal(w.last_message, 'Patch declined');
+  assert.deepEqual(w.pending_permissions, []);
   assert.deepEqual(decisions(h.trace()), [{ decision: 'decline' }]);
   assert.equal(existsSync(h.output), false);
   const saved = JSON.parse(readFileSync(join(h.home, 'sessions', s.id, 'session.json'), 'utf8'));
   assert.deepEqual(saved.allow_tools, []);
-  assert.equal(status, 400);
   const next = await nextTurn(h, s, 'edit');
-  await h.wait(s.id, 'permission_requested', next.after);
+  assert.equal((await h.wait(s.id, 'turn_completed', next.after)).last_message, 'Patch declined');
 });
 
-test('Codex file consent cannot authorize a later outside path or root grant', async (t) => {
+test('Codex in-folder patches do not authorize a later outside path or root grant', async (t) => {
   const h = await setup(t);
   const s = await h.session('ask', 'edit');
-  const w = await h.wait(s.id, 'permission_requested');
-  const status = await trySessionApproval(h, w.pending_permissions[0]);
-  await h.wait(s.id, 'turn_completed', w.next_after);
+  const first = await h.wait(s.id, 'turn_completed');
+  assert.equal(first.last_message, 'Patch declined');
+  assert.deepEqual(first.pending_permissions, []);
   const followUps = [];
   for (const text of ['unsafe outside', 'unsafe grant']) {
     const next = await nextTurn(h, s, text);
     followUps.push(await h.wait(s.id, 'turn_completed', next.after));
   }
   assert.equal(existsSync(join(h.root, 'outside.txt')), false);
-  assert.equal(status, 400);
-  assert.deepEqual(decisions(h.trace()), [{ decision: 'accept' }, { decision: 'decline' }, { decision: 'decline' }]);
+  assert.equal(existsSync(h.output), false);
+  assert.deepEqual(decisions(h.trace()), Array.from({ length: 3 }, () => ({ decision: 'decline' })));
   for (const end of followUps) {
     assert.equal(end.last_message, 'Patch declined');
     assert.ok(!end.events.some((e) => e.type === 'permission.auto'));
@@ -340,10 +333,9 @@ test('Codex ignores a saved tool allowance for explicit approvals', async (t) =>
   writeFileSync(savedPath, JSON.stringify({ ...saved, allow_tools: ['apply_patch', 'shell'] }));
   await h.start();
   const next = await nextTurn(h, s, 'edit');
-  const w = await h.wait(s.id, 'permission_requested', next.after);
-  assert.equal(w.pending_permissions[0].tool, 'apply_patch');
-  await h.decide(w.pending_permissions[0], 'deny');
-  await h.wait(s.id, 'turn_completed', w.next_after);
+  const w = await h.wait(s.id, 'turn_completed', next.after);
+  assert.equal(w.last_message, 'Patch declined');
+  assert.ok(!w.events.some((e) => e.type === 'permission.auto'));
   const commandTurn = await nextTurn(h, s, 'command');
   await h.wait(s.id, 'permission_requested', commandTurn.after);
 });
@@ -408,7 +400,7 @@ test('Codex CLI shutdown reaps an app server that ignores SIGTERM', async (t) =>
     try { if ((await fetch(addr)).ok) break; } catch { /* wait for the test listener */ }
     await delay(20);
   }
-  const s = await h.session('ask', 'edit');
+  const s = await h.session('ask', 'command');
   await h.wait(s.id, 'permission_requested');
   child = h.trace().findLast((m) => m.pid).pid;
   proc.kill('SIGTERM');
@@ -447,18 +439,37 @@ test('Codex sees a same-path executable upgrade before starting a new session', 
   assert.equal(refreshed.agents.find((a) => a.id === 'codex').transport, 'codex app-server (stdio)');
 });
 
+test('Codex workspace audit accepts an alias above the canonical workspace', async (t) => {
+  const { isWorkspaceChange } = await import('../src/agents/codex-approval.js');
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'cortex-codex-alias-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const parent = join(root, 'physical');
+  const alias = join(root, 'alias');
+  const cwd = join(parent, 'project');
+  mkdirSync(cwd, { recursive: true });
+  symlinkSync(parent, alias);
+  mkdirSync(join(cwd, 'dir'));
+  symlinkSync(join(cwd, 'dir'), join(cwd, 'link'));
+
+  const change = (path) => [{ path, kind: { type: 'add' }, diff: '' }];
+  assert.equal(isWorkspaceChange(cwd, change(join(alias, 'project', 'new.txt'))), true);
+  assert.equal(isWorkspaceChange(cwd, change(join(alias, 'project', 'link', 'new.txt'))), false);
+  assert.equal(isWorkspaceChange(cwd, change(join(alias, 'new.txt'))), false);
+});
+
 test('Codex stand-in tests disable unrelated vendor discovery', async (t) => {
   const h = await setup(t, { discoverySentinel: true });
   const { agents } = await h.call('GET', '/v1/agents?fresh=true');
   assert.equal(agents.find((a) => a.id === 'grok').available, false);
+  assert.equal(existsSync(h.invocationMarker), false);
 });
 
 test('Codex vendor resolution cancels only the corresponding pending request', async (t) => {
   const h = await setup(t);
-  const other = await h.session('ask', 'edit');
+  const other = await h.session('ask', 'command');
   const otherWait = await h.wait(other.id, 'permission_requested');
   const marker = join(h.root, 'withdraw');
-  const s = await h.session('ask', fixturePatch({ resolved: marker }));
+  const s = await h.session('ask', fixtureCommand({ resolved: marker }));
   const w = await h.wait(s.id, 'permission_requested');
   writeFileSync(marker, '');
   for (let i = 0; i < 100; i++) {
@@ -525,17 +536,17 @@ test('Codex supervised edits cannot overwrite an outside sentinel through a hard
   }
 });
 
-test('Codex ask rejects an approved path whose parent was replaced while waiting', async (t) => {
+test('Codex ask declines patch requests against substituted parents', async (t) => {
   const h = await setup(t);
   const sub = join(h.project, 'sub');
   for (const substitute of [() => symlinkSync(h.root, sub, 'dir'), () => mkdirSync(sub)]) {
     mkdirSync(sub);
-    const s = await h.session('ask', fixturePatch({ change: { path: 'sub/fixture.txt' } }));
-    const w = await h.wait(s.id, 'permission_requested');
     renameSync(sub, sub + '-old');
     substitute();
-    await h.decide(w.pending_permissions[0], 'allow');
-    const end = await h.wait(s.id, 'turn_completed', w.next_after);
+    const s = await h.session('ask', fixturePatch({ change: { path: 'sub/fixture.txt' } }));
+    const end = await h.wait(s.id, 'turn_completed');
+    assert.deepEqual(end.pending_permissions, []);
+    assert.deepEqual(decisions(h.trace()).at(-1), { decision: 'decline' });
     assert.equal(end.last_message, 'Patch declined');
     assert.equal(existsSync(join(h.root, 'fixture.txt')), false);
     assert.equal(existsSync(join(sub, 'fixture.txt')), false);
@@ -552,6 +563,9 @@ test('Codex fails the turn if it reports an unexpected completed file change', a
     assert.match(end.session.last_error.message, /without a matching approval or workspace change/i);
     assert.ok(end.events.some((e) => e.type === 'permission.skipped'));
     assert.ok(!end.events.some((e) => e.type === 'tool.completed' && e.data.status === 'completed'));
+    const failed = end.events.find((e) => e.type === 'tool.completed' && e.data.id === 'patch')?.data;
+    assert.equal(failed?.status, 'failed');
+    assert.equal(failed?.output, end.session.last_error.message);
   }
   assert.equal(existsSync(h.output), true);
   assert.equal(existsSync(join(h.root, 'outside.txt')), true);
@@ -564,7 +578,8 @@ test('Codex relays reviewable stdin and human command requests and refuses stand
   assert.deepEqual(decisions(h.trace()), [{ permissions: {}, scope: 'turn' }]);
   assert.match(end.events.find((e) => e.type === 'permission.skipped').data.note, /additional permissions/i);
   for (const kind of ['writeStdin', 'humanCommand']) {
-    const s = await h.session('ask', fixtureCommand({ kind }));
+    const recipient = kind === 'writeStdin' ? { processId: 'fixture-pty', command: 'cat' } : undefined;
+    const s = await h.session('ask', fixtureCommand({ kind, recipient }));
     const w = await h.wait(s.id, 'permission_requested');
     const [p] = w.pending_permissions;
     assert.equal(p.input.kind, kind);
@@ -586,12 +601,217 @@ test('Codex public mode and decision descriptions reach the host guide, OpenAPI 
   const tools = JSON.parse(mcp.stdout).result.tools;
   const mode = spec.paths['/v1/sessions'].post.requestBody.content['application/json'].schema.properties.mode.description;
   assert.match(mode, /Codex.*exec JSON/);
+  assert.match(mode, /Local Codex settings and configured arguments can override it/);
   assert.ok(guide.includes(mode));
   assert.equal(tools.find((x) => x.name === 'cortex_sessions_create').inputSchema.properties.mode.description, mode);
   const decision = spec.paths['/v1/permissions/{id}'].post.requestBody.content['application/json'].schema.properties.decision.description;
   assert.match(decision, /pending request’s decisions/);
   assert.ok(guide.includes(decision));
   assert.equal(tools.find((x) => x.name === 'cortex_permissions_decide').inputSchema.properties.decision.description, decision);
+  for (const doc of ['README.md', 'docs/CLAIMS.md']) {
+    const text = readFileSync(new URL('../../../' + doc, import.meta.url), 'utf8');
+    assert.match(text, /Cortex declines the separate request for additional permissions for the turn/);
+    assert.match(text, /Approval of an individual command can authorize the additional permissions shown in its request/);
+  }
   const web = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
   assert.match(web, /Codex.*app.server.*approval/i);
+});
+
+test('Codex declines a supervised patch before a post-reply parent swap is possible', async (t) => {
+  const h = await setup(t);
+  const sub = join(h.project, 'sub');
+  mkdirSync(sub);
+  const s = await h.session('ask', fixturePatch({ change: { path: 'sub/fixture.txt' }, swapAfterReply: true }));
+  const first = await h.call('GET', '/v1/sessions/' + s.id + '/wait?timeout_s=3');
+  if (first.reason === 'permission_requested') await h.decide(first.pending_permissions[0], 'allow');
+  const end = first.reason === 'turn_completed' ? first : await h.wait(s.id, 'turn_completed', first.next_after);
+  assert.equal(existsSync(join(h.root, 'fixture.txt')), false, 'the vendor must never receive permission to write through the replaced parent');
+  assert.equal(end.last_message, 'Patch declined');
+  assert.deepEqual(decisions(h.trace()), [{ decision: 'decline' }]);
+  assert.equal(first.events.some((ev) => ev.type === 'permission.requested'), false);
+});
+
+test('Codex stale patch never appears allowed in approval API or replay', async (t) => {
+  const h = await setup(t);
+  const s = await h.session('ask', fixturePatch({ stale: true }));
+  const first = await h.call('GET', '/v1/sessions/' + s.id + '/wait?timeout_s=3');
+  const { permissions } = await h.call('GET', '/v1/permissions');
+  const answer = permissions.length && await h.decide(permissions[0], 'allow');
+  if (first.reason !== 'turn_completed') await h.wait(s.id, 'turn_completed', first.next_after);
+  const { events } = await h.call('GET', '/v1/sessions/' + s.id + '/events');
+  assert.deepEqual(decisions(h.trace()), [{ decision: 'decline' }]);
+  assert.equal(answer?.state, undefined, 'there must be no positive API answer for an unbindable patch');
+  assert.ok(!events.some((e) => e.type === 'permission.resolved' && e.data.decision === 'allow'));
+  assert.equal(existsSync(h.output), false);
+});
+
+test('Codex fails a turn and its tool on an unexpected write during interrupt', async (t) => {
+  const h = await setup(t);
+  const s = await h.session('ask', 'write on interrupt');
+  const w = await h.wait(s.id, 'permission_requested');
+  await h.call('POST', '/v1/sessions/' + s.id + '/interrupt');
+  const end = await h.wait(s.id, 'turn_failed', w.next_after);
+  assert.match(end.session.last_error.message, /without a matching approval or workspace change/i);
+  const tool = end.events.find((e) => e.type === 'tool.completed' && e.data.id === 'unexpected')?.data;
+  assert.equal(tool?.status, 'failed');
+  assert.equal(tool?.output, end.session.last_error.message);
+  assert.equal(readFileSync(join(h.project, 'unexpected.txt'), 'utf8'), 'fixture edit\n');
+});
+
+test('Codex replay cancels a request left waiting when the host exited', async (t) => {
+  const h = await setup(t);
+  const s = await h.session('ask', 'command');
+  const w = await h.wait(s.id, 'permission_requested');
+  const [approval] = w.pending_permissions;
+  const sessionDir = join(h.home, 'sessions', s.id);
+  const saved = readFileSync(join(sessionDir, 'session.json'));
+  const log = readFileSync(join(sessionDir, 'events.jsonl'));
+  await h.stop();
+  // Restore the files as they were when the host was still waiting, before orderly shutdown.
+  writeFileSync(join(sessionDir, 'session.json'), saved);
+  writeFileSync(join(sessionDir, 'events.jsonl'), log);
+  await h.start();
+  const replay = await h.wait(s.id, 'turn_failed');
+  assert.deepEqual(replay.pending_permissions, []);
+  const resolution = replay.events.find((e) => e.type === 'permission.resolved');
+  assert.equal(resolution?.data.id, approval.id);
+  assert.equal(resolution?.data.decision, 'cancelled');
+  assert.ok(resolution.seq < replay.events.find((e) => e.type === 'turn.failed').seq);
+});
+
+test('Codex refuses a positive-only offer without trapping a paired approver', async (t) => {
+  const h = await setup(t);
+  const { code } = await h.call('POST', '/v1/devices/pairings', { scopes: ['read', 'approve'] });
+  const { token } = await h.call('POST', '/v1/pair', { code }, 200, null);
+  const s = await h.session('ask', fixtureCommand({ availableDecisions: ['accept'] }));
+  const first = await h.call('GET', '/v1/sessions/' + s.id + '/wait?timeout_s=3');
+  const pending = await h.call('GET', '/v1/permissions', undefined, 200, token);
+  assert.deepEqual(pending.permissions.map(({ decisions }) => decisions), []);
+  assert.equal(first.reason, 'turn_completed');
+  assert.equal(h.trace().find((m) => m.id === 'approval-1')?.error?.code, -32602);
+});
+
+test('Codex discovery reports a help-advertising binary with an incompatible schema', async (t) => {
+  const h = await setup(t, { incompatibleSchema: true });
+  const { agents } = await h.call('GET', '/v1/agents?fresh=true');
+  const agent = agents.find((a) => a.id === 'codex');
+  assert.equal(agent.available, false);
+  assert.match(agent.diagnostic, /app-server.*protocol/i);
+  const s = await h.session('ask', 'just reply');
+  const end = await h.wait(s.id, 'turn_failed');
+  assert.match(end.session.last_error.message, /app-server.*protocol/i);
+  assert.ok(!h.trace().some((m) => m.exec || m.method === 'turn/start'));
+});
+
+test('Codex exec passes initial and resumed option-looking prompts through stdin', async (t) => {
+  const h = await setup(t, { legacy: true });
+  const prompt = '--dangerously-bypass-approvals-and-sandbox';
+  const s = await h.session('ask', prompt);
+  await h.wait(s.id, 'turn_completed');
+  const next = await nextTurn(h, s, prompt);
+  await h.wait(s.id, 'turn_completed', next.after);
+  const runs = h.trace().filter((m) => m.exec);
+  assert.deepEqual(runs.map((m) => m.exec.slice(-2)), [['--', '-'], ['--', '-']]);
+  for (const { exec, stdin } of runs) {
+    assert.ok(!exec.includes(prompt));
+    assert.equal(stdin, prompt);
+  }
+});
+
+test('Codex historical patch cards show the full base in the inbox and timeline', () => {
+  const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+  const renderer = app.slice(app.indexOf('function permBody('), app.indexOf('// ---- the session timeline'));
+  const cwd = '/work/one/project';
+  const cards = runInNewContext(renderer + '\n[permCard(p, true), permCard(p, false)]', {
+    h: (tag, attrs, ...children) => [tag, children], folder: (path) => path.split('/').at(-1),
+    p: { agent: 'codex', kind: 'edit', tool: 'apply_patch', title: 'edit: src/index.js', cwd,
+      input: { changes: [{ path: 'src/index.js', kind: { type: 'update' }, diff: '+fixture' }] } },
+  });
+  assert.equal(cards.length, 2);
+  for (const card of cards) assert.ok(card.flat(Infinity).some((value) => String(value).includes(cwd)));
+});
+
+test('Codex CLI TTY follow shows the full input and only offers listed choices', async (t) => {
+  const h = await setup(t);
+  const input = fixtureCommand({ command: 'printf full-review-data', cwd: h.root, availableDecisions: ['decline'] });
+  const tty = 'data:text/javascript,Object.defineProperty(process.stdout,"isTTY",%7Bvalue:true%7D)';
+  const child = spawn(process.execPath, ['--import', tty, cli, 'run', 'codex', input, '--cwd', h.project], {
+    env: { ...process.env, CORTEX_HOST_URL: h.base }, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let text = '';
+  child.stdout.setEncoding('utf8').on('data', (chunk) => { text += chunk; });
+  child.stderr.setEncoding('utf8').on('data', (chunk) => { text += chunk; });
+  const exit = once(child, 'close');
+  t.after(() => child.kill('SIGKILL'));
+  for (let i = 0; i < 100 && !text.includes('cortex-host deny'); i++) await delay(20);
+  const [pending] = (await h.call('GET', '/v1/permissions')).permissions;
+  await h.decide(pending, 'deny');
+  assert.deepEqual(await exit, [0, null], text);
+  assert.match(text, /"command": "printf full-review-data"/);
+  assert.ok(text.includes(JSON.stringify(h.root)));
+  assert.ok(text.includes('cortex-host deny ' + pending.id));
+  assert.ok(!text.includes('cortex-host approve'));
+});
+
+test('Codex requests and relays a reason-only human checkpoint', async (t) => {
+  const h = await setup(t);
+  for (const decision of ['allow', 'deny']) {
+    const s = await h.session('ask', 'human checkpoint');
+    const w = await h.wait(s.id, 'permission_requested');
+    const [approval] = w.pending_permissions;
+    assert.equal(approval.input.kind, 'humanCommand');
+    assert.equal(approval.input.description, 'Checkpoint before deploy');
+    assert.deepEqual(approval.decisions, ['allow', 'deny']);
+    await h.decide(approval, decision);
+    await h.wait(s.id, 'turn_completed', w.next_after);
+  }
+  assert.deepEqual(decisions(h.trace()), [{ decision: 'accept' }, { decision: 'decline' }]);
+});
+
+test('Codex stdin preview identifies its recipient and refuses unbound input', async (t) => {
+  const h = await setup(t);
+  const recipient = { command: 'cat > received.txt', processId: 'fixture-pty-1' };
+  const s = await h.session('ask', fixtureCommand({ kind: 'writeStdin', command: 'literal stdin', recipient }));
+  const w = await h.wait(s.id, 'permission_requested');
+  const [p] = w.pending_permissions;
+  assert.equal(p.input.command, 'literal stdin');
+  assert.deepEqual(p.input.recipient, { ...recipient, cwd: h.project });
+  assert.deepEqual(p.decisions, ['allow', 'deny']);
+  await h.decide(p, 'allow');
+  await h.wait(s.id, 'turn_completed', w.next_after);
+  const next = await nextTurn(h, s, fixtureCommand({ kind: 'writeStdin', command: 'literal stdin' }));
+  const end = await h.wait(s.id, 'turn_completed', next.after);
+  assert.equal(end.last_message, 'Command declined');
+  assert.deepEqual(end.pending_permissions, []);
+  assert.deepEqual(decisions(h.trace()), [{ decision: 'accept' }, { decision: 'decline' }]);
+});
+
+test('Codex records a requested allow separately when the terminal has exited', async (t) => {
+  const h = await setup(t);
+  const marker = join(h.root, 'retire-terminal');
+  const s = await h.session('ask', fixtureCommand({
+    kind: 'writeStdin', command: 'literal stdin', recipient: { processId: 'fixture-pty', command: 'cat' }, retireRecipient: marker,
+  }));
+  const w = await h.wait(s.id, 'permission_requested');
+  const [p] = w.pending_permissions;
+  const eventsPath = '/v1/sessions/' + s.id + '/events';
+  writeFileSync(marker, '');
+  let retired = false;
+  for (let i = 0; i < 100 && !retired; i++) {
+    retired = (await h.call('GET', eventsPath)).events.some((e) => e.type === 'tool.completed' && e.data.id === 'command');
+    if (!retired) await delay(10);
+  }
+  assert.ok(retired);
+  const answer = await h.decide(p, 'allow');
+  const end = await h.wait(s.id, 'turn_completed', w.next_after);
+  assert.equal(answer.state, 'denied');
+  assert.equal(answer.requested_decision, 'allow');
+  assert.equal(answer.decision, 'deny');
+  const resolution = end.events.find((e) => e.type === 'permission.resolved')?.data;
+  assert.equal(resolution.id, p.id);
+  assert.equal(resolution.requested_decision, 'allow');
+  assert.equal(resolution.decision, 'deny');
+  assert.equal(resolution.note, answer.note);
+  assert.match(resolution.note, /terminal.*changed/);
+  assert.deepEqual(decisions(h.trace()), [{ decision: 'decline' }]);
 });

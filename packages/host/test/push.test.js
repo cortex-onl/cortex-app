@@ -101,6 +101,7 @@ async function fixture(t, push = {}) {
   }
   return {
     call, ok, approval, requests, codes, endpoint, path, origin, home,
+    emit: (event) => host.hub.emit('event', event),
     get base() { return base; },
     get token() { return host.token; },
     async restart() { await stop(); await start(); },
@@ -1124,4 +1125,40 @@ test('credential changes retire the worker enrollment and retry cleanup with the
   assert.equal(await resetPushSettings({ ...options, currentToken: 'new-token', keepToken: 'new-token' }), undefined);
   assert.equal(f.subscriptions.size, 0);
   assert.equal(await readPushState(), undefined);
+});
+
+test('Codex push carries only review identifiers and always opens the exact approval', async (t) => {
+  const f = await fixture(t);
+  const client = device();
+  await f.sub(client);
+  const session_id = 'ses_0123456789ab', permission_id = 'perm_abcdef123456';
+  f.emit({ type: 'permission.requested', session_id, data: { id: permission_id, agent: 'codex', input: 'PRIVATE' } });
+  await expectRequests(f.requests, 1);
+  const payload = JSON.parse(decrypt(f.requests[0].body, client));
+  const listeners = new Map(), shown = [], requests = [], opened = [];
+  globals(t, {
+    indexedDB: fakeDatabase({ id: 'push_fixture', token: 'fixture-host-token', directAllow: true }),
+    self: {
+      addEventListener: (type, fn) => listeners.set(type, fn),
+      registration: { showNotification: async (_title, options) => shown.push(options) },
+      location: new URL('https://example.invalid/sw.js'),
+      clients: { matchAll: async () => [], openWindow: async (url) => opened.push(url) },
+      Notification: { maxActions: 2 },
+    },
+  });
+  t.mock.method(globalThis, 'fetch', async (...args) => { requests.push(args); return { ok: true }; });
+  await import('../web/sw.js?codexReview');
+  const dispatch = async (type, init) => {
+    let work;
+    listeners.get(type)({ ...init, waitUntil: (promise) => { work = promise; } });
+    await work;
+  };
+  await dispatch('push', { data: { json: () => payload } });
+  assert.deepEqual(shown[0].actions, [{ action: 'review', title: 'Review' }]);
+  for (const action of ['', 'review', 'allow', 'deny']) {
+    await dispatch('notificationclick', { action, notification: { data: shown[0].data, close() {} } });
+  }
+  assert.deepEqual(requests, []);
+  assert.deepEqual(opened, Array(4).fill('https://example.invalid/#/approval/' + session_id + '/' + permission_id));
+  assert.deepEqual(payload, { type: 'approval_review', session_id, permission_id });
 });

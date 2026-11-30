@@ -203,6 +203,8 @@ struct Permission: Codable, Identifiable, Hashable {
 
     var folder: String { (cwd ?? "").split(separator: "/").last.map(String.init) ?? "/" }
     var ask: String {
+        if input?["kind"]?.string == "humanCommand" { return "continue past a checkpoint" }
+        if input?["kind"]?.string == "writeStdin" { return "send terminal input" }
         switch kind {
         case "edit": return "change a file"
         case "execute": return "run a command"

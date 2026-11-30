@@ -3,6 +3,7 @@ import { statSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { cliVersion, start, stopChild } from './proc.js';
 import { CodexAppServerRun } from './codex-app-server.js';
+import { checkCodexProtocol } from './codex-protocol.js';
 import { onLines, clip, which } from '../util.js';
 
 const SANDBOX = { ask: 'read-only', edits: 'workspace-write', full: 'danger-full-access' };
@@ -18,11 +19,11 @@ class CodexRun {
     if (!s.native.thread_id) args.push('-s', SANDBOX[s.mode] || 'read-only');
     else args.push('-c', `sandbox_mode="${SANDBOX[s.mode] || 'read-only'}"`);
     if (s.model) args.push('-m', s.model);
-    args.push(...this.extra, ...(this.cfg.args || []), text);
+    args.push(...this.extra, ...(this.cfg.args || []), '--', '-');
     return new Promise((resolve, reject) => {
       let proc;
       try { proc = this.proc = start(this.cfg.command || 'codex', args, { cwd: s.cwd, env: this.cfg.env }); } catch (err) { reject(err); return; }
-      proc.stdin.end();
+      proc.stdin.end(text);
       let failure = null, finished = false;
       onLines(proc.stdout, (line) => {
         let ev; try { ev = JSON.parse(line); } catch { return; }
@@ -70,11 +71,11 @@ class CodexRun {
   close() { this.cancelled = true; return stopChild(this.proc); }
 }
 
-const approvals = 'Codex runs in its own sandbox: ask is read-only, edits may write inside the folder, full is unrestricted.';
+const approvals = 'Cortex requests the mode’s Codex sandbox without approval prompts. Local Codex settings and configured arguments can override it.';
 const execTransport = { transport: 'codex exec --json', approvals };
 const appTransport = {
   transport: 'codex app-server (stdio)',
-  approvals: 'Cortex relays Codex approval requests it can show in full. Ask starts read-only and can approve in-folder patches once. Edits allows sandboxed workspace writes and declines explicit patch approvals. Codex can run trusted commands without asking in either mode. Full runs unrestricted without approval prompts.',
+  approvals: 'Cortex relays Codex approval requests it can show in full. Ask starts read-only. Edits allows sandboxed workspace writes. Cortex declines explicit patches in both modes. Codex can run trusted commands without asking in either mode. Full runs unrestricted without approval prompts.',
 };
 const probes = new WeakMap();
 const defaultConfig = {};
@@ -92,10 +93,14 @@ function appServerArgs(cfg, path = which(cfg.command || 'codex'), refresh = fals
   const cached = probes.get(key);
   if (cached?.identity === identity && (!refresh || !cached.settled)) return cached.result;
   const entry = { identity, settled: false };
+  const env = { ...process.env, ...cfg.env };
   entry.result = new Promise((resolve, reject) => {
-    execFile(path, ['app-server', '--help'], { timeout: 8000, killSignal: 'SIGKILL', env: { ...process.env, ...cfg.env } }, (err, stdout, stderr) => {
+    execFile(path, ['app-server', '--help'], { timeout: 8000, killSignal: 'SIGKILL', env }, (err, stdout, stderr) => {
       if (!err && /^\s*Usage:.*\bapp-server\b/m.test(stdout)) {
-        resolve(/^\s+--listen\b/m.test(stdout) ? ['--listen', 'stdio://'] : []);
+        checkCodexProtocol(path, env).then(
+          () => resolve(/^\s+--listen\b/m.test(stdout) ? ['--listen', 'stdio://'] : []),
+          reject,
+        );
       } else if (typeof err?.code === 'number' && !err.killed
           && /(?:unrecognized|unknown|invalid) subcommand ['"`]?app-server\b/i.test(stderr)) {
         resolve(null);
@@ -122,7 +127,12 @@ export const codex = {
     const found = await cliVersion(cfg.command || 'codex');
     if (!found?.ok) return found;
     // The transport this install will use; the registry lists it in place of the descriptor's default.
-    return { ...found, ...((await appServerArgs(cfg, found.path, true)) ? appTransport : execTransport) };
+    try {
+      return { ...found, ...((await appServerArgs(cfg, found.path, true)) ? appTransport : execTransport) };
+    } catch (err) {
+      if (!err.protocolIncompatible) throw err;
+      return { ok: false, diagnostic: err.message };
+    }
   },
   create(session, io, cfg = {}) {
     let run, cancelled = false;

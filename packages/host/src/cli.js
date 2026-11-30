@@ -47,13 +47,25 @@ const HELP = `cortex-host ${VERSION}: run coding agents on this machine and driv
 From a checkout, use node packages/host/src/cli.js in place of cortex-host. After the package bin is on PATH, the name cortex-host is that file.
 Output is JSON for structured values when piped or with --json. The pair command prints links and a QR unless given --json. Agents: read ${baseUrl()}/llms.txt.`;
 
+function approvalReview({ id, title, cwd, input, decisions }) {
+  const choices = decisions ?? ['allow', 'allow_session', 'deny'];
+  const answers = {
+    allow: 'cortex-host approve ' + id,
+    allow_session: 'cortex-host approve ' + id + ' --session',
+    deny: 'cortex-host deny ' + id,
+  };
+  const instructions = choices.map((choice) => answers[choice]).filter(Boolean);
+  return '\n  Approval request\n' + JSON.stringify({ title, cwd, input }, null, 2)
+    + (instructions.length ? '\n  ' + instructions.join('\n  ') : '');
+}
+
 async function follow(id, after = 0) {
   for (;;) {
     const r = await callOp('sessions.wait', { id, after, timeout_s: 300 });
     for (const ev of r.events) {
       if (ev.type === 'message.completed') print(asJson ? ev : `\n${ev.data.text}`);
-      else if (ev.type === 'tool.started') print(asJson ? ev : `  > ${ev.data.title}`);
-      else if (ev.type === 'permission.requested') print(asJson ? ev : `\n  needs approval: ${ev.data.title}\n  cortex-host approve ${ev.data.id}   or   cortex-host deny ${ev.data.id}`);
+      else if (ev.type === 'tool.started') print(asJson ? ev : '  > ' + JSON.stringify(String(ev.data.title ?? '')).slice(1, -1));
+      else if (ev.type === 'permission.requested') print(asJson ? ev : approvalReview(ev.data));
       else if (ev.type === 'turn.failed') print(asJson ? ev : `\nfailed: ${ev.data.message}\nfix:    ${ev.data.fix}`);
     }
     after = r.next_after;
