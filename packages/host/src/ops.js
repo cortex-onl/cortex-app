@@ -6,6 +6,7 @@ import { PROFILE_KEYS } from './profiles.js';
 import { detectAgents } from './agents/index.js';
 import { DEVICE_SCOPES } from './devices.js';
 import { changes } from './changes.js';
+import { memoryStatus, proposeMemory } from './memory.js';
 import { inspect } from './worktrees.js';
 import { ApiError, VERSION } from './util.js';
 
@@ -91,6 +92,9 @@ export const OPS = [
     input: { code: { type: 'string', required: true, description: 'The single-use pairing code.' }, name: { type: 'string', description: 'A label for the device that is claiming the code.' } } },
   { name: 'devices.list', method: 'GET', scope: 'admin', path: '/v1/devices', summary: 'List paired devices and their scopes, activity and revocation dates.', input: {} },
   { name: 'devices.revoke', method: 'DELETE', scope: 'admin', path: '/v1/devices/{id}', summary: 'Revoke a device token and close its active event streams and stop its push deliveries.', input: { id: ID('device') } },
+  { name: 'memory.status', method: 'GET', scope: 'read', path: '/v1/memory', summary: 'Report whether the memory CLI is on PATH and its version if available.', input: {} },
+  { name: 'memory.propose', method: 'POST', scope: 'control', path: '/v1/sessions/{id}/memory', summary: 'Queue memory proposals from a session transcript for review and return the candidates and summary.',
+    input: { id: ID('session') } },
   { name: 'events.feed', method: 'GET', scope: 'read', path: '/v1/events', stream: true, streamOnly: true, summary: 'An HTTP-only live stream (text/event-stream) of new stored events across sessions.', input: {} },
 ];
 
@@ -170,5 +174,7 @@ export function bindOps({ hub, adapters, config, push, devices }) {
     'devices.claim': (input) => devices.claim(input),
     'devices.list': () => devices.list(),
     'devices.revoke': ({ id }) => devices.revoke(id),
+    'memory.status': () => memoryStatus(),
+    'memory.propose': ({ id }) => proposeMemory(hub, id),
   };
 }

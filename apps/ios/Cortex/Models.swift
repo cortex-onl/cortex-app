@@ -100,6 +100,11 @@ struct Usage: Codable, Hashable {
     var total: Int { inputTokens + outputTokens }
 }
 
+struct MemoryProposal: Decodable {
+    let candidates: [String]
+    let summary: String?
+}
+
 struct TurnError: Codable, Hashable {
     let code: String?
     let message: String?

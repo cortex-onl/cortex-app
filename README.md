@@ -189,6 +189,15 @@ Scan the QR with the iPhone Camera app to open the pairing link in Cortex, or pa
 
 The default scopes let the device view sessions and answer approvals. <!-- claim:C182 --> Add `control` to let it start, prompt, interrupt and close sessions, start races, or restore checkpoints. <!-- claim:C182 --> Give `admin` to devices that should list, revoke or pair devices. <!-- claim:C182 --> An admin device can grant only scopes it holds. <!-- claim:C182 --> Use **Devices** to revoke a paired token, close its streams and stop future push deliveries. <!-- claim:C183 -->
 
+## Memory proposals
+
+On a finished session in the browser or iPhone app, choose **Propose to memory** to see the candidates and summary. <!-- claim:C220 -->
+The host runs Cortex OS only when someone calls a memory operation. <!-- claim:C221 -->
+`memory.propose` writes a transcript to `<host home>/memory-out/<session-id>.jsonl` inside the account home folder and passes it to the local Cortex OS CLI to queue proposals. <!-- claim:C221 -->
+Nothing is stored as memory without the person's review in Cortex OS. <!-- claim:C221 -->
+On the host, use `cortex-os review` to review and promote proposals. <!-- claim:C220 -->
+`memory.status` reports whether the CLI is on the host's PATH and its version when available. <!-- claim:C222 -->
+
 ## What the host does with your data
 
 - The claim call `POST /v1/pair` accepts a one-time code in the JSON body. <!-- claim:C25 --> The other `/v1` calls require a token. <!-- claim:C25 --> The owner token file is mode 0600 and the host stores only SHA-256 hashes of device tokens. <!-- claim:C25 -->

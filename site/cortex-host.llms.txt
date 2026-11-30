@@ -247,6 +247,17 @@ Required scope: `admin`.
 Required scope: `admin`.
 - `id` (string, required, in the path): The device id.
 
+### memory.status
+
+`GET /v1/memory` Report whether the memory CLI is on PATH and its version if available.
+Required scope: `read`.
+
+### memory.propose
+
+`POST /v1/sessions/{id}/memory` Queue memory proposals from a session transcript for review and return the candidates and summary.
+Required scope: `control`.
+- `id` (string, required, in the path): The session id.
+
 ### events.feed
 
 `GET /v1/events` An HTTP-only live stream (text/event-stream) of new stored events across sessions.

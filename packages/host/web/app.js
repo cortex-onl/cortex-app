@@ -276,7 +276,27 @@ function renderSession(id) {
   const text = h('textarea', { rows: 1, placeholder: 'Message the agent', 'aria-label': 'Message the agent' });
   const send = h('button', { class: 'btn primary' }, 'Send');
   const stopBtn = h('button', { class: 'btn danger hide' }, 'Stop');
-  const busy = (v) => { send.classList.toggle('hide', v); stopBtn.classList.toggle('hide', !v); };
+  const review = h('div', { class: 'review hide' });
+  const memory = window.CORTEX_DEMO ? null : h('div', { class: 'timeline hide' });
+  let canPropose = false;
+  const updateMemory = () => memory?.classList.toggle('hide', !canPropose || !review.classList.contains('hide'));
+  const busy = (v, finished = !v) => {
+    send.classList.toggle('hide', v); stopBtn.classList.toggle('hide', !v);
+    canPropose = finished && !v;
+    updateMemory();
+  };
+  if (memory) {
+    const result = h('div', { 'aria-live': 'polite' });
+    const propose = h('button', { class: 'btn', onclick: async () => {
+      propose.disabled = true;
+      try {
+        const { showMemoryProposal } = await import('./memory.js');
+        showMemoryProposal(h, result, await api('POST', `/v1/sessions/${id}/memory`));
+      } catch (e) { toast(e); }
+      finally { propose.disabled = false; }
+    } }, 'Propose to memory');
+    memory.append(h('div', { class: 'card' }, propose, result));
+  }
   const submit = async () => {
     const value = text.value.trim(); if (!value) return;
     send.disabled = true;
@@ -287,10 +307,9 @@ function renderSession(id) {
   text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(min-width: 900px)').matches) { e.preventDefault(); submit(); } });
   stopBtn.addEventListener('click', () => api('POST', `/v1/sessions/${id}/interrupt`).catch(toast));
   // What the folder looks like next to its last commit: the review step after the agent worked.
-  const review = h('div', { class: 'review hide' });
   const reviewBtn = h('button', { class: 'btn quiet', 'aria-pressed': 'false' }, 'Changes');
   const showReview = async (turn) => {
-    review.classList.remove('hide'); timeline.classList.add('hide');
+    review.classList.remove('hide'); timeline.classList.add('hide'); updateMemory();
     reviewBtn.setAttribute('aria-pressed', 'true'); reviewBtn.textContent = 'Timeline';
     review.replaceChildren(h('p', { class: 'note' }, 'Reading the folder…'));
     try {
@@ -313,7 +332,7 @@ function renderSession(id) {
   };
   reviewBtn.addEventListener('click', () => {
     if (review.classList.contains('hide')) return showReview();
-    review.classList.add('hide'); timeline.classList.remove('hide');
+    review.classList.add('hide'); timeline.classList.remove('hide'); updateMemory();
     reviewBtn.setAttribute('aria-pressed', 'false'); reviewBtn.textContent = 'Changes';
   });
   main.replaceChildren(
@@ -322,11 +341,11 @@ function renderSession(id) {
       h('h1', null, h('span', { class: 't' }, s?.title || 'Session'), h('span', { class: 'sub' }, s ? `${s.agent_label}${s.model ? ` · ${s.model}` : ''}${s.profile ? ' · ' + s.profile : ''} · ${modeWord(s)} · ${s.cwd}${usageWord(s.usage)}` : id)),
       reviewBtn,
       h('button', { class: 'btn quiet', onclick: async () => { if (!confirm('Close this session? The agent process stops. The log stays on the host.')) return; const remove = s?.worktree && confirm('Remove the worktree folder? The branch will be kept. Cancel keeps the folder.'); try { await api('DELETE', `/v1/sessions/${id}${remove ? '?worktree=remove' : ''}`); location.hash = '#/'; refresh(); } catch (e) { toast(e); } } }, 'Close')),
-    h('div', { class: 'scroll' }, timeline, review),
+    h('div', { class: 'scroll' }, timeline, memory, review),
     h('div', { class: 'composer' }, text, send, stopBtn));
   state.timeline?.stop();
   state.timeline = new Timeline(id, timeline, busy, showReview);
-  busy(s?.state === 'running' || s?.state === 'waiting');
+  busy(s?.state === 'running' || s?.state === 'waiting', Boolean(s?.last_turn || s?.state === 'closed'));
 }
 
 function renderNew() {

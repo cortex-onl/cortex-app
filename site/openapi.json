@@ -1751,6 +1751,86 @@
     }
    }
   },
+  "/v1/memory": {
+   "get": {
+    "operationId": "memory.status",
+    "summary": "Report whether the memory CLI is on PATH and its version if available.",
+    "parameters": [],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "read",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/sessions/{id}/memory": {
+   "post": {
+    "operationId": "memory.propose",
+    "summary": "Queue memory proposals from a session transcript for review and return the candidates and summary.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The session id.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "control",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/v1/events": {
    "get": {
     "operationId": "events.feed",

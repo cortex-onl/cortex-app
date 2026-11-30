@@ -171,6 +171,8 @@ struct SessionView: View {
     @State private var confirmRestore = false
     @State private var restoreConfirmation = CheckpointRestoreConfirmation()
     @State private var restoring = false
+    @State private var proposingMemory = false
+    @State private var memoryProposal: MemoryProposal?
     @FocusState private var composing: Bool
 
     private var session: Session? { model.session(id) }
@@ -196,6 +198,9 @@ struct SessionView: View {
                             StateDot(mark: session?.state == "waiting" ? .waiting : .running)
                             Text(session?.state == "waiting" ? "Waiting for your answer" : "Working").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
                         }
+                    }
+                    if let session, !session.isBusy, !timeline.busy, session.lastTurn != nil || session.state == "closed" {
+                        memoryActions
                     }
                     Color.clear.frame(height: 1).id(bottom)
                 }
@@ -241,6 +246,34 @@ struct SessionView: View {
         .task(id: id) {
             timeline.setBusy(session?.isBusy ?? false)
             if let client = model.client { await timeline.follow(client, session: id) }
+        }
+    }
+
+    private var memoryActions: some View {
+        Card {
+            Button("Propose to memory") { proposeMemory() }
+                .buttonStyle(HouseButton(look: .plain)).disabled(proposingMemory)
+            if let proposal = memoryProposal {
+                if let summary = proposal.summary {
+                    Text(verbatim: summary).font(.footnote)
+                }
+                ForEach(Array(proposal.candidates.enumerated()), id: \.offset) { _, candidate in
+                    Text(verbatim: candidate).font(.footnote)
+                }
+                Text("Review them with `cortex-os review`.").font(.footnote)
+            }
+        }
+    }
+
+    private func proposeMemory() {
+        proposingMemory = true
+        Task {
+            if let proposal: MemoryProposal = await model.attempt({
+                try await $0.send("POST", "/v1/sessions/\(id)/memory")
+            }) {
+                memoryProposal = proposal
+            }
+            proposingMemory = false
         }
     }
 

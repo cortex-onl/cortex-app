@@ -1,6 +1,6 @@
 # Scorecard against T3 Code
 
-The bar for this project is to be better than T3 Code. This page scores that bar row by row, and it is not met yet. Cortex is ahead on 8 rows, level on 9 and behind on 12.
+The bar for this project is to be better than T3 Code. This page scores that bar row by row, and it is not met yet. Cortex is ahead on 9 rows, level on 9 and behind on 12.
 
 Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 Code rows come from T3 Code's own README and user docs as read that day (file named in each row); where we did not read a primary source the row says "not assessed" instead of guessing.
 
@@ -16,6 +16,7 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 | 6 | Race | Same task to several agents at once, a local model included, compared side by side | Not found in the docs we read | Test "a race gives the same task to several agents"; `docs/shots/web-desktop-race.png` |
 | 7 | Weight | Zero runtime dependencies. The host used 67 MB and 82 MB of memory on our test machine with 15 and 6 stored sessions | Users report several GB under heavy use (issues #42557, #38239 in its tracker). That is a different load, so this is not a like-for-like benchmark | `ps -o rss= -p <pid>` on a running host |
 | 8 | Log you can read | The host stores session metadata and the event log as plain text in `session.json` and `events.jsonl`. | Event-sourced store in a database (`docs/internals/01_architecture.md`) | Test "a session runs a turn" reads the files directly |
+| 30 | Sessions teach your memory, only with review | On request, Cortex exports the session as a transcript and sends it to the local Cortex OS CLI to queue proposals for the person's review. | Not assessed | Test "memory capture runs only on request and uses the exact proposal-only argv" in `packages/host/test/memory.test.js` |
 
 ## Level
 
