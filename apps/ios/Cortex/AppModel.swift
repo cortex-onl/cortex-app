@@ -190,15 +190,20 @@ final class AppModel {
         await refresh()
     }
 
-    func create(agents chosen: [String], cwd: String, prompt: String, mode: String, model: String?, worktree: Bool) async {
-        if chosen.count > 1 {
-            let race: Race? = await attempt { try await $0.send("POST", "/v1/races", body: ["prompt": prompt, "cwd": cwd, "agents": chosen, "mode": mode]) }
+    func create(racers: [(agent: String, profile: String)], cwd: String, prompt: String, mode: String, model: String?, worktree: Bool) async {
+        if racers.count > 1 {
+            let agents = racers.map { racer -> Any in
+                if racer.profile.isEmpty { return racer.agent }
+                return ["agent": racer.agent, "profile": racer.profile]
+            }
+            let race: Race? = await attempt { try await $0.send("POST", "/v1/races", body: ["prompt": prompt, "cwd": cwd, "agents": agents, "mode": mode]) }
             await refresh()
             if let race { path = [.race(race.id)] }
-        } else if let agent = chosen.first {
-            var body: [String: Any] = ["agent": agent, "cwd": cwd, "prompt": prompt, "mode": mode]
+        } else if let racer = racers.first {
+            var body: [String: Any] = ["agent": racer.agent, "cwd": cwd, "prompt": prompt, "mode": mode]
             body["worktree"] = worktree
             if let model, !model.isEmpty { body["model"] = model }
+            if !racer.profile.isEmpty { body["profile"] = racer.profile }
             let made: Session? = await attempt { try await $0.send("POST", "/v1/sessions", body: body) }
             await refresh()
             if let made { path = [.session(made.id)] }

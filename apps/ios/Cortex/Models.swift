@@ -255,6 +255,13 @@ struct PatchLine: Identifiable, Equatable {
 struct SessionList: Codable { let sessions: [Session] }
 struct PermissionList: Codable { let permissions: [Permission] }
 struct AgentList: Codable { let agents: [Agent] }
+struct AgentProfile: Decodable, Identifiable {
+    let name: String
+    let agent: String
+    var id: String { name }
+}
+
+struct ProfileList: Decodable { let profiles: [AgentProfile] }
 struct TurnAccepted: Codable { let turn: Int? }
 struct Empty: Codable {}
 

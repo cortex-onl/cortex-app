@@ -1,6 +1,7 @@
 // Scan public text by content. Screenshot and icon pixels need a human review.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { publishSecretShapes } from '../packages/host/src/secret-shapes.js';
 
 const refused = [
   [/\/(?:users|home)\/|\bc:\\users\\/i, 'home folder path'],
@@ -8,9 +9,7 @@ const refused = [
   [/\.ts\.net\b|\b(?:100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])|192\.168|172\.(?:1[6-9]|2\d|3[01])|10\.\d+)\.\d+\.\d+\b/i, 'private network address'],
   [/\b(?:canon|scripts\/core|\.claude)\//, 'internal tooling path'],
   [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}\b/i, 'email address'],
-  [/\b(?:sk[-_]|pk[-_]|ghp_|gho_|ghs_|ghu_|github_pat_|xai[-_]|glpat-|npm_|hf_|tskey-|xox[abposr]-)[A-Za-z0-9_-]{8,}|\bBearer [A-Za-z0-9_-]{24,}\b|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{30,}|\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\./, 'secret-shaped string'],
-  [/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/, 'private key header'],
-  [/\bapi_key\s*=\s*["'][^"']+["']/i, 'API key assignment'],
+  ...publishSecretShapes,
   [/\u2014/, 'em dash'],
 ];
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);

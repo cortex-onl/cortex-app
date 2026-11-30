@@ -244,7 +244,7 @@ function renderSide() {
       working.length ? [h('div', { class: 'label' }, 'Working'), working.map(row)] : null,
       rest.length ? [h('div', { class: 'label' }, 'Sessions'), rest.map(row)] : null,
       !open.length ? h('div', { class: 'empty' }, h('h2', null, 'No sessions yet'), h('p', null, 'Start an agent in a folder on this machine. It keeps working when you close this tab.'), h('button', { class: 'btn primary', onclick: () => { location.hash = '#/new'; } }, 'Start a session')) : null),
-    h('footer', { class: 'foot' }, !window.CORTEX_DEMO && h('a', { href: '#/devices' }, 'Devices'), h('span', null, 'Agents can drive this host too:'), h('a', { href: '/llms.txt', target: '_blank', rel: 'noopener' }, 'llms.txt'), h('a', { href: '/openapi.json', target: '_blank', rel: 'noopener' }, 'openapi.json')));
+    h('footer', { class: 'foot' }, !window.CORTEX_DEMO && h('a', { href: '#/devices' }, 'Devices'), !window.CORTEX_DEMO && h('a', { href: '#/profiles' }, 'Profiles'), h('span', null, 'Agents can drive this host too:'), h('a', { href: '/llms.txt', target: '_blank', rel: 'noopener' }, 'llms.txt'), h('a', { href: '/openapi.json', target: '_blank', rel: 'noopener' }, 'openapi.json')));
 }
 
 function renderSession(id) {
@@ -296,7 +296,7 @@ function renderSession(id) {
   main.replaceChildren(
     h('header', { class: 'bar' },
       h('button', { class: 'btn quiet only-phone', 'aria-label': 'Back to sessions', onclick: () => { location.hash = '#/'; } }, '‹ Back'),
-      h('h1', null, h('span', { class: 't' }, s?.title || 'Session'), h('span', { class: 'sub' }, s ? `${s.agent_label}${s.model ? ` · ${s.model}` : ''} · ${modeWord(s)} · ${s.cwd}${usageWord(s.usage)}` : id)),
+      h('h1', null, h('span', { class: 't' }, s?.title || 'Session'), h('span', { class: 'sub' }, s ? `${s.agent_label}${s.model ? ` · ${s.model}` : ''}${s.profile ? ' · ' + s.profile : ''} · ${modeWord(s)} · ${s.cwd}${usageWord(s.usage)}` : id)),
       reviewBtn,
       h('button', { class: 'btn quiet', onclick: async () => { if (!confirm('Close this session? The agent process stops. The log stays on the host.')) return; const remove = s?.worktree && confirm('Remove the worktree folder? The branch will be kept. Cancel keeps the folder.'); try { await api('DELETE', `/v1/sessions/${id}${remove ? '?worktree=remove' : ''}`); location.hash = '#/'; refresh(); } catch (e) { toast(e); } } }, 'Close')),
     h('div', { class: 'scroll' }, timeline, review),
@@ -322,35 +322,72 @@ function renderNew() {
   const agentsBox = h('div', { class: 'picks' });
   const raceBox = h('input', { type: 'checkbox', name: 'race' });
   const drawAgents = () => agentsBox.replaceChildren(...(ready.length ? ready.map((a) => pick(a, raceBox.checked ? 'checkbox' : 'radio')) : [h('p', { class: 'note' }, 'Looking for agents on this machine…')]));
-  raceBox.addEventListener('change', drawAgents); drawAgents();
+  drawAgents();
   agentsBox.addEventListener('change', () => {
     const chosen = state.agents.find((a) => a.id === agentsBox.querySelector('input:checked')?.value);
     model.replaceChildren(h('option', { value: '' }, chosen?.needs_model ? 'Largest installed model' : 'Agent default'), ...(chosen?.models || []).map((m) => h('option', { value: m }, m)));
+    drawProfiles();
   });
+  const selectedAgents = () => Array.from(agentsBox.querySelectorAll('input:checked'), (input) => input.value);
+  const profileBox = h('div', { class: 'form hide' });
+  const profileSelections = new Map();
+  let profiles = [];
+  const drawProfiles = () => {
+    const rows = [];
+    for (const agent of selectedAgents()) {
+      const names = profiles.filter((p) => p.agent === agent).map((p) => p.name);
+      if (!names.length) continue;
+      const choices = profileSelections.get(agent) || [''];
+      profileSelections.set(agent, choices);
+      const label = state.agents.find((a) => a.id === agent).label;
+      for (const [index, profile] of choices.entries()) {
+        const selection = h('select', { onchange: (event) => { choices[index] = event.target.value; } },
+          h('option', { value: '' }, 'Agent default'), names.map((name) => h('option', { value: name }, name)));
+        selection.value = profile;
+        rows.push(h('label', null, raceBox.checked ? 'Profile for ' + label + ' racer ' + (index + 1) : 'Profile', selection));
+        if (index > 0) rows.push(h('button', { class: 'btn quiet', type: 'button', onclick: () => {
+          choices.splice(index, 1); drawProfiles();
+        } }, 'Remove ' + label + ' racer ' + (index + 1)));
+        if (!raceBox.checked) break;
+      }
+      if (raceBox.checked) rows.push(h('button', { class: 'btn', type: 'button', onclick: () => {
+        choices.push(''); drawProfiles();
+      } }, 'Add another ' + label + ' racer'));
+    }
+    profileBox.replaceChildren(...rows);
+    profileBox.classList.toggle('hide', rows.length === 0);
+  };
+  if (!window.CORTEX_DEMO) api('GET', '/v1/profiles').then((result) => {
+    profiles = result.profiles; drawProfiles();
+  }).catch(() => {});
   const own = h('input', { type: 'checkbox', name: 'worktree' });
   const ownLabel = h('label', { class: 'check hide' }, own, h('span', null, 'Own worktree'));
   const folderInput = h('input', { type: 'text', name: 'cwd', required: true, placeholder: '/path/to/project', list: 'recent', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', value: recent[0] || '' });
   let probe = 0;
   const checkFolder = async () => { const current = ++probe; own.checked = false; ownLabel.classList.add('hide'); if (!folderInput.value || raceBox.checked) return; try { const result = await api('GET', `/v1/folders/inspect?cwd=${encodeURIComponent(folderInput.value)}`); if (current === probe && result.git) ownLabel.classList.remove('hide'); } catch { /* folder may not exist yet */ } };
-  folderInput.addEventListener('input', checkFolder); raceBox.addEventListener('change', checkFolder); checkFolder();
+  folderInput.addEventListener('input', checkFolder);
+  raceBox.addEventListener('change', () => { drawAgents(); profileSelections.clear(); drawProfiles(); checkFolder(); });
+  checkFolder();
   const form = h('form', { class: 'form', onsubmit: async (e) => {
     e.preventDefault();
-    const f = new FormData(form); const agents = f.getAll('agent');
+    const f = new FormData(form); const agents = selectedAgents();
     const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
     try {
       if (!agents.length) throw new Error('Pick an agent first.');
       if (raceBox.checked) {
-        const race = await api('POST', '/v1/races', { prompt: f.get('prompt'), cwd: f.get('cwd'), agents, mode: f.get('mode') });
+        const racers = agents.flatMap((agent) => (profileSelections.get(agent) || ['']).map((profile) => profile ? { agent, profile } : agent));
+        const race = await api('POST', '/v1/races', { prompt: f.get('prompt'), cwd: f.get('cwd'), agents: racers, mode: f.get('mode') });
         await refresh(); location.hash = `#/race/${race.id}`;
       } else {
-        const s = await api('POST', '/v1/sessions', { agent: agents[0], cwd: f.get('cwd'), prompt: f.get('prompt'), mode: f.get('mode'), model: f.get('model') || undefined, worktree: own.checked });
+        const profile = profileSelections.get(agents[0])?.[0] || undefined;
+        const s = await api('POST', '/v1/sessions', { agent: agents[0], profile, cwd: f.get('cwd'), prompt: f.get('prompt'), mode: f.get('mode'), model: f.get('model') || undefined, worktree: own.checked });
         await refresh(); location.hash = `#/s/${s.id}`;
       }
     } catch (err) { toast(err); btn.disabled = false; }
   } },
     h('label', null, 'Task', h('textarea', { name: 'prompt', required: true, autofocus: true, placeholder: 'What should the agent do?' })),
     h('div', { class: 'label' }, 'Agent'), agentsBox,
-    h('label', { class: 'check' }, raceBox, h('span', null, 'Send the same task to several agents and compare the answers')),
+    h('label', { class: 'check' }, raceBox, h('span', null, 'Send the same task to several agents and compare the answers')), profileBox,
     h('label', null, 'Folder on this machine', folderInput, h('datalist', { id: 'recent' }, recent.map((d) => h('option', { value: d })))), ownLabel,
     h('div', { class: 'pair' }, h('label', null, 'Model', model), h('label', null, 'Approvals', modeSel)), modeHelp,
     h('p', { class: 'note' }, 'The Codex exec JSON fallback uses the sandbox for the selected mode without Cortex approval prompts.'),
@@ -370,7 +407,7 @@ async function renderRace(id) {
       const race = await api('GET', `/v1/races/${id}`);
       asked.textContent = race.prompt;
       box.replaceChildren(...race.sessions.map((s) => h('div', { class: 'card' },
-        h('h3', null, h('span', { class: `dot ${dotClass(s)}` }), ` ${s.agent_label}${s.model ? ` · ${s.model}` : ''}`),
+        h('h3', null, h('span', { class: `dot ${dotClass(s)}` }), ` ${s.agent_label}${s.model ? ` · ${s.model}` : ''}${s.profile ? ' · ' + s.profile : ''}`),
         h('p', null, `${stateWord(s)} · ${s.usage.input_tokens + s.usage.output_tokens} tokens${s.usage.cost_usd ? ` · $${s.usage.cost_usd.toFixed(4)}` : ''}`),
         h('div', { class: 'msg' }, s.last_message ? md(s.last_message) : s.last_error ? s.last_error.message : 'No answer yet.'),
         h('div', { class: 'acts' }, h('button', { class: 'btn', onclick: () => { location.hash = `#/s/${s.id}`; } }, 'Open')))));
@@ -378,6 +415,56 @@ async function renderRace(id) {
     } catch (e) { toast(e); }
   };
   draw();
+}
+
+function renderProfiles() {
+  const content = h('div', { class: 'form' }, h('p', { role: 'status' }, 'Loading profiles…'));
+  main.replaceChildren(
+    h('header', { class: 'bar' }, h('button', { class: 'btn quiet only-phone', onclick: () => { location.hash = '#/'; } }, '‹ Back'), h('h1', null, 'Profiles')),
+    h('div', { class: 'scroll' }, content));
+
+  async function load() {
+    try {
+      const { profiles, allowed_keys, can_manage } = await api('GET', '/v1/profiles');
+      const cards = profiles.map(({ name, agent, env }) => {
+        const remove = h('button', { class: 'btn danger', type: 'button', 'aria-label': 'Delete profile ' + name, onclick: async () => {
+          remove.disabled = true;
+          try { await api('DELETE', '/v1/profiles/' + encodeURIComponent(name)); await load(); }
+          catch (error) { toast(error); remove.disabled = false; }
+        } }, 'Delete');
+        return h('div', { class: 'card' }, h('h3', null, name), h('p', null, agent),
+          h('ul', null, Object.entries(env).map(([key, value]) => h('li', null, h('code', null, key), ' · ', value))),
+          can_manage && remove);
+      });
+      const title = h('p', { class: 'note' }, 'Profiles store configuration folder paths. No credentials are stored in a profile. HOME changes everything the agent reads from its home directory.');
+      content.replaceChildren(title, h('p', { class: 'note' }, 'Allowed keys · ' + allowed_keys.join(', ')),
+        ...(cards.length ? cards : [h('p', { class: 'note' }, 'No profiles yet.')]));
+      if (can_manage) content.append(addProfileForm(allowed_keys, load));
+    } catch (error) {
+      content.replaceChildren(h('div', { class: 'card fail', role: 'alert' }, h('h3', null, error.message),
+        error.fix && h('p', null, error.fix)));
+    }
+  }
+  load();
+}
+
+function addProfileForm(keys, reload) {
+  const name = h('input', { type: 'text', required: true, autocapitalize: 'off', spellcheck: 'false' });
+  const agent = h('select', { required: true }, h('option', { value: '' }, 'Select an agent'),
+    state.agents.filter((a) => a.supports_profile).map((a) => h('option', { value: a.id }, a.label)));
+  const fields = keys.map((key) => [key, h('input', { type: 'text', placeholder: '/path/to/config', autocapitalize: 'off', spellcheck: 'false' })]);
+  const save = h('button', { class: 'btn primary', type: 'submit' }, 'Save profile');
+  return h('form', { class: 'form', onsubmit: async (event) => {
+    event.preventDefault();
+    save.disabled = true;
+    try {
+      const env = Object.fromEntries(fields.filter(([, input]) => input.value).map(([key, input]) => [key, input.value]));
+      await api('PUT', '/v1/profiles/' + encodeURIComponent(name.value.trim()), { agent: agent.value, env });
+      await reload();
+    } catch (error) { toast(error); }
+    finally { save.disabled = false; }
+  } }, h('h2', null, 'Add profile'), h('label', null, 'Name', name), h('label', null, 'Agent', agent),
+  fields.map(([key, input]) => h('label', null, key, input)), save);
 }
 
 function renderDevices(adminOnly = false) {
@@ -441,6 +528,7 @@ function renderMain() {
   if (r.name === 's') renderSession(r.id);
   else if (r.name === 'new') renderNew();
   else if (r.name === 'race') renderRace(r.id);
+  else if (r.name === 'profiles' && !window.CORTEX_DEMO) renderProfiles();
   else if (r.name === 'devices' && !window.CORTEX_DEMO) renderDevices();
   else main.replaceChildren(h('div', { class: 'empty' }, h('h2', null, 'Pick a session, or start one'), h('p', null, 'Agents run on this machine under your own logins. Local models stay on it.')));
   renderSide();
@@ -482,7 +570,7 @@ async function boot(message) {
   }
   side = h('aside', { class: 'pane side' }); main = h('main', { class: 'pane mainpane' });
   $app.replaceChildren(side, main);
-  api('GET', '/v1/agents').then((r) => { state.agents = r.agents; if (route().name === 'new') renderMain(); }).catch(() => {});
+  api('GET', '/v1/agents').then((r) => { state.agents = r.agents; if (['new', 'profiles'].includes(route().name)) renderMain(); }).catch(() => {});
   await refresh(); renderMain();
   if (message) toast(new Error(message));
   let timer = null;

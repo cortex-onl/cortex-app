@@ -1,0 +1,413 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { runInNewContext } from 'node:vm';
+import { buildAdapters } from '../src/agents/index.js';
+import { callOp } from '../src/client.js';
+import { serveMcp } from '../src/mcp.js';
+import { createHost } from '../src/server.js';
+
+const exec = promisify(execFile);
+const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+const echoEnv = 'show profile environment';
+const profilePath = (name) => '/v1/profiles/' + encodeURIComponent(name);
+
+async function setup(t, { mockEnv, agentConfigs = {} } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'cortex-profiles-')));
+  const home = join(root, 'home');
+  const cwd = join(root, 'work');
+  const folders = Object.fromEntries(['personal', 'office', 'host-default', 'configured'].map((name) => [name, join(root, name)]));
+  for (const folder of [home, cwd, ...Object.values(folders)]) mkdirSync(folder);
+  const profileFile = join(home, 'profiles.json');
+  const vars = { CORTEX_HOST_HOME: home, CORTEX_HOST_MOCK: '1', CLAUDE_CONFIG_DIR: folders['host-default'] };
+  const prior = Object.fromEntries(Object.keys(vars).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, vars);
+  const agents = Object.fromEntries([...buildAdapters().keys()].map((id) => [id, { command: join(root, 'absent') }]));
+  for (const [id, configure] of Object.entries(agentConfigs)) agents[id] = configure({ root, folders });
+  if (mockEnv) agents.mock.env = mockEnv(folders);
+  const providers = ['ollama', 'lmstudio'].map((id) => ({ id, base_url: 'invalid-for-test' }));
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ agents, providers }));
+
+  let host;
+  let base;
+  async function start() {
+    host = createHost({ home });
+    await new Promise((resolve) => host.server.listen(0, '127.0.0.1', resolve));
+    base = 'http://127.0.0.1:' + host.server.address().port;
+  }
+  async function stop() {
+    host.hub.shutdown();
+    host.server.closeAllConnections();
+    await new Promise((resolve) => host.server.close(resolve));
+  }
+  t.after(async () => {
+    if (host?.server.listening) await stop();
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(root, { recursive: true, force: true });
+  });
+  await start();
+  const call = (name, input = {}, token = host.token) => callOp(name, input, { base, token });
+  const put = (name, folder, agent = 'mock') => call('profiles.set', { name, agent, env: { CLAUDE_CONFIG_DIR: folder } });
+  const session = (input = {}) => call('sessions.create', { agent: 'mock', cwd, ...input });
+  async function wait(id) {
+    const result = await call('sessions.wait', { id, timeout_s: 5 });
+    assert.equal(result.reason, 'turn_completed', JSON.stringify(result.session.last_error));
+    return result.last_message;
+  }
+  async function raw(method, path, body, token = host.token) {
+    const res = await fetch(base + path, { method, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: res.status, data: await res.json() };
+  }
+  return { root, home, cwd, folders, profileFile, call, put, session, wait, raw, start, stop,
+    url: (path) => base + path, cliEnv: () => ({ ...process.env, CORTEX_HOST_TOKEN: host.token, CORTEX_HOST_URL: base }) };
+}
+
+function refusal(error, status, code, field) {
+  assert.equal(error.status, status);
+  assert.equal(error.code, code);
+  assert.equal(error.field, field);
+  assert.ok(error.message && error.fix);
+  return true;
+}
+
+test('two profiles isolate agent environments and an unprofiled session inherits the host value', async (t) => {
+  const h = await setup(t);
+  await h.put('personal', h.folders.personal);
+  await h.put('office', h.folders.office);
+  const plain = await h.session({ prompt: echoEnv });
+  const office = await h.session({ profile: 'office', prompt: echoEnv });
+  const personal = await h.session({ profile: 'personal', prompt: echoEnv });
+  const metadata = await h.session({ profile: 'office', prompt: 'hello' });
+  assert.deepEqual(await Promise.all([plain, office, personal].map((s) => h.wait(s.id))),
+    [h.folders['host-default'], h.folders.office, h.folders.personal]);
+  assert.equal(await h.wait(metadata.id), 'You said: hello');
+  assert.equal((await h.call('sessions.get', { id: metadata.id })).profile, 'office');
+  assert.equal((await h.call('sessions.get', { id: plain.id })).profile, undefined);
+  const dir = join(h.home, 'sessions', metadata.id);
+  const session = JSON.parse(readFileSync(join(dir, 'session.json'), 'utf8'));
+  const events = readFileSync(join(dir, 'events.jsonl'), 'utf8');
+  assert.equal(session.profile, 'office');
+  assert.equal(session.env, undefined);
+  assert.equal(events.trim().split('\n').map(JSON.parse).find((ev) => ev.type === 'session.created').data.profile, 'office');
+  assert.doesNotMatch(events, /CLAUDE_CONFIG_DIR/);
+  assert.equal(events.includes(h.folders.office), false);
+});
+
+test('credential-shaped keys and values each fail with 422 and never write a profile', async (t) => {
+  const h = await setup(t);
+  for (const pattern of ['KEY', 'Token', 'sEcReT', 'PASSWORD', 'auth', 'CREDENTIAL']) {
+    const key = 'TEST_' + pattern + '_DIR';
+    const result = await h.raw('PUT', profilePath('test'), { agent: 'mock', env: { [key]: h.folders.office } });
+    refusal({ ...result.data.error, status: result.status }, 422, 'credential_in_profile', key);
+    assert.equal(existsSync(h.profileFile), false);
+  }
+  const prefixed = ['sk-', 'AKIA', 'ghp_', 'github_pat_', '-----BEGIN', 'ASIA' + 'A'.repeat(16), 'pk-' + 'A'.repeat(8),
+    'Bearer ' + 'x'.repeat(24), 'api_key="sample"'];
+  const runs = ['ab01'.repeat(8), 'Qz29+Wj2'.repeat(4), 'aB1-'.repeat(8), 'Zm9v/q5oQ/bQz/ONdD/OF/vd9T/FG/RSpA='];
+  for (const value of [...prefixed, ...runs]) {
+    for (const candidate of [value, join(h.cwd, value)]) {
+      await assert.rejects(h.put('test', candidate), (err) => refusal(err, 422, 'credential_in_profile', 'CLAUDE_CONFIG_DIR'));
+      assert.equal(existsSync(h.profileFile), false);
+    }
+  }
+  await h.put('office', h.folders.office);
+  const before = readFileSync(h.profileFile, 'utf8');
+  await assert.rejects(h.put('office', 'sk-test'), (err) => refusal(err, 422, 'credential_in_profile', 'CLAUDE_CONFIG_DIR'));
+  assert.equal(readFileSync(h.profileFile, 'utf8'), before);
+});
+
+test('profiles are private and a profile used by an open session survives restart and cannot be deleted', async (t) => {
+  const h = await setup(t);
+  const entry = await h.put('office', h.folders.office);
+  assert.deepEqual(entry, { name: 'office', agent: 'mock', env: { CLAUDE_CONFIG_DIR: h.folders.office } });
+  assert.equal(statSync(h.home).mode & 0o777, 0o700);
+  assert.equal(statSync(h.profileFile).mode & 0o777, 0o600);
+  const session = await h.session({ profile: 'office' });
+  const stillInUse = () => assert.rejects(h.call('profiles.delete', { name: 'office' }),
+    (err) => refusal(err, 409, 'profile_in_use', 'name'));
+  await stillInUse();
+  assert.deepEqual(await h.put('office', h.folders.office), entry);
+  await assert.rejects(h.put('office', h.folders.personal), (err) => refusal(err, 409, 'profile_in_use', 'name'));
+  await h.stop();
+  await h.start();
+  await stillInUse();
+  assert.deepEqual((await h.call('profiles.list')).profiles, [entry]);
+  await h.call('sessions.prompt', { id: session.id, text: echoEnv });
+  assert.equal(await h.wait(session.id), h.folders.office);
+  await h.call('sessions.close', { id: session.id });
+  await h.call('profiles.delete', { name: 'office' });
+  assert.equal((await h.call('sessions.get', { id: session.id })).profile, 'office');
+  assert.deepEqual((await h.call('profiles.list')).profiles, []);
+});
+
+test('a race runs two racers on the same agent under different profiles', async (t) => {
+  const h = await setup(t, { mockEnv: (folders) => ({ CLAUDE_CONFIG_DIR: folders.configured }) });
+  await h.put('personal', h.folders.personal);
+  await h.put('office', h.folders.office);
+  const { stdout } = await exec(process.execPath, [cli, 'call', 'races.create', '--prompt', echoEnv, '--cwd', h.cwd,
+    '--agents', JSON.stringify([{ agent: 'mock', profile: 'office' }, { agent: 'mock', model: 'mock-1', profile: 'personal' }, 'mock'])], { env: h.cliEnv() });
+  const race = JSON.parse(stdout);
+  assert.deepEqual(race.sessions.map((s) => s.profile), ['office', 'personal', undefined]);
+  assert.deepEqual(await Promise.all(race.sessions.map((s) => h.wait(s.id))),
+    [h.folders.office, h.folders.personal, h.folders.configured]);
+});
+
+test('unknown and wrong-agent profiles name the profile field in sessions and races', async (t) => {
+  const h = await setup(t);
+  async function check(profile, code) {
+    await assert.rejects(h.session({ profile }), (err) => refusal(err, 422, code, 'profile'));
+    await assert.rejects(h.call('races.create', { cwd: h.cwd, prompt: 'hi', agents: ['mock', { agent: 'mock', profile }] }),
+      (err) => refusal(err, 422, code, 'profile'));
+  }
+  await check('absent', 'unknown_profile');
+  await h.put('codex-work', h.folders.office, 'codex');
+  await check('codex-work', 'profile_agent_mismatch');
+  assert.deepEqual((await h.call('sessions.list')).sessions, []);
+  assert.deepEqual((await h.call('races.list')).races, []);
+});
+
+test('profile values expand the host home and must point to existing folders', async (t) => {
+  const h = await setup(t);
+  const outerHome = process.env.HOME;
+  process.env.HOME = h.root;
+  t.after(() => {
+    if (outerHome === undefined) delete process.env.HOME;
+    else process.env.HOME = outerHome;
+  });
+  const all = await h.call('profiles.list');
+  assert.deepEqual(all.allowed_keys, ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GEMINI_CLI_HOME', 'XDG_CONFIG_HOME', 'HOME']);
+  const env = { HOME: '~', CODEX_HOME: '~/office', XDG_CONFIG_HOME: h.folders.personal, GEMINI_CLI_HOME: h.folders.configured };
+  const saved = await h.call('profiles.set', { name: 'work', agent: 'codex', env });
+  assert.deepEqual(saved.env, { ...env, HOME: h.root, CODEX_HOME: h.folders.office });
+  writeFileSync(join(h.cwd, 'file'), '');
+  for (const value of [true, [], 'relative', '~/missing', join(h.cwd, 'file')]) {
+    await assert.rejects(h.put('bad', value), (err) => refusal(err, 422, 'bad_field', 'CLAUDE_CONFIG_DIR'));
+  }
+  await assert.rejects(h.call('profiles.set', { name: 'bad', agent: 'mock', env: { OPENAI_BASE_URL: 'https://example.invalid' } }),
+    (err) => refusal(err, 422, 'bad_field', 'OPENAI_BASE_URL'));
+  await assert.rejects(h.put('local', h.folders.office, 'ollama'), (err) => refusal(err, 422, 'bad_field', 'agent'));
+  rmSync(h.folders.office, { recursive: true });
+  await assert.rejects(h.session({ agent: 'codex', profile: 'work' }), (err) => refusal(err, 422, 'bad_field', 'CODEX_HOME'));
+  assert.deepEqual((await h.call('profiles.list')).profiles, [saved]);
+});
+
+test('profile operations enforce the required paired device scope', async (t) => {
+  const h = await setup(t);
+  async function device(scopes) {
+    const { code } = await h.call('devices.pair', { scopes });
+    return (await h.call('devices.claim', { code })).token;
+  }
+  const read = await device(['read']);
+  const admin = await device(['admin']);
+  const input = { name: 'office', agent: 'mock', env: { CLAUDE_CONFIG_DIR: h.folders.office } };
+  await assert.rejects(h.call('profiles.list', {}, admin), (err) => refusal(err, 403, 'scope_missing', null));
+  await assert.rejects(h.call('profiles.set', input, read), (err) => refusal(err, 403, 'scope_missing', null));
+  await assert.rejects(h.call('profiles.delete', { name: 'office' }, read), (err) => refusal(err, 403, 'scope_missing', null));
+  assert.equal(existsSync(h.profileFile), false);
+  assert.deepEqual(await h.call('profiles.set', input, admin), input);
+  assert.deepEqual((await h.call('profiles.list', {}, read)).profiles, [input]);
+  assert.equal((await h.call('profiles.list', {}, read)).can_manage, false);
+  assert.equal((await h.call('profiles.list')).can_manage, true);
+  await h.call('profiles.delete', { name: 'office' }, admin);
+  assert.deepEqual((await h.call('profiles.list', {}, read)).profiles, []);
+});
+
+test('profile operations and racer inputs appear in OpenAPI, the host guide and MCP', async (t) => {
+  const h = await setup(t);
+  const api = await (await fetch(h.url('/openapi.json'))).json();
+  const guide = await (await fetch(h.url('/llms.txt'))).text();
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const result = new Promise((resolve) => output.once('data', (chunk) => resolve(JSON.parse(chunk))));
+  serveMcp(input, output);
+  input.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n');
+  const { result: { tools } } = await result;
+  for (const [name, method, scope, path] of [
+    ['list', 'get', 'read', '/v1/profiles'],
+    ['set', 'put', 'admin', '/v1/profiles/{name}'],
+    ['delete', 'delete', 'admin', '/v1/profiles/{name}'],
+  ]) {
+    const op = api.paths[path]?.[method];
+    assert.equal(op?.operationId, 'profiles.' + name);
+    assert.equal(op['x-cortex-scope'], scope);
+    assert.ok(guide.includes('### profiles.' + name));
+    assert.ok(tools.some((tool) => tool.name === 'cortex_profiles_' + name));
+  }
+  assert.match(guide, /HOME changes everything the agent reads/);
+  const races = api.paths['/v1/races'].post.requestBody.content['application/json'].schema.properties;
+  assert.equal(races.agents.items.oneOf[1].properties.profile.type, 'string');
+  assert.equal(tools.find((tool) => tool.name === 'cortex_races_create').inputSchema.properties.agents.items.oneOf[1].properties.profile.type, 'string');
+  assert.equal(tools.find((tool) => tool.name === 'cortex_sessions_create').inputSchema.properties.profile.type, 'string');
+});
+
+test('Claude and both Codex transports launch with the selected folder and keep unrelated configured env', async (t) => {
+  const protocol = fileURLToPath(new URL('./fixtures/codex-app-server.js', import.meta.url));
+  const shellQuote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
+  const configured = ({ root, folders }, name, source, key) => {
+    const command = join(root, name + '-fixture');
+    const trace = join(root, name + '-trace');
+    writeFileSync(command, '#!/bin/sh\n' + source, { mode: 0o700 });
+    return { command, env: { [key]: folders.configured, PROFILE_FIXTURE_TRACE: trace, PROFILE_FIXTURE_MARKER: 'kept' } };
+  };
+  const h = await setup(t, { agentConfigs: {
+    claude: (context) => configured(context, 'claude', [
+      'if [ "$1" = --version ]; then echo "claude-fixture 1.0"; exit; fi',
+      'printf "%s\\n%s\\n" "$CLAUDE_CONFIG_DIR" "$PROFILE_FIXTURE_MARKER" > "$PROFILE_FIXTURE_TRACE"',
+      'while IFS= read -r message; do',
+      '  echo \'{"type":"assistant","message":{"content":[{"type":"text","text":"Claude fixture reply"}]}}\'',
+      '  echo \'{"type":"result"}\'',
+      'done',
+    ].join('\n') + '\n', 'CLAUDE_CONFIG_DIR'),
+    codex: (context) => configured(context, 'codex', [
+      'if { [ "$1" = app-server ] && [ "$2" != --help ]; } || [ "$1" = exec ]; then',
+      '  printf "%s\\n%s\\n" "$CODEX_HOME" "$PROFILE_FIXTURE_MARKER" > "$PROFILE_FIXTURE_TRACE"',
+      'fi',
+      'exec ' + shellQuote(process.execPath) + ' ' + shellQuote(protocol) + ' "$@"',
+    ].join('\n') + '\n', 'CODEX_HOME'),
+  } });
+  await h.put('claude-work', h.folders.office, 'claude');
+  await h.call('profiles.set', { name: 'codex-work', agent: 'codex', env: { CODEX_HOME: h.folders.personal } });
+  const claude = await h.session({ agent: 'claude', profile: 'claude-work', prompt: 'hello' });
+  assert.equal(await h.wait(claude.id), 'Claude fixture reply');
+  assert.equal(readFileSync(join(h.root, 'claude-trace'), 'utf8'), h.folders.office + '\nkept\n');
+
+  const codex = await h.session({ agent: 'codex', profile: 'codex-work', prompt: 'just reply' });
+  assert.equal(await h.wait(codex.id), 'Resumed');
+  assert.equal(readFileSync(join(h.root, 'codex-trace'), 'utf8'), h.folders.personal + '\nkept\n');
+  await h.stop();
+  const configFile = join(h.home, 'config.json');
+  const config = JSON.parse(readFileSync(configFile, 'utf8'));
+  config.agents.codex.env.CORTEX_CODEX_FIXTURE_LEGACY = '1';
+  writeFileSync(configFile, JSON.stringify(config));
+  await h.start();
+  rmSync(join(h.root, 'codex-trace'));
+  const legacy = await h.session({ agent: 'codex', profile: 'codex-work', prompt: 'hello' });
+  assert.equal(await h.wait(legacy.id), 'Legacy reply');
+  assert.equal(readFileSync(join(h.root, 'codex-trace'), 'utf8'), h.folders.personal + '\nkept\n');
+});
+
+async function visit(h, hash) {
+  function element(tag, text = '') {
+    const attrs = {};
+    return {
+      tag, attrs, text, nodeType: 1, children: [], handlers: {},
+      classList: { add() {}, remove() {}, toggle() {} },
+      setAttribute(key, value) { attrs[key] = value; },
+      get value() { return this.selectedValue ?? attrs.value ?? (tag === 'select' ? this.children[0]?.value : '') ?? ''; },
+      set value(value) { this.selectedValue = value; },
+      addEventListener(type, handler) { this.handlers[type] = handler; },
+      append(...children) { this.children.push(...children); },
+      replaceChildren(...children) { this.children = children; },
+      querySelector(selector) { return this.querySelectorAll(selector)[0]; },
+      querySelectorAll(selector) {
+        if (selector === 'input:checked') return findAll(this, (node) => node.tag === 'input' && node.checked);
+        if (selector === 'button[type=submit]') return findAll(this, (node) => node.tag === 'button' && node.attrs.type === 'submit');
+        throw new Error('Unsupported selector ' + selector);
+      },
+    };
+  }
+  function findAll(root, predicate) {
+    return [...(predicate(root) ? [root] : []), ...root.children.flatMap((child) => findAll(child, predicate))];
+  }
+  const app = element('app');
+  const location = new URL(h.url('/' + hash));
+  const appSource = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8')
+    .replace("import('./push-settings.js')", 'loadPushSettings()');
+  runInNewContext(appSource, {
+    window: {}, navigator: {}, location, document: { getElementById: () => app, createElement: element,
+      createTextNode: (text) => element('#text', text), documentElement: { dataset: {} } },
+    addEventListener() {}, matchMedia: () => ({ matches: true }), AbortController,
+    localStorage: { getItem: (key) => key === 'cortex.token' ? h.cliEnv().CORTEX_HOST_TOKEN : null },
+    loadPushSettings: async () => ({ pushSettings: () => null }),
+    fetch: (path, request) => path === '/v1/events' ? new Promise(() => {}) : fetch(h.url(path), request),
+    FormData: class {
+      constructor(form) { this.form = form; }
+      get(name) { return findAll(this.form, (node) => node.attrs.name === name)[0]?.value; }
+    },
+  });
+  const all = (predicate) => findAll(app, predicate);
+  async function find(predicate) {
+    for (let retry = 0; retry < 100; retry++) {
+      const node = all(predicate)[0];
+      if (node) return node;
+      await delay(10);
+    }
+    assert.fail('Expected the browser control to appear');
+  }
+  return { all, find };
+}
+
+const labeled = (label, control) => (node) => node.tag === 'label' && node.children[0]?.text === label
+  && node.children.some((child) => child.tag === control);
+const click = (label) => (node) => node.tag === 'button' && node.children[0]?.text === label;
+const changed = (target) => ({ target });
+const submit = { preventDefault() {} };
+
+test('the browser manages profiles and can select two accounts for the same racer agent', async (t) => {
+  const h = await setup(t);
+  const page = await visit(h, '#/profiles');
+  const agentLabel = await page.find((node) => labeled('Agent', 'select')(node)
+    && node.children[1].children.some((option) => option.value === 'mock'));
+  agentLabel.children[1].value = 'mock';
+  (await page.find(labeled('Name', 'input'))).children[1].value = 'office';
+  (await page.find(labeled('CLAUDE_CONFIG_DIR', 'input'))).children[1].value = h.folders.office;
+  await (await page.find((node) => node.tag === 'form')).handlers.submit(submit);
+  await page.find((node) => node.tag === '#text' && node.text === h.folders.office);
+  await page.find((node) => node.text.includes('No credentials are stored in a profile.'));
+  await h.put('personal', h.folders.personal);
+  await h.put('other-agent', h.folders.personal, 'codex');
+
+  async function openNew(compare) {
+    const view = await visit(h, '#/new');
+    const match = (node) => node.tag === 'input' && node.attrs.name === 'agent' && node.value === 'mock';
+    let agent = await view.find(match);
+    if (compare) {
+      const toggle = await view.find((node) => node.attrs.name === 'race');
+      toggle.checked = true;
+      toggle.handlers.change(changed(toggle));
+      agent = await view.find(match);
+    }
+    agent.checked = true;
+    (await view.find((node) => node.className === 'picks')).handlers.change(changed(agent));
+    (await view.find((node) => node.attrs.name === 'cwd')).value = h.cwd;
+    (await view.find((node) => node.attrs.name === 'prompt')).value = echoEnv;
+    return view;
+  }
+
+  function choose(label, name) {
+    const select = label.children[1];
+    assert.deepEqual(select.children.map((option) => option.value), ['', 'office', 'personal']);
+    select.value = name;
+    select.handlers.change(changed(select));
+  }
+  const single = await openNew(false);
+  choose(await single.find(labeled('Profile', 'select')), 'office');
+  await (await single.find((node) => node.tag === 'form')).handlers.submit(submit);
+  const [session] = (await h.call('sessions.list')).sessions;
+  assert.equal(session.profile, 'office');
+  assert.equal(await h.wait(session.id), h.folders.office);
+  await h.call('sessions.close', { id: session.id });
+
+  const compare = await openNew(true);
+  choose(await compare.find(labeled('Profile for Mock agent racer 1', 'select')), 'office');
+  (await compare.find(click('Add another Mock agent racer'))).handlers.click();
+  choose(await compare.find(labeled('Profile for Mock agent racer 2', 'select')), 'personal');
+  await (await compare.find((node) => node.tag === 'form')).handlers.submit(submit);
+  const [race] = (await h.call('races.list')).races;
+  assert.deepEqual(race.sessions.map((s) => s.profile), ['office', 'personal']);
+  assert.deepEqual(await Promise.all(race.sessions.map((s) => h.wait(s.id))), [h.folders.office, h.folders.personal]);
+  for (const racer of race.sessions) await h.call('sessions.close', { id: racer.id });
+  await (await page.find((node) => node.attrs['aria-label'] === 'Delete profile office')).handlers.click();
+  assert.equal((await h.call('profiles.list')).profiles.some(({ name }) => name === 'office'), false);
+});

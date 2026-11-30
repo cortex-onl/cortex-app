@@ -247,6 +247,7 @@ class LocalRun {
 export function localAdapter(def) {
   return {
     id: def.id, label: def.label, vendor: def.runs === 'hosted' ? 'configured model server' : 'your machine', runs: def.runs, transport: 'OpenAI-compatible chat completions', needs_model: true,
+    supports_profile: false,
     approvals: 'In ask, edits and commands ask for approval unless you allowed that tool for the session.',
     async detect() {
       try {

@@ -6,6 +6,7 @@ import { resolve as resolvePath, basename, join } from 'node:path';
 import * as worktrees from './worktrees.js';
 import { ApiError, APPROVAL_INPUT_LIMIT, newId, now, clip } from './util.js';
 import { Checkpoints } from './checkpoints.js';
+import { Profiles } from './profiles.js';
 
 export const MODES = ['ask', 'edits', 'full'];
 const short = (session, title) => String(title ?? '').replaceAll(`${session.cwd}/`, '');
@@ -20,12 +21,27 @@ export const brief = (text, max) => {
 export const ATTENTION = new Set(['turn.completed', 'turn.failed', 'permission.requested', 'session.closed']);
 const EPHEMERAL = new Set(['message.delta', 'thought.delta']);
 
+export function racerSpec(spec) {
+  if (typeof spec === 'string') {
+    const split = spec.indexOf(':');
+    return split < 0 ? { agent: spec } : { agent: spec.slice(0, split), model: spec.slice(split + 1) };
+  }
+  if (!spec || typeof spec.agent !== 'string' || (spec.model !== undefined && typeof spec.model !== 'string')
+    || (spec.profile !== undefined && typeof spec.profile !== 'string')) {
+    throw new ApiError(400, 'bad_field', 'Each racer needs an agent id with optional model and profile strings.',
+      'Use an agent id or an object with agent, model and profile fields.', 'agents');
+  }
+  const { agent, model, profile } = spec;
+  return { agent, model, profile };
+}
+
 export class Hub extends EventEmitter {
   constructor({ store, adapters, config = {} }) {
     super();
     this.setMaxListeners(0);
     this.store = store; this.adapters = adapters; this.config = config;
     this.sessions = new Map(); this.runs = new Map(); this.permissions = new Map();
+    this.profiles = new Profiles(store.dir, adapters, this.sessions);
     this.checkpoints = new Checkpoints(store.dir, config.checkpoints, (...args) => this.event(...args));
     this.races = new Map(Object.entries(store.readJson('..', 'races.json', {})));
     for (const s of store.loadSessions()) {
@@ -133,16 +149,20 @@ export class Hub extends EventEmitter {
       usage: { input_tokens: 0, output_tokens: 0, cost_usd: 0 },
       last_prompt: null, last_message: null, last_turn: null, last_error: null,
       race_id: input.race_id || null, allow_tools: [], native: {},
+      ...(input.profile === undefined ? {} : { profile: input.profile }),
     };
-    if (input.worktree) {
-      session.worktree = await worktrees.create(cwd, join(this.store.dir, 'worktrees', session.id), input.branch || `cortex/${session.id}`);
-      session.cwd = session.worktree.path;
-    }
-    this.sessions.set(session.id, session);
-    this.#save(session);
-    this.event(session, 'session.created', { agent: session.agent, cwd: session.cwd, model: session.model, mode: session.mode });
-    if (input.prompt) this.prompt(session.id, input.prompt);
-    return this.view(session);
+    return this.profiles.duringCreate([session], async () => {
+      if (input.worktree) {
+        session.worktree = await worktrees.create(cwd, join(this.store.dir, 'worktrees', session.id), input.branch || `cortex/${session.id}`);
+        session.cwd = session.worktree.path;
+      }
+      this.sessions.set(session.id, session);
+      this.#save(session);
+      this.event(session, 'session.created', { agent: session.agent, cwd: session.cwd, model: session.model, mode: session.mode,
+        ...(session.profile === undefined ? {} : { profile: session.profile }) });
+      if (input.prompt) this.prompt(session.id, input.prompt);
+      return this.view(session);
+    });
   }
 
   #run(session) {
@@ -157,7 +177,9 @@ export class Hub extends EventEmitter {
       save: () => this.#save(session),
       store: this.store,
     };
-    run = adapter.create(session, io, this.config.agents?.[session.agent] || {});
+    const cfg = this.config.agents?.[session.agent] || {};
+    const env = this.profiles.envFor(session.profile, session.agent);
+    run = adapter.create(session, io, env ? { ...cfg, env: { ...cfg.env, ...env } } : cfg);
     this.runs.set(session.id, run);
     return run;
   }
@@ -325,10 +347,14 @@ export class Hub extends EventEmitter {
     }
     let root;
     try { root = realpathSync(resolvePath(cwd)); } catch { throw new ApiError(400, 'bad_cwd', `"${cwd}" is not a folder on this machine.`, 'Send "cwd" as an absolute path to an existing folder.', 'cwd'); }
-    const specs = agents.map((spec) => { const i = spec.indexOf(':'); return i < 0 ? { agent: spec } : { agent: spec.slice(0, i), model: spec.slice(i + 1) }; });
+    const specs = agents.map(racerSpec);
     for (const spec of specs) {
       if (!this.adapters.get(spec.agent)) throw new ApiError(404, 'unknown_agent', `No agent named "${spec.agent}".`, `Use ids from agents.list: ${[...this.adapters.keys()].join(', ')}.`, 'agents');
     }
+    return this.profiles.duringCreate(specs, () => this.#startRace({ prompt, root, mode, specs }));
+  }
+
+  async #startRace({ prompt, root, mode, specs }) {
     const isGit = (await worktrees.inspect(root)).git;
     if (!isGit && mode !== 'ask') {
       throw new ApiError(409, 'race_needs_git', 'A race in edits or full needs a git repository for its worktrees.',

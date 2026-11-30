@@ -180,7 +180,7 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
             'Send the code in the POST body with Content-Type: application/json.');
         }
       }
-      const body = ['POST', 'DELETE'].includes(req.method) ? await readBody(req) : {};
+      const body = ['POST', 'PUT', 'DELETE'].includes(req.method) ? await readBody(req) : {};
       if (needsToken) requireToken(identity);
       // Pairing codes belong in the body so they do not enter request URLs.
       const raw = byCode ? body : { ...Object.fromEntries(url.searchParams), ...body, ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, decodeURIComponent(v)])) };

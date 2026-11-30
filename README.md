@@ -103,6 +103,23 @@ Add another Agent Client Protocol agent with a block in the host’s `config.jso
 { "agents": { "myagent": { "type": "acp", "command": "myagent", "args": ["acp"], "label": "My Agent" } } }
 ```
 
+## Several accounts
+
+Use **Profiles** in the browser to save a configuration folder for each Claude Code or Codex account you use. <!-- claim:C210 --> In the browser or iPhone, choose a profile after picking the agent for a new session or race. <!-- claim:C211 --> To compare two accounts for the same agent, add another racer under that agent’s profile picker. <!-- claim:C211 -->
+
+Set up each account in its own folder using the vendor program. <!-- claim:C210 --> For Claude Code, select the folder with `CLAUDE_CONFIG_DIR`. <!-- claim:C210 --> For Codex, use `CODEX_HOME`. <!-- claim:C210 -->
+
+```sh
+node packages/host/src/cli.js call profiles.set --name claude-work --agent claude --env '{"CLAUDE_CONFIG_DIR":"~/claude-work-config"}'
+node packages/host/src/cli.js call profiles.set --name codex-work --agent codex --env '{"CODEX_HOME":"~/codex-work-config"}'
+node packages/host/src/cli.js call sessions.create --agent claude --profile claude-work --cwd /path/to/project
+node packages/host/src/cli.js call races.create --cwd /path/to/project --prompt 'Review the changes' --agents '[{"agent":"claude","profile":"claude-work"},{"agent":"codex","profile":"codex-work"}]'
+```
+
+Profiles contain existing folder paths and reject credential-shaped keys and values. <!-- claim:C212 --> The host expands paths starting with `~/` relative to its user’s home and passes the allowed variables to the CLI. <!-- claim:C212 --> `HOME` changes everything the agent reads from its home directory. <!-- claim:C212 --> The built-in HTTP model loop continues to use its configured endpoint and account. <!-- claim:C212 -->
+
+Listing profiles requires `read` and saving or deleting them requires `admin`. <!-- claim:C213 --> Close the sessions using a profile before changing its settings or deleting it. <!-- claim:C213 -->
+
 ## For agents
 
 - The HTTP routes, host’s `/llms.txt`, OpenAPI document and MCP tools use one operations list. <!-- claim:C18 -->

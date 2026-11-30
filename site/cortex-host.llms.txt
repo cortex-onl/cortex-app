@@ -41,12 +41,32 @@ Required scope: `read`.
 Required scope: `read`.
 - `fresh` (boolean, optional): Detect again instead of using the result from the last 30 seconds.
 
+### profiles.list
+
+`GET /v1/profiles` List profile names, agents, environment keys and folder paths.
+Required scope: `read`.
+
+### profiles.set
+
+`PUT /v1/profiles/{name}` Save an agent’s configuration folders in a named profile. HOME changes everything the agent reads from its home directory.
+Required scope: `admin`.
+- `name` (string, required, in the path): The profile name, using letters, digits, underscores or hyphens.
+- `agent` (string, required): The CLI agent id from agents.list.
+- `env` (object, required): Configuration folder paths. Allowed keys are CLAUDE_CONFIG_DIR, CODEX_HOME, GEMINI_CLI_HOME, XDG_CONFIG_HOME, HOME.
+
+### profiles.delete
+
+`DELETE /v1/profiles/{name}` Delete a profile after all sessions using it have closed.
+Required scope: `admin`.
+- `name` (string, required, in the path): The profile name, using letters, digits, underscores or hyphens.
+
 ### sessions.create
 
 `POST /v1/sessions` Start a session with one agent in one folder. With "prompt" the first turn starts at once.
 Required scope: `control`.
 - `agent` (string, required): An agent id from agents.list, for example claude, codex, grok, cursor, gemini, opencode, ollama.
 - `cwd` (string, required): Absolute path of the folder the agent works in.
+- `profile` (string, optional): A profile name from profiles.list for this agent.
 - `prompt` (string, optional): The first message. Leave out to create an idle session.
 - `model` (string, optional): Model name. For adapters that need a model, omit to use the configured or first detected model. Other CLIs choose their own default.
 - `mode` (string, optional, one of ask | edits | full, default ask): For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code and ACP agents submit actions when they would ask for permission. The host skips prompts in full or for tools allowed for the session. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. Cortex relays supported approval requests with complete previews and declines explicit patch requests in edits. Trusted Codex commands can run without asking. The exec JSON fallback uses the sandbox for the mode without Cortex approval prompts.
@@ -151,7 +171,7 @@ Required scope: `approve`.
 Required scope: `control`.
 - `prompt` (string, required): The task every agent receives.
 - `cwd` (string, required): Absolute path of the project folder.
-- `agents` (array, required): Agent ids, optionally with a model after a colon: ["claude", "codex", "ollama:qwen3.8:27b"].
+- `agents` (array, required): Racers as agent ids, agent:model strings, or objects with agent and optional model and profile fields.
 - `mode` (string, optional, one of ask | edits | full, default ask): The approval mode for every racer.
 
 ### races.list
@@ -247,4 +267,4 @@ The host has no telemetry, analytics or update check. The host contacts configur
 
 If you turn on notifications in the installed web app, the host sends an encrypted message with only the message type, session ID and approval ID to your browser’s push service when an approval is waiting.
 
-Agent programs handle their own login. Cortex does not read, store or forward the login or start a sign-in. It starts the program with the host environment, plus any configured overrides. The program may send work to its vendor under your account. For a model server you add, `api_key_env` names an environment variable the host reads and sends as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.
+Agent programs handle their own login. Cortex does not read, store or forward the login or start a sign-in. It starts the program with the host environment, configured overrides and any named session profile, in that order. The profile contains configuration folder paths. The program may send work to its vendor under your account. For a model server you add, `api_key_env` names an environment variable the host reads and sends as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.

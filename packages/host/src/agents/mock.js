@@ -3,12 +3,12 @@
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 class MockRun {
-  constructor(session, io) { this.session = session; this.io = io; }
+  constructor(session, io, cfg) { this.session = session; this.io = io; this.env = { ...process.env, ...cfg.env }; }
   async prompt(text) {
     this.stop = false;
     this.io.emit('agent.ready', { model: 'mock-1', version: 'mock' });
     if (/\bfail\b/.test(text)) { const e = new Error('The mock agent was asked to fail.'); e.code = 'mock_failure'; e.fix = 'Send a message without the word fail.'; throw e; }
-    const reply = `You said: ${text}`;
+    const reply = text === 'show profile environment' ? this.env.CLAUDE_CONFIG_DIR || '(unset)' : `You said: ${text}`;
     for (const word of reply.split(' ')) {
       if (this.stop) return { stop_reason: 'cancelled' };
       this.io.emit('message.delta', { text: `${word} ` });
@@ -33,5 +33,5 @@ export const mock = {
   id: 'mock', label: 'Mock agent', vendor: 'cortex-host', runs: 'test', transport: 'in process',
   approvals: 'Asks before its pretend edit.',
   async detect() { return { path: 'builtin', version: 'mock', models: ['mock-1'] }; },
-  create: (session, io) => new MockRun(session, io),
+  create: (session, io, cfg = {}) => new MockRun(session, io, cfg),
 };

@@ -1,6 +1,6 @@
 # Scorecard against T3 Code
 
-The bar for this project is to be better than T3 Code. This page scores that bar row by row, and it is not met yet. Cortex is ahead on 8 rows, level on 8 and behind on 13.
+The bar for this project is to be better than T3 Code. This page scores that bar row by row, and it is not met yet. Cortex is ahead on 8 rows, level on 9 and behind on 12.
 
 Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 Code rows come from T3 Code's own README and user docs as read that day (file named in each row); where we did not read a primary source the row says "not assessed" instead of guessing.
 
@@ -29,6 +29,7 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 | 20 | Rollback | Checkpoints per turn, per-turn diffs and restore. Checks “two turns restore files without changing the project repository state” and “per-turn changes compare only that turn and retain patch limits” in `packages/host/test/checkpoints.test.js`. |
 | 17 | Notifications while the phone sleeps | T3 Code has mobile push. Cortex sends Web Push to the installed web app on supported phones. The native iPhone app has no push. Tests "approval push sends one encrypted POST per device with only the approval identifiers" and "the worker shows fixed notification text and sends only explicit allow or deny to the host" use a loopback push service and a simulated worker. |
 | 18 | Pairing | QR pairing with a reachable LAN address and scoped device tokens. T3 Code also lists optional device approval. Cortex checks the invitation, scopes and revocation in `node --test packages/host/test/pair.test.js`. |
+| 26 | Several accounts per provider | T3 Code supports this for Claude. Cortex has named configuration folders for Claude Code and Codex. Check “Claude and both Codex transports launch with the selected folder and keep unrelated configured env” in `packages/host/test/profiles.test.js`. |
 
 ## Behind today
 
@@ -43,7 +44,6 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 | 23 | Worktree per session | Sessions can create their own worktree from HEAD; races in `edits` and `full` use separate worktrees. | Each thread can have its own | Level. Check: `session worktrees isolate agent edits and preserve the checkout` |
 | 24 | Codex approvals | The app server starts read-only in ask. Cortex offers one-time approval for reviewable in-folder patches. Edits uses Codex’s workspace sandbox and declines explicit patch approvals. Supported command approvals require a complete preview in either mode. Trusted commands may run without asking. Full runs unrestricted. The exec JSON fallback uses its sandbox without Cortex approval prompts. | Supervised mode asks | See the Codex app-server fixture tests listed in claim C4. |
 | 25 | Built-in providers we have not run | ACP adapters for Grok Build, Cursor Agent and Gemini CLI. The replay contains no turns from these or the 13 registry adapters. | Lists more providers, among them Antigravity, Kiro, Pi, Muse Code | Run each to a completed turn and record it here |
-| 26 | Several accounts per provider | Uses the vendor program’s own login. | Supported for Claude | A per-session environment block |
 | 27 | Work across machines | One host per client pairing | Linked machines and delegated tasks | Several pairings in the clients; host-to-host calls |
 | 28 | Install path | Source checkout only | Public releases every few days | A public repository and a package, both the owner's decision |
 | 29 | People using it | None yet | 83,710 stars on its repository | Ship, then earn it |

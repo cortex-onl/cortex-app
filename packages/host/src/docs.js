@@ -86,7 +86,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p();
   p('If you turn on notifications in the installed web app, the host sends an encrypted message with only the message type, session ID and approval ID to your browser’s push service when an approval is waiting.');
   p();
-  p('Agent programs handle their own login. Cortex does not read, store or forward the login or start a sign-in. It starts the program with the host environment, plus any configured overrides. The program may send work to its vendor under your account. For a model server you add, `api_key_env` names an environment variable the host reads and sends as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.');
+  p('Agent programs handle their own login. Cortex does not read, store or forward the login or start a sign-in. It starts the program with the host environment, configured overrides and any named session profile, in that order. The profile contains configuration folder paths. The program may send work to its vendor under your account. For a model server you add, `api_key_env` names an environment variable the host reads and sends as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.');
   p();
   return lines.join('\n');
 }

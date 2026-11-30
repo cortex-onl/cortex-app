@@ -1,7 +1,8 @@
 // HTTP routes, OpenAPI and the host guide use this list. MCP tools and the CLI's call
 // command use its request-and-reply operations. Live event feeds use HTTP.
 import { hostname } from 'node:os';
-import { MODES } from './hub.js';
+import { MODES, racerSpec } from './hub.js';
+import { PROFILE_KEYS } from './profiles.js';
 import { detectAgents } from './agents/index.js';
 import { DEVICE_SCOPES } from './devices.js';
 import { changes } from './changes.js';
@@ -10,14 +11,24 @@ import { ApiError, VERSION } from './util.js';
 
 const ID = (what) => ({ type: 'string', required: true, in: 'path', description: `The ${what} id.` });
 
+const profileName = { type: 'string', required: true, in: 'path', description: 'The profile name, using letters, digits, underscores or hyphens.' };
+const profileChoice = { type: 'string', description: 'A profile name from profiles.list for this agent.' };
+
 export const OPS = [
   { name: 'host.info', method: 'GET', scope: 'read', path: '/v1', summary: 'What this host is, which agents passed detection, and what needs attention right now.', input: {} },
   { name: 'agents.list', method: 'GET', scope: 'read', path: '/v1/agents', summary: 'Known adapters and model lists. A CLI must pass detection to be available. A turn can still fail if it is signed out or the account cannot run it. Unavailable registry entries are omitted.',
     input: { fresh: { type: 'boolean', description: 'Detect again instead of using the result from the last 30 seconds.' } } },
+  { name: 'profiles.list', method: 'GET', scope: 'read', path: '/v1/profiles', summary: 'List profile names, agents, environment keys and folder paths.', input: {} },
+  { name: 'profiles.set', method: 'PUT', scope: 'admin', path: '/v1/profiles/{name}', summary: 'Save an agent’s configuration folders in a named profile. HOME changes everything the agent reads from its home directory.',
+    input: { name: profileName, agent: { type: 'string', required: true, description: 'The CLI agent id from agents.list.' },
+      env: { type: 'object', required: true, description: 'Configuration folder paths. Allowed keys are ' + PROFILE_KEYS.join(', ') + '.',
+        schema: { minProperties: 1, properties: Object.fromEntries(PROFILE_KEYS.map((key) => [key, { type: 'string' }])), additionalProperties: false } } } },
+  { name: 'profiles.delete', method: 'DELETE', scope: 'admin', path: '/v1/profiles/{name}', summary: 'Delete a profile after all sessions using it have closed.', input: { name: profileName } },
   { name: 'sessions.create', method: 'POST', scope: 'control', path: '/v1/sessions', summary: 'Start a session with one agent in one folder. With "prompt" the first turn starts at once.',
     input: {
       agent: { type: 'string', required: true, description: 'An agent id from agents.list, for example claude, codex, grok, cursor, gemini, opencode, ollama.' },
       cwd: { type: 'string', required: true, description: 'Absolute path of the folder the agent works in.' },
+      profile: profileChoice,
       prompt: { type: 'string', description: 'The first message. Leave out to create an idle session.' },
       model: { type: 'string', description: 'Model name. For adapters that need a model, omit to use the configured or first detected model. Other CLIs choose their own default.' },
       mode: { type: 'string', enum: MODES, default: 'ask', description: 'For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code and ACP agents submit actions when they would ask for permission. The host skips prompts in full or for tools allowed for the session. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. Cortex relays supported approval requests with complete previews and declines explicit patch requests in edits. Trusted Codex commands can run without asking. The exec JSON fallback uses the sandbox for the mode without Cortex approval prompts.' },
@@ -52,7 +63,9 @@ export const OPS = [
     input: {
       prompt: { type: 'string', required: true, description: 'The task every agent receives.' },
       cwd: { type: 'string', required: true, description: 'Absolute path of the project folder.' },
-      agents: { type: 'array', required: true, description: 'Agent ids, optionally with a model after a colon: ["claude", "codex", "ollama:qwen3.8:27b"].' },
+      agents: { type: 'array', required: true, description: 'Racers as agent ids, agent:model strings, or objects with agent and optional model and profile fields.',
+        items: { oneOf: [{ type: 'string' }, { type: 'object', required: ['agent'],
+          properties: { agent: { type: 'string' }, model: { type: 'string' }, profile: profileChoice } }] } },
       mode: { type: 'string', enum: MODES, default: 'ask', description: 'The approval mode for every racer.' },
     } },
   { name: 'races.list', method: 'GET', scope: 'read', path: '/v1/races', summary: 'Races on this host, newest first.', input: {} },
@@ -113,7 +126,13 @@ export function bindOps({ hub, adapters, config, push, devices }) {
       };
     },
     'agents.list': async ({ fresh }) => ({ agents: await detectAgents(adapters, config, { fresh }) }),
-    'sessions.create': async (input) => hub.createSession({ ...input, model: input.model || await defaultModel(input.agent) }),
+    'profiles.list': (_input, { identity }) => ({ ...hub.profiles.list(), can_manage: identity.scopes.includes('admin') }),
+    'profiles.set': (input) => hub.profiles.set(input),
+    'profiles.delete': ({ name }) => hub.profiles.delete(name),
+    'sessions.create': async (input) => {
+      hub.profiles.envFor(input.profile, input.agent);
+      return hub.createSession({ ...input, model: input.model || await defaultModel(input.agent) });
+    },
     'folders.inspect': async ({ cwd }) => inspect(cwd),
     'sessions.list': async (input) => ({ sessions: hub.list(input) }),
     'sessions.get': async ({ id }) => hub.view(hub.must(id)),
@@ -129,10 +148,10 @@ export function bindOps({ hub, adapters, config, push, devices }) {
     'permissions.list': async () => ({ permissions: hub.pending() }),
     'permissions.decide': async ({ id, decision, note }) => hub.decide(id, decision, note),
     'races.create': async (input) => {
-      const agents = [];
-      for (const spec of input.agents || []) {
-        const model = spec.includes(':') ? null : await defaultModel(spec);
-        agents.push(model ? `${spec}:${model}` : spec);
+      const agents = (input.agents || []).map(racerSpec);
+      for (const { profile, agent } of agents) hub.profiles.envFor(profile, agent);
+      for (const racer of agents) {
+        if (racer.model === undefined) racer.model = await defaultModel(racer.agent);
       }
       return hub.createRace({ ...input, agents });
     },

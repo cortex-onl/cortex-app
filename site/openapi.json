@@ -89,6 +89,172 @@
     }
    }
   },
+  "/v1/profiles": {
+   "get": {
+    "operationId": "profiles.list",
+    "summary": "List profile names, agents, environment keys and folder paths.",
+    "parameters": [],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "read",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/profiles/{name}": {
+   "put": {
+    "operationId": "profiles.set",
+    "summary": "Save an agent’s configuration folders in a named profile. HOME changes everything the agent reads from its home directory.",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "description": "The profile name, using letters, digits, underscores or hyphens.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "agent": {
+          "type": "string",
+          "description": "The CLI agent id from agents.list."
+         },
+         "env": {
+          "type": "object",
+          "minProperties": 1,
+          "properties": {
+           "CLAUDE_CONFIG_DIR": {
+            "type": "string"
+           },
+           "CODEX_HOME": {
+            "type": "string"
+           },
+           "GEMINI_CLI_HOME": {
+            "type": "string"
+           },
+           "XDG_CONFIG_HOME": {
+            "type": "string"
+           },
+           "HOME": {
+            "type": "string"
+           }
+          },
+          "additionalProperties": false,
+          "description": "Configuration folder paths. Allowed keys are CLAUDE_CONFIG_DIR, CODEX_HOME, GEMINI_CLI_HOME, XDG_CONFIG_HOME, HOME."
+         }
+        },
+        "required": [
+         "agent",
+         "env"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "operationId": "profiles.delete",
+    "summary": "Delete a profile after all sessions using it have closed.",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "description": "The profile name, using letters, digits, underscores or hyphens.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/v1/sessions": {
    "post": {
     "operationId": "sessions.create",
@@ -136,6 +302,10 @@
          "cwd": {
           "type": "string",
           "description": "Absolute path of the folder the agent works in."
+         },
+         "profile": {
+          "type": "string",
+          "description": "A profile name from profiles.list for this agent."
          },
          "prompt": {
           "type": "string",
@@ -975,9 +1145,31 @@
          "agents": {
           "type": "array",
           "items": {
-           "type": "string"
+           "oneOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "object",
+             "required": [
+              "agent"
+             ],
+             "properties": {
+              "agent": {
+               "type": "string"
+              },
+              "model": {
+               "type": "string"
+              },
+              "profile": {
+               "type": "string",
+               "description": "A profile name from profiles.list for this agent."
+              }
+             }
+            }
+           ]
           },
-          "description": "Agent ids, optionally with a model after a colon: [\"claude\", \"codex\", \"ollama:qwen3.8:27b\"]."
+          "description": "Racers as agent ids, agent:model strings, or objects with agent and optional model and profile fields."
          },
          "mode": {
           "type": "string",

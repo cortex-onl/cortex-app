@@ -376,6 +376,8 @@ struct NewSessionView: View {
     @Environment(AppModel.self) private var model
     @State private var task = ""
     @State private var chosen: [String] = []
+    @State private var profiles: [AgentProfile] = []
+    @State private var profileChoices: [String: [String]] = [:]
     @State private var compare = false
     @State private var cwd = ""
     @State private var worktree = false
@@ -392,7 +394,13 @@ struct NewSessionView: View {
     ]
     private var listed: [Agent] { model.agents.filter { $0.runs != "test" || $0.available } }
     private var picked: Agent? { chosen.first.flatMap { id in model.agents.first { $0.id == id } } }
-    private var ready: Bool { !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !cwd.isEmpty && (compare ? chosen.count >= 2 : chosen.count == 1) }
+    private var racers: [(agent: String, profile: String)] {
+        chosen.flatMap { agent in
+            let choices = profileChoices[agent] ?? [""]
+            return (compare ? choices : Array(choices.prefix(1))).map { (agent: agent, profile: $0) }
+        }
+    }
+    private var ready: Bool { !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !cwd.isEmpty && (compare ? racers.count >= 2 : racers.count == 1) }
 
     var body: some View {
         ScrollView {
@@ -411,7 +419,14 @@ struct NewSessionView: View {
                 Toggle("Send the same task to several agents and compare the answers", isOn: $compare)
                     .font(.subheadline).foregroundStyle(Theme.Palette.ink)
                     .frame(minHeight: Theme.HitTarget.touch)
-                    .onChange(of: compare) { _, on in if !on, chosen.count > 1 { chosen = Array(chosen.prefix(1)) } }
+                    .onChange(of: compare) { _, on in
+                        if !on { chosen = Array(chosen.prefix(1)) }
+                        profileChoices = profileChoices.mapValues { Array($0.prefix(1)) }
+                    }
+                ForEach(chosen, id: \.self) { agent in
+                    let names = profiles.filter { $0.agent == agent }
+                    if !names.isEmpty { profilePickers(agent: agent, profiles: names) }
+                }
                 field("Folder on your computer") {
                     TextField("Folder", text: $cwd, prompt: Text(verbatim: "/path/to/project").foregroundStyle(Theme.Palette.inkMuted))
                         .font(.callout.monospaced()).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -468,6 +483,9 @@ struct NewSessionView: View {
             if cwd.isEmpty { cwd = model.recentFolders.first ?? "" }
             if model.agents.isEmpty { await model.loadAgents() }
             taskFocused = true
+            if let client = model.client, let list: ProfileList = try? await client.send("GET", "/v1/profiles") {
+                profiles = list.profiles
+            }
         }
     }
 
@@ -504,10 +522,38 @@ struct NewSessionView: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
+    @ViewBuilder
+    private func profilePickers(agent: String, profiles: [AgentProfile]) -> some View {
+        let label = model.agents.first { $0.id == agent }?.label ?? agent
+        let choices = profileChoices[agent] ?? [""]
+        ForEach(0..<(compare ? choices.count : 1), id: \.self) { index in
+            let title = compare ? "Profile for \(label) racer \(index + 1)" : "Profile"
+            Picker(title, selection: Binding(
+                get: { (profileChoices[agent] ?? [""]).dropFirst(index).first ?? "" },
+                set: { profile in
+                    var current = profileChoices[agent] ?? [""]
+                    if current.indices.contains(index) {
+                        current[index] = profile
+                        profileChoices[agent] = current
+                    }
+                }
+            )) {
+                Text("Agent default").tag("")
+                ForEach(profiles) { Text($0.name).tag($0.name) }
+            }
+            if compare && index > 0 {
+                Button("Remove \(label) racer \(index + 1)") { profileChoices[agent]?.remove(at: index) }
+            }
+        }
+        if compare {
+            Button("Add another \(label) racer") { profileChoices[agent, default: [""]].append("") }
+        }
+    }
+
     private func start() {
         starting = true
         Task {
-            await model.create(agents: chosen, cwd: cwd, prompt: task.trimmingCharacters(in: .whitespacesAndNewlines), mode: mode, model: modelName, worktree: worktree && folderIsGit && !compare)
+            await model.create(racers: racers, cwd: cwd, prompt: task.trimmingCharacters(in: .whitespacesAndNewlines), mode: mode, model: modelName, worktree: worktree && folderIsGit && !compare)
             starting = false
         }
     }

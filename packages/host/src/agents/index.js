@@ -64,6 +64,7 @@ async function scan(adapters, config) {
       // run: this project has started it and spoken its protocol on a real machine.
       // registry: the start command comes from the public ACP registry and has not been run here yet.
       support: a.support || 'run',
+      supports_profile: a.supports_profile !== false,
       available: Boolean(found), version: found?.version || null, models: found?.models || [], needs_model: Boolean(a.needs_model),
     };
   }));

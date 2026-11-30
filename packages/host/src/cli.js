@@ -101,9 +101,11 @@ try {
     case 'call': {
       const op = OPS.find(({ name }) => name === words[0]);
       for (const [field, rule] of Object.entries(op?.input || {})) {
-        if (rule.type !== 'object' || typeof flags[field] !== 'string') continue;
+        if (typeof flags[field] !== 'string') continue;
+        const jsonArray = rule.type === 'array' && flags[field].trimStart().startsWith('[');
+        if (rule.type !== 'object' && !jsonArray) continue;
         try { flags[field] = JSON.parse(flags[field]); }
-        catch { throw new ApiError(400, 'bad_field', `"${field}" must be an object.`, `Pass --${field} a quoted JSON object.`, field); }
+        catch { throw new ApiError(400, 'bad_field', '"' + field + '" must be a JSON ' + rule.type + '.', 'Pass --' + field + ' quoted as JSON.', field); }
       }
       print(await callOp(words[0], flags));
       break;
