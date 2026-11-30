@@ -39,6 +39,7 @@ async function setup(t, push) {
   async function stop() {
     host.server.closeAllConnections();
     await new Promise((resolve) => host.server.close(resolve));
+    await host.stopped;
   }
   t.after(async () => { if (host?.server.listening) await stop(); rmSync(home, { recursive: true, force: true }); });
   await start();

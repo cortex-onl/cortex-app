@@ -2,9 +2,10 @@
 // A stand-in Agent Client Protocol agent for tests. It starts in an auto-approve mode ("yolo"),
 // edits greet.py on each prompt, and asks first only when FAKE_ACP_ASK=1.
 // FAKE_ACP_TRACE names a file that receives one JSON line per request the host sends.
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
 
 if (process.argv.includes('--version')) { console.log('fake-acp 1.0.0'); process.exit(0); }
 const trace = (m) => { if (process.env.FAKE_ACP_TRACE) appendFileSync(process.env.FAKE_ACP_TRACE, JSON.stringify(m) + '\n'); };
@@ -122,8 +123,11 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
   let m; try { m = JSON.parse(line); } catch { return; }
   if (!m.method) { waiting.get(m.id)?.(m.result); waiting.delete(m.id); return; }
   trace({ method: m.method, params: m.params });
-  if (m.method === 'initialize') send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: scenario === 'load' }, authMethods: [] } });
-  else if (m.method === 'session/new' || m.method === 'session/load') {
+  if (m.method === 'initialize') {
+    const gate = process.env.FAKE_ACP_INITIALIZE_GATE;
+    while (gate && !existsSync(gate)) await delay(10);
+    send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: scenario === 'load' }, authMethods: [] } });
+  } else if (m.method === 'session/new' || m.method === 'session/load') {
     cwd = m.params.cwd;
     send({ id: m.id, result: { sessionId: 's1', modes: { currentModeId: mode, availableModes: [
       { id: 'default', name: 'Default' }, { id: 'autoEdit', name: 'Auto Edit' }, { id: 'yolo', name: 'YOLO' }] } } });

@@ -465,9 +465,10 @@ test('iPhone folder inspection uses its cancellable view task without changing t
 
 test('the scorecard counts worktrees in Level and qualifies non-ask races', () => {
   const source = readFileSync(new URL('../../../docs/SUPERIORITY.md', import.meta.url), 'utf8');
-  const [level, behind] = source.split('## Level')[1].split('## Behind today');
+  const [level, belowLevel] = source.split('## Level')[1].split('## Behind today');
+  const behind = belowLevel.split('## Not assessed')[0];
   assert.match(level, /^\| 23 \|.*(?:HEAD|commit).*outside.*(?:Edits|edits).*full/m);
-  assert.doesNotMatch(behind, /^\| 23 \|/m);
+  assert.doesNotMatch(belowLevel, /^\| 23 \|/m);
   assert.match(source, new RegExp('level on ' + level.match(/^\| \d+ \|/gm).length +
     ' and behind on ' + behind.match(/^\| \d+ \|/gm).length + '\\.'));
 });

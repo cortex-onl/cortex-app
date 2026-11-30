@@ -205,6 +205,7 @@ export class Peers {
       this.actions.push(action);
       this.saveActions();
     }
+    const planReceiptOnly = (name === 'plans.run' || name === 'plans.cancel') && !identity.scopes.includes('read');
     let result;
     try {
       result = await fetch(url, {
@@ -224,9 +225,15 @@ export class Peers {
         return new PeerReply(result.status, result.body, 'text/event-stream; charset=utf-8');
       }
       const type = result.headers.get('content-type')?.split(';')[0].trim();
+      if (planReceiptOnly && result.ok) {
+        const data = type === 'application/json' ? await result.json().catch(() => null) : null;
+        if (data?.id !== input.id || !['ready', 'running', 'done', 'cancelled'].includes(data?.status)) throw badReply();
+        return new PeerReply(result.status, Buffer.from(JSON.stringify({ id: data.id, status: data.status })), 'application/json; charset=utf-8');
+      }
       return new PeerReply(result.status, Buffer.from(await result.arrayBuffer()),
         type === 'application/json' ? 'application/json; charset=utf-8' : 'application/octet-stream');
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
       this.record(peer, result?.status ?? null);
       if (action) {
         throw new ApiError(409, 'peer_outcome_unknown', 'The peer connection ended before the Git action’s outcome was known.',

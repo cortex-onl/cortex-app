@@ -580,18 +580,16 @@ test('checkpoint list and diff survive worktree removal and host restart', async
   await ok('DELETE', path + '?worktree=remove');
   assert.ok(!existsSync(s.cwd));
   assert.deepEqual(await checkpoints(path), previous);
-  const reopened = createHost({ home });
-  const url = `http://127.0.0.1:${await listen(reopened.server)}`;
-  try {
-    assert.deepEqual(await ok('GET', path + '/checkpoints', undefined, reopened, url), previous);
-    assert.deepEqual(await ok('GET', path + '/changes?turn=1', undefined, reopened, url), diff);
-    const r = await call('POST', path + '/restore', { turn: 1 }, reopened, url);
-    assert.equal(r.status, 409);
-    assert.match(r.data.error.message, /folder/);
-  } finally {
-    reopened.server.closeAllConnections();
-    await new Promise((resolve) => reopened.server.close(resolve));
-  }
+  host.server.closeAllConnections();
+  await new Promise((resolve) => host.server.close(resolve));
+  await host.stopped;
+  host = createHost({ home });
+  base = `http://127.0.0.1:${await listen(host.server)}`;
+  assert.deepEqual(await ok('GET', path + '/checkpoints'), previous);
+  assert.deepEqual(await ok('GET', path + '/changes?turn=1'), diff);
+  const r = await call('POST', path + '/restore', { turn: 1 });
+  assert.equal(r.status, 409);
+  assert.match(r.data.error.message, /folder/);
 });
 
 test('an interrupted restore reserves its folder across restart until recovery', async () => {
@@ -606,6 +604,7 @@ test('an interrupted restore reserves its folder across restart until recovery',
     if (running) {
       running.server.closeAllConnections();
       await new Promise((resolve) => running.server.close(resolve));
+      await running.stopped;
     }
     running = createHost({ home: recoveryHome });
     url = `http://127.0.0.1:${await listen(running.server)}`;

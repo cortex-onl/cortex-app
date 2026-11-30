@@ -47,6 +47,7 @@ async function setup(t) {
   async function stop() {
     host.server.closeAllConnections();
     await new Promise((resolve) => host.server.close(resolve));
+    await host.stopped;
   }
   t.after(async () => {
     if (host?.server.listening) await stop();

@@ -206,7 +206,7 @@ Required scope: `control`.
 Required scope: `control`.
 - `id` (string, required, in the path): The parent session id.
 - `agent` (string, optional): An agent id from agents.list. Defaults to the parent agent.
-- `cwd` (string, optional): Folder for the child. Defaults to the parent folder.
+- `cwd` (string, optional): Folder for the child. Omit to use the parent folder if its recorded identity still matches.
 - `mode` (string, optional, one of ask | edits | full): The child approval mode. Omit to inherit the parent mode.
 - `prompt` (string, optional): First message. Omit to create an idle child.
 - `title` (string, optional): A short name for the child.
@@ -224,11 +224,11 @@ Required scope: `read`.
 `POST /v1/plans` Save a plan with steps and an acyclic list of prerequisites for each step.
 Required scope: `control`.
 - `title` (string, required): A short name for the plan.
-- `steps` (array, required): Steps with id, title, agent, mode, prompt and an after list of prerequisite step ids.
+- `steps` (array, required): Up to 64 steps with id, title, agent, mode, prompt and an after list of prerequisite step ids.
 
 ### plans.run
 
-`POST /v1/plans/{id}/run` Start a saved plan once. Each step starts after its prerequisites finish successfully.
+`POST /v1/plans/{id}/run` Start a saved plan once. At most 4 plan first turns are scheduled at a time across the host. Each prerequisite must finish its first turn with end_turn or stop_sequence. Without read scope, return only the plan id and status.
 Required scope: `control`.
 - `id` (string, required, in the path): The plan id.
 
@@ -245,7 +245,7 @@ Required scope: `read`.
 
 ### plans.cancel
 
-`POST /v1/plans/{id}/cancel` Cancel a plan, interrupt its active steps and keep completed steps.
+`POST /v1/plans/{id}/cancel` Cancel a plan, request interruption of its active steps and keep completed steps. Without read scope, return only the plan id and status.
 Required scope: `control`.
 - `id` (string, required, in the path): The plan id.
 

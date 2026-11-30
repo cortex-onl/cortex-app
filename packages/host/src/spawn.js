@@ -1,4 +1,5 @@
 import { MODES } from './hub.js';
+import { requireWorkspace } from './session-workspace.js';
 import { ApiError } from './util.js';
 
 export function spawnSession(hub, createSession, { id, ...input }) {
@@ -14,8 +15,11 @@ export function spawnSession(hub, createSession, { id, ...input }) {
       'Use an ancestor fewer than three links from the root as the parent.', 'id');
   }
   const agent = input.agent ?? parent.agent;
+  const inheritsFolder = input.cwd === undefined;
+  if (inheritsFolder) requireWorkspace(parent.cwd, parent.checkpoint_workspace);
   return createSession({
     ...input, agent, mode, cwd: input.cwd ?? parent.cwd,
+    ...(inheritsFolder ? { workspace_id: parent.checkpoint_workspace } : {}),
     model: input.model ?? (agent === parent.agent ? parent.model : undefined),
   }, { session: id });
 }

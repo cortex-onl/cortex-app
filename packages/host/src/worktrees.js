@@ -242,11 +242,12 @@ export async function guardRepository(tree) {
   await checkDirectory(tree.sourceAdmin, tree.sourceAdminId);
 }
 
-export async function create(tree, registered) {
+export async function create(tree, registered, verifyWorkspace) {
   const guard = async () => {
     await checkParent(tree);
     await guardRepository(tree);
     if (await pathExists(tree.path)) throw changed();
+    verifyWorkspace?.();
   };
   try {
     // Resolve filters from the new checkout, where onbranch and gitdir includes apply.

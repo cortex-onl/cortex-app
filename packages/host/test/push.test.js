@@ -39,7 +39,15 @@ async function fixture(t, push = {}) {
   const home = mkdtempSync(join(tmpdir(), 'cortex-push-test-'));
   const previousHome = process.env.CORTEX_HOST_HOME;
   process.env.CORTEX_HOST_HOME = home;
-  t.after(() => {
+  let host, base;
+  const stop = async () => {
+    if (!host) return;
+    await close(host.server);
+    await host.stopped;
+  };
+  t.after(async () => {
+    await stop();
+    await close(service);
     if (previousHome === undefined) delete process.env.CORTEX_HOST_HOME;
     else process.env.CORTEX_HOST_HOME = previousHome;
     rmSync(home, { recursive: true, force: true });
@@ -55,7 +63,6 @@ async function fixture(t, push = {}) {
   });
   const codes = new Map();
   const origin = await address(service);
-  t.after(() => close(service));
   const path = '/deliver?device=fixture';
   const endpoint = origin + path;
   const agentIds = ['claude', 'codex', 'codex-local', ...[...ACP_AGENTS, ...ACP_REGISTRY_AGENTS].map((a) => a.id)];
@@ -65,13 +72,11 @@ async function fixture(t, push = {}) {
     push: { extra_endpoints: [endpoint, origin + '/second', origin + '/redirect-target'], ...push },
   }));
 
-  let host, base;
   async function start() {
     host = createHost({ home });
     base = await address(host.server);
   }
   await start();
-  t.after(() => close(host.server));
 
   async function call(method, path, body, authenticated = true) {
     const res = await fetch(base + path, {
@@ -96,7 +101,7 @@ async function fixture(t, push = {}) {
   return {
     call, ok, approval, requests, codes, endpoint, path, origin, home,
     get base() { return base; },
-    async restart() { await close(host.server); await start(); },
+    async restart() { await stop(); await start(); },
     sub: (client, url = endpoint) => ok('POST', '/v1/push/subscriptions', { endpoint: url, keys: client.keys, name: 'Phone' }),
     list: () => ok('GET', '/v1/push/subscriptions'),
     key: () => ok('GET', '/v1/push/key'),

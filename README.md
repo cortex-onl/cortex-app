@@ -80,9 +80,9 @@ The host needs Node 22 or newer and uses the Node standard library. <!-- claim:C
 
 In the browser, open **Plans**, choose **New plan**, and add steps with a prompt, an agent and an approval mode for each. <!-- claim:C230 --> Use **Run after** to select prerequisites, then save the plan and press **Run**. <!-- claim:C230 -->
 
-Each step starts a session after all its prerequisites finish their first turns successfully. <!-- claim:C231 --> A failed step or a session closed before its turn finishes blocks dependent steps. <!-- claim:C231 --> Steps in other branches can still run. <!-- claim:C231 --> With no folder set, a step uses the host process's working directory. <!-- claim:C231 --> **Cancel** interrupts active steps and keeps completed ones. <!-- claim:C231 -->
+A step can start after every prerequisite ends its first turn with `end_turn` or `stop_sequence`. <!-- claim:C231 --> A failed or interrupted step, another stop reason, or a session closed before the first turn finishes blocks dependent steps. <!-- claim:C231 --> Steps in other branches can still run. <!-- claim:C231 --> The host resolves each step's folder when saving the plan, defaulting to its working directory. <!-- claim:C231 --> A step cannot start in a folder whose recorded identity has changed. <!-- claim:C231 --> **Cancel** requests interruption of active steps and keeps completed ones. <!-- claim:C231 -->
 
-The browser graph connects started sessions and shows their state, while the step list also shows steps that are waiting or blocked. <!-- claim:C230 --> On iPhone, open **Plans** from the host menu to see step states and open their sessions. <!-- claim:C232 -->
+The browser graph connects started sessions and shows their current state, including the result of an idle session's latest turn. <!-- claim:C230 --> The step list shows the plan's first-turn outcomes and steps that are waiting or blocked. <!-- claim:C230 --> On iPhone, open **Plans** from the host menu to see step states and open their sessions. <!-- claim:C232 -->
 
 Use `sessions.spawn` over HTTP, MCP or `cortex-host call` to start a child with the same approval mode or a stricter one, up to three spawn links from its root. <!-- claim:C233 --> Plans and session parent links are stored in the host folder and survive restarts. <!-- claim:C234 -->
 

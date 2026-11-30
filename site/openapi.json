@@ -1417,7 +1417,7 @@
          },
          "cwd": {
           "type": "string",
-          "description": "Folder for the child. Defaults to the parent folder."
+          "description": "Folder for the child. Omit to use the parent folder if its recorded identity still matches."
          },
          "mode": {
           "type": "string",
@@ -1544,6 +1544,7 @@
          },
          "steps": {
           "type": "array",
+          "maxItems": 64,
           "items": {
            "type": "object",
            "required": [
@@ -1579,7 +1580,7 @@
             },
             "cwd": {
              "type": "string",
-             "description": "Folder for the step. Defaults to the working directory of the host process."
+             "description": "Existing folder resolved when saving. Defaults to the working directory of the host process."
             },
             "worktree": {
              "type": "boolean",
@@ -1590,11 +1591,11 @@
              "items": {
               "type": "string"
              },
-             "description": "Step ids that must finish successfully first."
+             "description": "Step ids whose first turns must finish with end_turn or stop_sequence."
             }
            }
           },
-          "description": "Steps with id, title, agent, mode, prompt and an after list of prerequisite step ids."
+          "description": "Up to 64 steps with id, title, agent, mode, prompt and an after list of prerequisite step ids."
          }
         },
         "required": [
@@ -1643,7 +1644,7 @@
   "/v1/plans/{id}/run": {
    "post": {
     "operationId": "plans.run",
-    "summary": "Start a saved plan once. Each step starts after its prerequisites finish successfully.",
+    "summary": "Start a saved plan once. At most 4 plan first turns are scheduled at a time across the host. Each prerequisite must finish its first turn with end_turn or stop_sequence. Without read scope, return only the plan id and status.",
     "parameters": [
      {
       "name": "id",
@@ -1733,7 +1734,7 @@
   "/v1/plans/{id}/cancel": {
    "post": {
     "operationId": "plans.cancel",
-    "summary": "Cancel a plan, interrupt its active steps and keep completed steps.",
+    "summary": "Cancel a plan, request interruption of its active steps and keep completed steps. Without read scope, return only the plan id and status.",
     "parameters": [
      {
       "name": "id",

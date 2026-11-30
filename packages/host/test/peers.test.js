@@ -15,23 +15,34 @@ import { createHost } from '../src/server.js';
 
 process.env.CORTEX_HOST_MOCK = '1';
 
+const cleanup = new WeakMap();
 function workspace(t) {
   const root = mkdtempSync(join(tmpdir(), 'cortex-peers-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const servers = [];
+  cleanup.set(t, servers);
+  t.after(async () => {
+    await Promise.all(servers.map(({ server, stopped }) => stop(server, stopped)));
+    rmSync(root, { recursive: true, force: true });
+  });
   const project = join(root, 'project');
   mkdirSync(project);
   return { root, project };
 }
 
-async function listen(t, server) {
+async function stop(server, stopped) {
+  if (server.listening) {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+  await stopped;
+}
+
+async function listen(t, server, stopped) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const { port } = server.address();
   assert.ok(port > 7700);
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
+  cleanup.get(t).push({ server, stopped });
   return `http://127.0.0.1:${port}`;
 }
 
@@ -51,7 +62,7 @@ async function start(t, home, extraConfig = {}) {
     if (oldHome === undefined) delete process.env.CORTEX_HOST_HOME;
     else process.env.CORTEX_HOST_HOME = oldHome;
   }
-  const base = await listen(t, host.server);
+  const base = await listen(t, host.server, host.stopped);
 
   function request(method, path, body, { token = host.token, headers } = {}) {
     return fetch(base + path, {
@@ -114,6 +125,7 @@ test('a delegated session runs on the peer and keeps its pointer across a restar
   assert.deepEqual((await a.ok('GET', '/v1/graph')).nodes.map(({ id }) => id), [made.id]);
   await refusal(await a.request('POST', `/v1/sessions/${made.id}/memory`), 409, 'memory_transcript_unavailable');
 
+  await stop(a.server, a.stopped);
   const restarted = await start(t, a.home);
   assert.deepEqual((await restarted.ok('GET', '/v1/sessions')).sessions, [result.session]);
   assert.equal((await restarted.ok('GET', `/v1/sessions/${made.id}`)).remote_id, made.remote_id);
@@ -541,4 +553,23 @@ test('the browser adds a code pairing for a second host and probes both saved ho
   const fragmentClaim = requests.find(({ path }) => path === '/v1/pair');
   assert.equal(fragmentClaim.options.headers.authorization, undefined);
   assert.deepEqual(JSON.parse(fragmentClaim.options.body), { code: 'local-code' });
+});
+
+test('forwarded plan actions honor read scope on both hosts', async (t) => {
+  const { a, b, project } = await linked(t);
+  const localControl = await a.pair(['control']);
+  const token = { token: localControl.token };
+  const plan = await b.ok('POST', '/v1/plans', { title: 'Private plan', steps: [
+    { id: 'A', title: 'A', cwd: project, agent: 'mock', mode: 'ask', prompt: 'private edit fixture', after: [] },
+  ] });
+  const path = '/v1/peers/b/call';
+  const call = (action, auth) => a.ok('POST', path, { op: 'plans.' + action, input: { id: plan.id } }, auth);
+  await refusal(await a.request('POST', path, { op: 'plans.get', input: { id: plan.id } }, token), 403, 'scope_missing');
+  assert.deepEqual(await call('run', token), { id: plan.id, status: 'running' });
+  assert.equal((await call('run')).steps[0].prompt, 'private edit fixture');
+  assert.deepEqual(await call('cancel', token), { id: plan.id, status: 'cancelled' });
+
+  const remoteControl = await b.pair(['control']);
+  await a.ok('PUT', '/v1/peers/b', { url: b.base, token: remoteControl.token });
+  assert.deepEqual(await call('cancel'), { id: plan.id, status: 'cancelled' });
 });

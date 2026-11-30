@@ -588,12 +588,15 @@ test('the MCP server lists one tool per operation and can call the host', async 
 test('after a restart, sessions are still there and a turn cut short says why', async () => {
   const s = await ok('POST', '/v1/sessions', { agent: 'mock', cwd: project, prompt: 'edit before restart' });
   await ok('GET', `/v1/sessions/${s.id}/wait?timeout_s=10`); // now waiting on an approval
-  const second = createHost({ home });
-  const view = second.hub.view(second.hub.must(s.id));
+  host.server.closeAllConnections();
+  await new Promise((resolve) => host.server.close(resolve));
+  await host.stopped;
+  host = createHost({ home });
+  base = `http://127.0.0.1:${await listen(host.server)}`;
+  const view = host.hub.view(host.hub.must(s.id));
   assert.equal(view.state, 'idle');
   assert.equal(view.last_error.code, 'host_restarted');
-  assert.ok(second.hub.list({}).length >= 10);
-  second.hub.shutdown();
+  assert.ok(host.hub.list({}).length >= 10);
 });
 
 test('the JSON call client directs live event feeds to HTTP', async () => {

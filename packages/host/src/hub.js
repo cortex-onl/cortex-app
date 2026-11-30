@@ -8,6 +8,7 @@ import { Checkpoints } from './checkpoints.js';
 import { Profiles } from './profiles.js';
 import { bindWorkspace, overlaps } from './checkpoint-workspace.js';
 import { GitOps } from './gitops.js';
+import { requireWorkspace, sessionFolder } from './session-workspace.js';
 
 export const MODES = ['ask', 'edits', 'full'];
 const short = (session, title) => String(title ?? '').replaceAll(`${session.cwd}/`, '');
@@ -46,6 +47,7 @@ export class Hub extends EventEmitter {
     this.closing = new Set();
     this.removing = new Map();
     this.preparing = new Set();
+    this.pendingTurns = new Set();
     this.checkpoints = new Checkpoints(store.dir, config.checkpoints, (...args) => this.event(...args));
     this.git = new GitOps(this);
     this.races = new Map(Object.entries(store.readJson('..', 'races.json', {})));
@@ -205,9 +207,9 @@ export class Hub extends EventEmitter {
       throw new ApiError(404, 'unknown_agent', `No agent named "${input.agent}".`,
         `Call agents.list and use one of its ids: ${[...this.adapters.keys()].join(', ')}.`, 'agent');
     }
-    let cwd;
-    try { cwd = worktrees.folder(input.cwd); }
-    catch { throw new ApiError(400, 'bad_cwd', `"${input.cwd}" is not a folder on this machine.`, 'Send "cwd" as an absolute path to an existing folder.', 'cwd'); }
+    const verifyWorkspace = input.workspace_id === undefined ? undefined : () => requireWorkspace(input.cwd, input.workspace_id);
+    verifyWorkspace?.();
+    const cwd = verifyWorkspace ? input.cwd : sessionFolder(input.cwd);
     this.#folderAvailable(cwd);
     this.#assertNoGitWrite({ cwd });
     const session = {
@@ -228,7 +230,9 @@ export class Hub extends EventEmitter {
         await this.worktreesReady;
         const name = raceTree?.name || session.id;
         const branch = raceTree?.branch || input.branch || `cortex/${session.id}`;
+        verifyWorkspace?.();
         const tree = await worktrees.prepare(cwd, this.store.dir, name, branch, raceTree);
+        verifyWorkspace?.();
         session.worktree_intent = { action: 'create', tree };
         this.#saveWorktreeIntent(session, 'worktree_create_failed');
         const intent = session.worktree_intent;
@@ -236,7 +240,7 @@ export class Hub extends EventEmitter {
           const created = await worktrees.create(tree, (registered) => {
             intent.tree = registered;
             this.#saveWorktreeIntent(session, 'worktree_create_failed');
-          });
+          }, verifyWorkspace);
           Object.assign(session, worktrees.record(created));
           session.cwd = tree.path;
           session.checkpoint_workspace = bindWorkspace(session);
@@ -252,7 +256,7 @@ export class Hub extends EventEmitter {
         }
       } finally { this.preparing.delete(preparing); }
     } else {
-      session.checkpoint_workspace = bindWorkspace(session);
+      session.checkpoint_workspace = input.workspace_id ?? bindWorkspace(session);
       if (input.race_id) this.#save(session);
     }
     return session;
@@ -328,6 +332,7 @@ export class Hub extends EventEmitter {
   }
 
   prompt(id, text) {
+    if (this.stopping) throw new ApiError(503, 'host_stopping', 'This Cortex host is shutting down.', 'Connect again after it restarts.');
     const session = this.must(id);
     if (this.closing.has(id)) throw this.#closingError();
     if (session.state === 'closed') throw new ApiError(409, 'session_closed', 'This session is closed.', 'Start a new one with sessions.create.');
@@ -341,13 +346,14 @@ export class Hub extends EventEmitter {
     const turn = session.turns + 1;
     const label = session.agent_label;
     const progress = session._progress = { started: false, interrupted: false };
-    if (!session.checkpoint_workspace) {
+    if (!session.parent && !session.checkpoint_workspace) {
       try { session.checkpoint_workspace = bindWorkspace(session); } catch { /* checkpoint capture reports an unavailable folder */ }
     }
     this.checkpoints.startTurn(session);
     this.event(session, 'turn.started', { turn, text });
-    this.checkpoints.capture(session, turn, 'start').then(() => {
-      if (session.state === 'closed' || progress.interrupted) return { stop_reason: 'cancelled' };
+    const pending = this.checkpoints.capture(session, turn, 'start').then(() => {
+      if (this.stopping || session.state === 'closed' || progress.interrupted) return { stop_reason: 'cancelled' };
+      if (session.parent) requireWorkspace(session.cwd, session.checkpoint_workspace);
       progress.started = true;
       return run.prompt(text);
     }).then(
@@ -360,14 +366,18 @@ export class Hub extends EventEmitter {
         });
       },
     );
+    progress.pending = pending;
+    this.pendingTurns.add(pending);
+    const settled = () => this.pendingTurns.delete(pending);
+    pending.then(settled, settled);
     return { session_id: id, turn, after: session.seq };
   }
 
   async #finishTurn(session, turn, type, data) {
-    if (session.state !== 'closed') await this.checkpoints.capture(session, turn, 'end');
+    if (!this.stopping && session.state !== 'closed') await this.checkpoints.capture(session, turn, 'end');
     this.checkpoints.active.delete(session);
     delete session._progress;
-    if (session.state !== 'closed') this.event(session, type, { turn, ...data });
+    if (!this.stopping && session.state !== 'closed') this.event(session, type, { turn, ...data });
   }
 
   #assertNoGitWrite(session) {
@@ -474,13 +484,25 @@ export class Hub extends EventEmitter {
     }
   }
 
-  async shutdown() {
-    this.emit('shutdown');
-    await this.git.shutdown();
-    for (const run of this.runs.values()) {
-      try { Promise.resolve(run.close()).catch(() => {}); } catch { /* already gone */ }
+  shutdown() {
+    if (this.stopping) return this.stopping;
+    const { promise, resolve } = Promise.withResolvers();
+    this.stopping = promise;
+    const pending = [this.worktreesReady, ...this.pendingTurns];
+    for (const session of this.sessions.values()) {
+      if (session._progress && !session._progress.started) session._progress.interrupted = true;
+      if (session._stopping) pending.push(session._stopping);
+    }
+    this.emit('shutdown', pending);
+    // Stop Git child processes first, as before, and wait for them with everything else.
+    pending.push(this.git.shutdown());
+    for (const [id, run] of this.runs) {
+      try { pending.push(run.close()); } catch { /* already gone */ }
+      this.#cancelPermissions(this.must(id), 'The host is shutting down.');
     }
     this.runs.clear();
+    Promise.allSettled(pending).then(resolve);
+    return promise;
   }
 
   // ---- approvals -----------------------------------------------------------------------------

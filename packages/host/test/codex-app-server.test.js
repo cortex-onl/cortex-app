@@ -72,6 +72,7 @@ ${old ? legacyHelp : ''}import(${JSON.stringify(new URL('./fixtures/codex-app-se
   const stop = async () => {
     host.server.closeAllConnections();
     await new Promise((resolve) => host.server.close(resolve));
+    await host.stopped;
     for (let i = 0; i < 100 && host.hub.checkpoints.active.size; i++) await delay(20);
   };
   t.after(async () => {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -41,6 +42,7 @@ async function setup(t) {
   async function stop() {
     host.server.closeAllConnections();
     await new Promise((resolve) => host.server.close(resolve));
+    await host.stopped;
   }
   t.after(async () => {
     if (host?.server.listening) await stop();
@@ -77,9 +79,10 @@ async function setup(t) {
   }
   return {
     call, ok, create, get, run, graph, until, input, home, project,
+    root,
     events: () => host.hub,
     env: () => ({ ...process.env, CORTEX_HOST_URL: base, CORTEX_HOST_TOKEN: host.token }),
-    restart: async () => { await stop(); await start(); },
+    restart: async (update = () => {}) => { await stop(); update(); await start(); },
   };
 }
 
@@ -273,9 +276,12 @@ test('plan schemas and child spawning are available in the generated surfaces', 
     assert.ok(guide.includes(name), name);
     assert.ok(tools.some((tool) => tool.name === `cortex_${name.replace('.', '_')}`), name);
   }
-  const openapiStep = spec.paths['/v1/plans'].post.requestBody.content['application/json'].schema.properties.steps.items;
-  const mcpStep = tools.find((tool) => tool.name === 'cortex_plans_create').inputSchema.properties.steps.items;
-  assert.deepEqual(openapiStep, mcpStep);
+  const openapiSteps = spec.paths['/v1/plans'].post.requestBody.content['application/json'].schema.properties.steps;
+  const mcpSteps = tools.find((tool) => tool.name === 'cortex_plans_create').inputSchema.properties.steps;
+  assert.equal(openapiSteps.maxItems, 64);
+  assert.equal(mcpSteps.maxItems, 64);
+  const mcpStep = mcpSteps.items;
+  assert.deepEqual(openapiSteps.items, mcpStep);
   assert.equal(mcpStep.properties.after.items.type, 'string');
   const { stdout } = await exec(process.execPath, [cli, 'call', 'plans.create', '--title', 'CLI plan', '--steps',
     JSON.stringify(host.input([step('A')]).steps)], { env: host.env() });
@@ -362,6 +368,13 @@ test('the browser edits plan dependencies and links graph nodes to sessions', as
   const svg = await rendered((e) => e.tag === 'svg' && Boolean(find(e, (n) => n.attributes.get('class') === 'plan-node done'
     && n.attributes.get('href') === `#/s/${session}`)));
   assert.ok(find(svg, (e) => e.attributes.get('class') === 'plan-edge'));
+  const { after } = await host.ok('POST', `/v1/sessions/${session}/turns`, { text: 'fail' });
+  await host.ok('GET', `/v1/sessions/${session}/wait?after=${after}&timeout_s=2`);
+  const failedNode = await rendered((e) => e.attributes.get('class') === 'plan-node failed'
+    && e.attributes.get('href') === `#/s/${session}`);
+  assert.equal(failedNode.attributes.get('aria-label'), 'B, Failed');
+  assert.equal(byId(await host.get(id))['step-2'].state, 'done');
+
 });
 
 test('cancelling during session allocation never starts that step turn', async (t) => {
@@ -388,4 +401,356 @@ test('cancelling during session allocation never starts that step turn', async (
   assert.equal(session.state, 'closed');
   assert.equal(session.turns, 0);
   assert.equal(byId(result).B.session_id, null);
+});
+
+test('saved plans keep canonical workspace identities across restart and refuse replacement directories', async (t) => {
+  const host = await setup(t);
+  const alias = join(host.root, 'alias');
+  const substitute = join(host.root, 'substitute');
+  mkdirSync(substitute);
+  symlinkSync(host.project, alias);
+  const plan = await host.create([step('first'), { ...step('queued', 'safe fixture', ['first'], 'full'), cwd: alias }]);
+  rmSync(alias);
+  symlinkSync(substitute, alias);
+  const defaults = await host.create([{ ...step('default'), cwd: undefined }]);
+  await host.restart();
+  await host.run(plan.id);
+  const done = await host.until(plan.id, (p) => p.status === 'done');
+  const queued = await host.ok('GET', `/v1/sessions/${byId(done).queued.session_id}`);
+  assert.equal(queued.cwd, realpathSync(host.project));
+  assert.equal(byId(await host.get(defaults.id)).default.cwd, realpathSync(process.cwd()));
+
+  const replaced = await host.create([step('first', 'edit'), step('queued', 'safe fixture', ['first'], 'full')]);
+  await host.run(replaced.id);
+  await host.until(replaced.id, (p) => byId(p).first.state === 'needs_attention');
+  renameSync(host.project, host.project + '-original');
+  mkdirSync(host.project);
+  const { permissions: [permission] } = await host.ok('GET', '/v1/permissions');
+  await host.ok('POST', `/v1/permissions/${permission.id}`, { decision: 'allow' });
+  const failed = await host.until(replaced.id, (p) => p.status === 'done');
+  assert.equal(byId(failed).queued.state, 'failed');
+  assert.equal(byId(failed).queued.error.code, 'workspace_changed');
+  assert.equal(byId(failed).queued.session_id, null);
+});
+
+test('a child cannot inherit a replaced parent workspace', async (t) => {
+  const host = await setup(t);
+  const root = await host.ok('POST', '/v1/sessions', { agent: 'mock', cwd: host.project, mode: 'full' });
+  renameSync(host.project, host.project + '-original');
+  mkdirSync(host.project);
+  await refuse(host, ['POST', `/v1/sessions/${root.id}/children`, { prompt: 'safe fixture' }], 409, 'workspace_changed', 'cwd');
+  assert.equal((await host.graph()).nodes.length, 1);
+  const child = await host.ok('POST', `/v1/sessions/${root.id}/children`, { cwd: host.project, mode: 'ask' });
+  assert.equal(child.cwd, root.cwd);
+});
+
+test('a plan checks its bound session workspace again after the start checkpoint', async (t) => {
+  const host = await setup(t);
+  const checkpoints = host.events().checkpoints;
+  const capture = checkpoints.capture.bind(checkpoints);
+  checkpoints.capture = async (session, turn, at) => {
+    await capture(session, turn, at);
+    if (at === 'start') {
+      renameSync(host.project, host.project + '-original');
+      mkdirSync(host.project);
+    }
+  };
+  const plan = await host.create([step('A', 'safe fixture', [], 'full')]);
+  await host.run(plan.id);
+  const result = byId(await host.until(plan.id, (p) => p.status === 'done')).A;
+  assert.equal(result.state, 'failed');
+  assert.equal(result.error.code, 'workspace_changed');
+  const { events } = await host.ok('GET', `/v1/sessions/${result.session_id}/events`);
+  assert.ok(!events.some((e) => e.type === 'agent.ready'));
+});
+
+test('failed Run persistence leaves the plan retryable', async (t) => {
+  const host = await setup(t);
+  const plan = await host.create([step('A')]);
+  const file = join(host.home, 'plans', plan.id + '.json');
+  renameSync(file, file + '.saved');
+  mkdirSync(file);
+  await refuse(host, ['POST', `/v1/plans/${plan.id}/run`], 500, 'host_error');
+  assert.equal((await host.get(plan.id)).status, 'ready');
+  assert.equal((await host.graph(plan.id)).nodes.length, 0);
+  rmSync(file, { recursive: true });
+  renameSync(file + '.saved', file);
+  await host.run(plan.id);
+  assert.equal(byId(await host.until(plan.id, (p) => p.status === 'done')).A.state, 'done');
+});
+
+test('failed Cancel persistence still interrupts every active step and a retry records cancellation', async (t) => {
+  const host = await setup(t);
+  const plan = await host.create([step('A', 'edit'), step('B', 'edit'), step('C', 'C', ['A'])]);
+  await host.run(plan.id);
+  const before = await host.until(plan.id, (p) => ['A', 'B'].every((id) => byId(p)[id].state === 'needs_attention'));
+  const file = join(host.home, 'plans', plan.id + '.json');
+  renameSync(file, file + '.saved');
+  mkdirSync(file);
+  await refuse(host, ['POST', `/v1/plans/${plan.id}/cancel`], 500, 'host_error');
+  assert.deepEqual(await host.ok('GET', '/v1/permissions'), { permissions: [] });
+  assert.equal((await host.get(plan.id)).status, 'running');
+  assert.equal(byId(await host.get(plan.id)).C.session_id, null);
+  rmSync(file, { recursive: true });
+  renameSync(file + '.saved', file);
+  const cancelled = await host.ok('POST', `/v1/plans/${plan.id}/cancel`);
+  assert.deepEqual(states(cancelled), { A: 'failed', B: 'failed', C: 'blocked' });
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).status, 'cancelled');
+  for (const key of ['A', 'B']) {
+    const { session } = await host.ok('GET', `/v1/sessions/${byId(before)[key].session_id}/wait?after=1000&timeout_s=2`);
+    assert.equal(session.state, 'idle');
+  }
+});
+
+test('Cancel attempts every interrupt even if one fails and retries the unsent interrupt', async (t) => {
+  const host = await setup(t);
+  const plan = await host.create([step('A', 'edit'), step('B', 'edit')]);
+  await host.run(plan.id);
+  const before = await host.until(plan.id, (p) => p.steps.every((s) => s.state === 'needs_attention'));
+  const hub = host.events();
+  const interrupt = hub.interrupt.bind(hub);
+  const calls = [];
+  hub.interrupt = (id) => {
+    calls.push(id);
+    if (calls.length === 1) throw new Error('Interrupted dispatch fixture');
+    return interrupt(id);
+  };
+  await refuse(host, ['POST', `/v1/plans/${plan.id}/cancel`], 500, 'host_error');
+  const ids = before.steps.map((s) => s.session_id);
+  assert.deepEqual(calls, ids);
+  assert.equal((await host.get(plan.id)).status, 'running');
+  await host.ok('POST', `/v1/plans/${plan.id}/cancel`);
+  assert.deepEqual(calls, [...ids, ids[0]]);
+});
+
+test('only normal stop reasons release dependents, including during restart recovery', async (t) => {
+  const host = await setup(t);
+  const adapters = host.events().adapters;
+  adapters.set('mock', { ...adapters.get('mock'), create: () => ({
+    async prompt(text) { return { stop_reason: text }; },
+    close() {},
+  }) });
+  const reasons = ['max_steps', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled', 'unknown_reason', 'stop_sequence', 'end_turn'];
+  const blocked = reasons.slice(0, 6);
+  const plan = await host.create(reasons.flatMap((r) => [step(r), step(r + '-child', 'end_turn', [r])]));
+  await host.run(plan.id);
+  const ended = await host.until(plan.id, (p) => p.status === 'done');
+  for (const reason of reasons) {
+    const root = byId(ended)[reason];
+    const { events } = await host.ok('GET', `/v1/sessions/${root.session_id}/events`);
+    assert.equal(events.find((e) => e.type === 'turn.completed').data.stop_reason, reason);
+  }
+
+  // Restore the persisted view from just before the plan observed the root's terminal event.
+  const recover = await host.create([step('root', 'max_tokens'), step('child', 'end_turn', ['root'])]);
+  await host.run(recover.id);
+  const result = await host.until(recover.id, (p) => p.status === 'done');
+  const file = join(host.home, 'plans', recover.id + '.json');
+  const { root, child } = byId(result);
+  Object.assign(root, { state: 'running', error: undefined });
+  if (child.session_id) rmSync(join(host.home, 'sessions', child.session_id), { recursive: true });
+  Object.assign(child, { state: 'waiting', session_id: null });
+  writeFileSync(file, JSON.stringify({ ...result, status: 'running' }));
+  await host.restart();
+  const restored = await host.until(recover.id, (p) => p.status === 'done');
+  assert.deepEqual(states(restored), { root: 'failed', child: 'blocked' });
+  for (const reason of reasons) {
+    assert.equal(byId(ended)[reason].state, blocked.includes(reason) ? 'failed' : 'done', reason);
+    assert.equal(byId(ended)[reason + '-child'].state, blocked.includes(reason) ? 'blocked' : 'done', reason);
+  }
+});
+
+test('a control-only token gets action receipts and cannot read saved plan data', async (t) => {
+  const host = await setup(t);
+  const plan = await host.create([step('A', 'private fixture prompt with edit')]);
+  const { code } = await host.ok('POST', '/v1/devices/pairings', { scopes: ['control'] });
+  const { token } = await host.ok('POST', '/v1/pair', { code }, null);
+  const path = `/v1/plans/${plan.id}`;
+  await refuse(host, ['GET', path, undefined, token], 403, 'scope_missing');
+  for (const action of ['run', 'run', 'cancel', 'cancel', 'run']) {
+    const actionStatus = action === 'cancel' || (await host.get(plan.id)).status === 'cancelled' ? 'cancelled' : 'running';
+    assert.deepEqual(await host.ok('POST', path + '/' + action, undefined, token), { id: plan.id, status: actionStatus });
+  }
+  assert.equal(byId(await host.get(plan.id)).A.prompt, 'private fixture prompt with edit');
+});
+
+test('a second host process cannot recover the same home, and a dead writer is reclaimable', async (t) => {
+  const host = await setup(t);
+  const env = { ...process.env, CORTEX_HOST_HOME: join(host.root, 'exclusive') };
+  mkdirSync(env.CORTEX_HOST_HOME);
+  writeFileSync(join(env.CORTEX_HOST_HOME, 'config.json'), readFileSync(join(host.home, 'config.json')));
+  const port = () => new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+  const start = async () => {
+    const p = await port();
+    assert.ok(p > 7700);
+    const child = spawn(process.execPath, [cli, 'serve', '--port', String(p)], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const exit = once(child, 'exit');
+    t.after(async () => { child.kill('SIGKILL'); await exit; });
+    let error = '';
+    child.stderr.setEncoding('utf8').on('data', (chunk) => { error += chunk; });
+    // Drain stdout without recording the browser address, which includes the fixture owner token.
+    const ready = new Promise((resolve) => {
+      child.stdout.setEncoding('utf8').on('data', (chunk) => { if (chunk.includes('cortex-host ')) resolve(true); });
+    });
+    return { child, exit, listening: await Promise.race([ready, exit.then(() => false)]), error: () => error, p };
+  };
+  const first = await start();
+  assert.equal(first.listening, true, first.error());
+  const root = `http://127.0.0.1:${first.p}`;
+  const headers = { authorization: 'Bearer ' + readFileSync(join(env.CORTEX_HOST_HOME, 'token'), 'utf8').trim(),
+    'content-type': 'application/json' };
+  const created = await fetch(root + '/v1/plans', { method: 'POST', headers, body: JSON.stringify(host.input([step('A', 'edit'), step('B', 'B', ['A'])])) });
+  assert.equal(created.status, 200);
+  const { id } = await created.json();
+  const second = await start();
+  assert.equal(second.listening, false, 'a second process started against the same plan store');
+  assert.match(second.error(), /host_home_in_use/);
+  const run = await fetch(root + `/v1/plans/${id}/run`, { method: 'POST', headers });
+  assert.equal(run.status, 200);
+  await run.json();
+  for (let i = 0; i < 200; i++) {
+    const sessions = await fetch(root + '/v1/sessions', { headers }).then((r) => r.json());
+    if (sessions.sessions.some((s) => s.state === 'waiting')) break;
+    assert.notEqual(i, 199, 'first writer did not reach approval');
+    await delay(10);
+  }
+  first.child.kill('SIGKILL');
+  await first.exit;
+  const replacement = await start();
+  assert.equal(replacement.listening, true, replacement.error());
+  const recovered = await fetch(`http://127.0.0.1:${replacement.p}/v1/plans/${id}`, { headers }).then((r) => r.json());
+  assert.deepEqual(states(recovered), { A: 'failed', B: 'blocked' });
+});
+
+test('shutdown before the start checkpoint completes never dispatches the plan prompt', async (t) => {
+  const host = await setup(t);
+  const hub = host.events();
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  t.after(release.resolve);
+  hub.checkpoints.capture = async (_session, _turn, at) => {
+    if (at === 'start') {
+      entered.resolve();
+      await release.promise;
+    }
+  };
+  let started = false;
+  hub.adapters.set('mock', { ...hub.adapters.get('mock'), create: () => ({
+    async prompt() { started = true; return { stop_reason: 'end_turn' }; },
+    close() {},
+  }) });
+  const plan = await host.create([step('A')]);
+  await host.run(plan.id);
+  await entered.promise;
+  const stopping = hub.shutdown();
+  release.resolve();
+  await stopping;
+  await new Promise(setImmediate);
+  assert.equal(started, false);
+});
+
+test('new plans refuse more than 64 steps', async (t) => {
+  const host = await setup(t);
+  const oversized = host.input(Array.from({ length: 65 }, (_, index) => step('step-' + index)));
+  await refuse(host, ['POST', '/v1/plans', oversized], 422, 'plan_too_large', 'steps');
+});
+
+test('active plan turns are bounded across plans', async (t) => {
+  const host = await setup(t);
+  const steps = Array.from({ length: 6 }, (_, index) => step('step-' + index, 'edit'));
+  const plans = await Promise.all([host.create(steps), host.create(steps)]);
+  await Promise.all(plans.map((plan) => host.run(plan.id)));
+  const count = async (expected, message) => {
+    for (let i = 0; i < 200; ++i) {
+      const { permissions } = await host.ok('GET', '/v1/permissions');
+      if (permissions.length >= expected) return permissions;
+      await delay(10);
+    }
+    assert.fail(message);
+  };
+  const [permission] = await count(4, 'The first four turns did not reach approval.');
+  const { sessions } = await host.ok('GET', '/v1/sessions');
+  assert.equal(sessions.length, 4);
+  const run = host.events().runs.get(permission.session_id);
+  const close = run.close.bind(run);
+  const exit = Promise.withResolvers();
+  t.after(exit.resolve);
+  run.close = () => { close(); return exit.promise; };
+  try {
+    await host.ok('DELETE', `/v1/sessions/${permission.session_id}`);
+    assert.equal((await host.ok('GET', '/v1/sessions')).sessions.length, 4, 'a closing adapter still occupies its slot');
+  } finally { exit.resolve(); }
+  for (let i = 0; i < 200; ++i) {
+    const { sessions: running } = await host.ok('GET', '/v1/sessions');
+    if (running.length === 5) break;
+    assert.notEqual(i, 199, 'A waiting step did not use the released slot.');
+    await delay(10);
+  }
+  assert.equal((await count(4, 'The next turn did not reach approval.')).length, 4);
+  for (const plan of plans) await host.ok('POST', `/v1/plans/${plan.id}/cancel`);
+  const remaining = await host.ok('GET', '/v1/permissions');
+  assert.deepEqual(remaining.permissions, []);
+});
+
+test('plan saves leave a pre-existing temporary symlink and its target untouched', async (t) => {
+  const host = await setup(t);
+  const plan = await host.create([step('A')]);
+  const file = join(host.home, 'plans', plan.id + '.json');
+  const target = join(host.root, 'outside-plan-store');
+  writeFileSync(target, 'keep this fixture\n', { mode: 0o644 });
+  symlinkSync(target, file + '.tmp');
+  await host.run(plan.id);
+  await host.until(plan.id, (p) => p.status === 'done');
+  assert.equal(readFileSync(target, 'utf8'), 'keep this fixture\n');
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.equal(statSync(join(host.home, 'plans')).mode & 0o777, 0o700);
+});
+
+test('a plan records its worktree allocation before Git and does not reallocate it on restart', async (t) => {
+  const host = await setup(t);
+  const git = (args) => exec('git', args, {
+    cwd: host.project, env: { PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
+  });
+  await git(['init', '-q']);
+  await git(['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'seed']);
+  const plan = await host.create([{ ...step('A', 'edit'), worktree: true }]);
+  const hub = host.events();
+  const save = hub.store.saveSession.bind(hub.store);
+  let allocation;
+  hub.store.saveSession = (session) => {
+    const intent = session.worktree_intent;
+    if (!allocation && intent?.action === 'create') {
+      allocation = structuredClone(session);
+      assert.equal(existsSync(intent.tree.path), false);
+    }
+    save(session);
+  };
+  await host.run(plan.id);
+  const waiting = await host.until(plan.id, (p) => byId(p).A.state === 'needs_attention');
+  assert.deepEqual(allocation.parent, { plan: plan.id, step: 'A' });
+  assert.equal(allocation.id, byId(waiting).A.session_id);
+  const file = join(host.home, 'plans', plan.id + '.json');
+  writeFileSync(file, JSON.stringify({ ...waiting, steps: waiting.steps.map((s) => ({ ...s, session_id: null, state: 'running' })) }));
+  // Rewind only the session metadata to the durable state just before Git started.
+  await host.restart(() => save(allocation));
+  const done = await host.until(plan.id, (p) => p.status === 'done');
+  assert.equal(byId(done).A.state, 'failed');
+  assert.equal(byId(done).A.session_id, allocation.id);
+  assert.equal((await host.graph(plan.id)).nodes.length, 1);
+  assert.ok((await git(['show-ref', '--verify', 'refs/heads/' + allocation.worktree_intent.tree.branch])).stdout);
+});
+
+test('the unassessed plan comparison is outside the Ahead section', () => {
+  const scorecard = readFileSync(new URL('../../../docs/SUPERIORITY.md', import.meta.url), 'utf8');
+  const ahead = scorecard.split('## Ahead today\n')[1].split('\n## ')[0];
+  assert.doesNotMatch(ahead, /^\| 31 \|/m);
+  assert.ok(scorecard.includes(`ahead on ${ahead.match(/^\| \d+ \|/gm).length} rows`));
+  assert.match(scorecard.split('## Not assessed\n')[1], /^\| 31 \| A plan you can watch run \|/m);
 });

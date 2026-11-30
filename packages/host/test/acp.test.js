@@ -1,26 +1,35 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
+import { buildAdapters } from '../src/agents/index.js';
 import { createHost } from '../src/server.js';
 
 const command = fileURLToPath(new URL('./fixtures/acp-agent.js', import.meta.url));
 
-async function setup(t, { ask, askMode = 'default', scenario = '', native } = {}) {
+async function setup(t, { ask, askMode = 'default', scenario = '', native, holdInitialize = false } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'cortex-acp-test-')));
   const home = join(root, 'home');
   const work = join(root, 'work');
   mkdirSync(home); mkdirSync(work);
   writeFileSync(join(work, 'greet.py'), 'def greet(name):\n    return "Hello " + name\n');
   const traceFile = join(root, 'trace.jsonl');
-  writeFileSync(join(home, 'config.json'), JSON.stringify({ agents: { fake: {
-    type: 'acp', label: 'Fake ACP', command, ask_mode: askMode, env: { FAKE_ACP_TRACE: traceFile, FAKE_ACP_ASK: ask ? '1' : '0', FAKE_ACP_SCENARIO: scenario },
-  } } }));
+  const gate = join(root, 'initialize-ready');
+  const agents = Object.fromEntries([...buildAdapters().keys()].map((id) => [id, { command: join(root, 'absent-agent') }]));
+  const providers = ['ollama', 'lmstudio'].map((id) => ({ id, base_url: 'invalid-for-test' }));
+  agents.fake = {
+    type: 'acp', label: 'Fake ACP', command, ask_mode: askMode, env: {
+      FAKE_ACP_TRACE: traceFile, FAKE_ACP_ASK: ask ? '1' : '0',
+      FAKE_ACP_SCENARIO: scenario,
+      ...(holdInitialize ? { FAKE_ACP_INITIALIZE_GATE: gate } : {}),
+    },
+  };
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ agents, providers }));
   const host = createHost({ home });
   await new Promise((resolve) => host.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${host.server.address().port}`;
@@ -31,6 +40,7 @@ async function setup(t, { ask, askMode = 'default', scenario = '', native } = {}
     host.hub.shutdown();
     host.server.closeAllConnections();
     await new Promise((resolve) => host.server.close(resolve));
+    await host.stopped;
     rmSync(root, { recursive: true, force: true });
   });
   const call = async (method, path, body) => {
@@ -51,7 +61,15 @@ async function setup(t, { ask, askMode = 'default', scenario = '', native } = {}
     return session;
   };
   const events = async (id) => (await call('GET', `/v1/sessions/${id}/events`)).events;
-  return { host, work, call, wait, trace, start, events };
+  const releaseInitialize = () => writeFileSync(gate, '');
+  async function waitForInitialize() {
+    for (let i = 0; i < 200; ++i) {
+      if (trace().some((m) => m.method === 'initialize')) return;
+      await delay(10);
+    }
+    assert.fail('The fixture did not receive initialize.');
+  }
+  return { host, work, call, wait, trace, start, events, waitForInitialize, releaseInitialize };
 }
 
 test('an ACP agent is switched to its asking mode and its edit approval shows the diff it sent', async (t) => {
@@ -357,4 +375,51 @@ test('closing an ACP session waits for its child before removing the worktree', 
   assert.equal(closed.worktree_removed, true);
   assert.deepEqual(h.trace().filter((m) => m.teardown), [{ teardown: 'exited' }]);
   assert.equal(existsSync(session.worktree.path), false);
+});
+
+for (const action of ['plan Cancel', 'session interrupt']) {
+  test(`${action} prevents ACP prompt dispatch during initialization`, async (t) => {
+    const h = await setup(t, { ask: false, holdInitialize: true });
+    const plan = await h.call('POST', '/v1/plans', { title: 'ACP fixture', steps: [
+      { id: 'A', title: 'A', agent: 'fake', cwd: h.work, mode: 'full', prompt: 'fixture edit', after: [] },
+    ] });
+    await h.call('POST', `/v1/plans/${plan.id}/run`);
+    await h.waitForInitialize();
+    const current = await h.call('GET', `/v1/plans/${plan.id}`);
+    const id = current.steps[0].session_id;
+    if (action === 'plan Cancel') {
+      assert.equal((await h.call('POST', `/v1/plans/${plan.id}/cancel`)).status, 'cancelled');
+    } else {
+      assert.equal((await h.call('POST', `/v1/sessions/${id}/interrupt`)).interrupted, true);
+    }
+    h.releaseInitialize();
+    const outcome = await h.wait(id);
+    assert.equal(outcome.reason, 'turn_completed');
+    assert.ok(!h.trace().some((m) => m.method === 'session/prompt'), 'ACP received a prompt after interruption');
+    assert.equal(outcome.events.find((e) => e.type === 'turn.completed').data.stop_reason, 'cancelled');
+    assert.match(readFileSync(join(h.work, 'greet.py'), 'utf8'), /Hello/);
+
+    const { after } = await h.call('POST', `/v1/sessions/${id}/turns`, { text: 'next turn' });
+    assert.equal((await h.wait(id, after)).reason, 'turn_completed');
+    assert.equal(h.trace().filter((m) => m.method === 'session/prompt').length, 1);
+  });
+}
+
+test('an initializing ACP session checks its planned workspace before opening it', async (t) => {
+  const h = await setup(t, { ask: false, holdInitialize: true });
+  const plan = await h.call('POST', '/v1/plans', { title: 'ACP fixture', steps: [
+    { id: 'A', title: 'A', agent: 'fake', cwd: h.work, mode: 'full', prompt: 'fixture edit', after: [] },
+  ] });
+  await h.call('POST', `/v1/plans/${plan.id}/run`);
+  await h.waitForInitialize();
+  const current = await h.call('GET', `/v1/plans/${plan.id}`);
+  renameSync(h.work, h.work + '-original');
+  mkdirSync(h.work);
+  writeFileSync(join(h.work, 'greet.py'), 'def greet(name):\n    return "Hello " + name\n');
+  h.releaseInitialize();
+  const outcome = await h.wait(current.steps[0].session_id);
+  assert.equal(outcome.reason, 'turn_failed');
+  assert.equal(outcome.events.find((e) => e.type === 'turn.failed').data.code, 'workspace_changed');
+  assert.ok(!h.trace().some((m) => m.method === 'session/new' || m.method === 'session/prompt'));
+  assert.match(readFileSync(join(h.work, 'greet.py'), 'utf8'), /Hello/);
 });

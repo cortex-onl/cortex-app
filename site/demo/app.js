@@ -875,12 +875,11 @@ function svgElement(name, attrs = {}, ...children) {
   return element;
 }
 
-function drawPlanGraph({ nodes, edges }, steps) {
+function drawPlanGraph({ nodes, edges }) {
   if (!nodes.length) return h('p', { class: 'note' }, 'Sessions appear here as they start.');
   const depths = new Map();
   const rows = new Map();
   const position = new Map();
-  const stepStates = new Map(steps.map((step) => [step.session_id, step.state]));
   for (const { from, to } of edges) {
     depths.set(to, Math.max(depths.get(to) || 0, (depths.get(from) || 0) + 1));
   }
@@ -909,7 +908,7 @@ function drawPlanGraph({ nodes, edges }, steps) {
   for (const node of nodes) {
     const { x, y } = position.get(node.id);
     let state = node.state === 'waiting' ? 'needs_attention' : node.state;
-    if (state === 'idle') state = stepStates.get(node.id) || ({ completed: 'done', failed: 'failed' })[node.last_turn] || 'idle';
+    if (state === 'idle') state = ({ completed: 'done', failed: 'failed' })[node.last_turn] || 'idle';
     const title = Array.from(node.title);
     const titleText = title.length > 19 ? title.slice(0, 18).join('') + '…' : node.title;
     const text = (line, top, value) => svgElement('text', { x: x + 10, y: y + top, class: line }, value);
@@ -956,7 +955,7 @@ function renderPlan(id) {
         currentStatus = plan.status;
         action.classList.toggle('hide', currentStatus !== 'ready' && currentStatus !== 'running');
         action.textContent = currentStatus === 'ready' ? 'Run' : 'Cancel';
-        content.replaceChildren(drawPlanGraph(graph, plan.steps),
+        content.replaceChildren(drawPlanGraph(graph),
           h('h2', { class: 'label' }, 'Steps'), h('ol', { class: 'plan-steps' }, plan.steps.map((step) =>
             h('li', { class: 'card' }, h('h3', null, step.session_id ? h('a', { href: sessionLink(step.session_id) }, step.title) : step.title),
               h('p', null, planState[step.state]), step.error ? h('p', null, step.error.message) : null))));

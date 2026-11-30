@@ -2,6 +2,7 @@
 // Grok Build, Cursor Agent, Gemini CLI, OpenCode, and any other ACP agent named in the config.
 import { cliVersion, start, stopChild } from './proc.js';
 import { approvalInput, arrayOf, locationEntries, mergePreviews } from './acp-preview.js';
+import { requireWorkspace } from '../session-workspace.js';
 import { onLines, clip, VERSION } from '../util.js';
 
 export const ACP_AGENTS = [
@@ -81,12 +82,14 @@ class AcpRun {
     const caps = init.agentCapabilities || {};
     const params = { cwd: s.cwd, mcpServers: [] };
     const openSession = async () => {
+      if (s.parent) requireWorkspace(s.cwd, s.checkpoint_workspace);
       if (s.native.session_id && caps.loadSession) {
         try {
           const res = await this.request('session/load', { sessionId: s.native.session_id, ...params });
           this.sessionId = s.native.session_id;
           return res;
         } catch { signal.throwIfAborted(); /* the agent no longer has it; start fresh below */ }
+        if (s.parent) requireWorkspace(s.cwd, s.checkpoint_workspace);
       }
       const res = await this.request('session/new', params);
       signal.throwIfAborted();
@@ -96,6 +99,7 @@ class AcpRun {
     let opened;
     try { opened = await openSession(); }
     catch (err) {
+      if (err.code === 'workspace_changed') throw err;
       // Use a credential that is already on the machine if the agent offers one. The host never
       // starts an interactive login: that is the person's act, in their own terminal.
       signal.throwIfAborted();
@@ -107,7 +111,7 @@ class AcpRun {
       };
       if (!method) throw signIn(err);
       try { await this.request('authenticate', { methodId: method.id }); opened = await openSession(); }
-      catch (again) { throw signIn(again); }
+      catch (again) { throw again.code === 'workspace_changed' ? again : signIn(again); }
     }
     signal.throwIfAborted();
     const modes = opened?.modes;
@@ -283,6 +287,8 @@ class AcpRun {
         catch (err) { this.#kill(); throw err; }
       }
       if (turn.signal.aborted) return { stop_reason: 'cancelled' };
+      const { cwd, parent, checkpoint_workspace } = this.session;
+      if (parent) requireWorkspace(cwd, checkpoint_workspace);
       this.prompting = true;
       let res;
       try { res = await this.request('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text }] }); }

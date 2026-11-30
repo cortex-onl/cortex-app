@@ -5,7 +5,7 @@ import { MODES, racerSpec } from './hub.js';
 import { PROFILE_KEYS } from './profiles.js';
 import { detectAgents } from './agents/index.js';
 import { DEVICE_SCOPES } from './devices.js';
-import { Plans } from './plans.js';
+import { MAX_ACTIVE_PLAN_STEPS, MAX_PLAN_STEPS, Plans } from './plans.js';
 import { spawnSession } from './spawn.js';
 import { changes } from './changes.js';
 import { Memory } from './memory.js';
@@ -28,9 +28,9 @@ const PLAN_STEP = {
     agent: { type: 'string', description: 'An agent id from agents.list.' },
     mode: { type: 'string', enum: MODES },
     prompt: { type: 'string' },
-    cwd: { type: 'string', description: 'Folder for the step. Defaults to the working directory of the host process.' },
+    cwd: { type: 'string', description: 'Existing folder resolved when saving. Defaults to the working directory of the host process.' },
     worktree: { type: 'boolean', description: 'Create a separate git worktree for this step.' },
-    after: { type: 'array', items: { type: 'string' }, description: 'Step ids that must finish successfully first.' },
+    after: { type: 'array', items: { type: 'string' }, description: 'Step ids whose first turns must finish with end_turn or stop_sequence.' },
   },
 };
 
@@ -106,7 +106,7 @@ export const OPS = [
     input: {
       id: ID('parent session'),
       agent: { type: 'string', description: 'An agent id from agents.list. Defaults to the parent agent.' },
-      cwd: { type: 'string', description: 'Folder for the child. Defaults to the parent folder.' },
+      cwd: { type: 'string', description: 'Folder for the child. Omit to use the parent folder if its recorded identity still matches.' },
       mode: { type: 'string', enum: MODES, description: 'The child approval mode. Omit to inherit the parent mode.' },
       prompt: { type: 'string', description: 'First message. Omit to create an idle child.' },
       title: { type: 'string', description: 'A short name for the child.' },
@@ -118,14 +118,14 @@ export const OPS = [
   { name: 'plans.create', method: 'POST', scope: 'control', path: '/v1/plans', summary: 'Save a plan with steps and an acyclic list of prerequisites for each step.',
     input: {
       title: { type: 'string', required: true, description: 'A short name for the plan.' },
-      steps: { type: 'array', required: true, items: PLAN_STEP, description: 'Steps with id, title, agent, mode, prompt and an after list of prerequisite step ids.' },
+      steps: { type: 'array', required: true, items: PLAN_STEP, schema: { maxItems: MAX_PLAN_STEPS }, description: `Up to ${MAX_PLAN_STEPS} steps with id, title, agent, mode, prompt and an after list of prerequisite step ids.` },
     } },
-  { name: 'plans.run', method: 'POST', scope: 'control', path: '/v1/plans/{id}/run', summary: 'Start a saved plan once. Each step starts after its prerequisites finish successfully.',
+  { name: 'plans.run', method: 'POST', scope: 'control', path: '/v1/plans/{id}/run', summary: `Start a saved plan once. At most ${MAX_ACTIVE_PLAN_STEPS} plan first turns are scheduled at a time across the host. Each prerequisite must finish its first turn with end_turn or stop_sequence. Without read scope, return only the plan id and status.`,
     input: { id: ID('plan') } },
   { name: 'plans.get', method: 'GET', scope: 'read', path: '/v1/plans/{id}', summary: 'Get a plan with step states, session ids and any step errors.',
     input: { id: ID('plan') } },
   { name: 'plans.list', method: 'GET', scope: 'read', path: '/v1/plans', summary: 'List saved plans and their step states, newest first.', input: {} },
-  { name: 'plans.cancel', method: 'POST', scope: 'control', path: '/v1/plans/{id}/cancel', summary: 'Cancel a plan, interrupt its active steps and keep completed steps.',
+  { name: 'plans.cancel', method: 'POST', scope: 'control', path: '/v1/plans/{id}/cancel', summary: 'Cancel a plan, request interruption of its active steps and keep completed steps. Without read scope, return only the plan id and status.',
     input: { id: ID('plan') } },
   { name: 'permissions.list', method: 'GET', scope: 'read', path: '/v1/permissions', summary: 'Approval requests waiting for an answer, across all sessions.', input: {} },
   { name: 'permissions.decide', method: 'POST', scope: 'approve', path: '/v1/permissions/{id}', summary: 'Answer an approval request.',
@@ -268,10 +268,10 @@ export function bindOps({ hub, adapters, config, push, devices, peers, delegated
     'sessions.spawn': (input) => spawnSession(hub, createSession, input),
     'sessions.graph': ({ plan }, { fromPeer } = {}) => plans.graph(plan, { localOnly: fromPeer }),
     'plans.create': (input) => plans.create(input),
-    'plans.run': ({ id }) => plans.run(id),
+    'plans.run': ({ id }, { identity }) => plans.run(id, identity.scopes.includes('read')),
     'plans.get': ({ id }) => plans.get(id),
     'plans.list': () => plans.list(),
-    'plans.cancel': ({ id }) => plans.cancel(id),
+    'plans.cancel': ({ id }, { identity }) => plans.cancel(id, identity.scopes.includes('read')),
     'permissions.list': async () => ({ permissions: hub.pending() }),
     'permissions.decide': async (input, context) => input.id.includes(':')
       ? delegated.decide(input, context) : hub.decide(input.id, input.decision, input.note, input.session),

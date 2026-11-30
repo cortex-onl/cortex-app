@@ -1,9 +1,10 @@
 // The HTTP server: JSON for calls, text/event-stream for live events, and the static web client.
 import { createServer } from 'node:http';
-import { readFileSync, existsSync, mkdirSync, chmodSync, writeFileSync } from 'node:fs';
+import { readFileSync, existsSync, chmodSync, writeFileSync } from 'node:fs';
 import { join, extname, normalize } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { randomBytes } from 'node:crypto';
+import { claimHostHome } from './host-home.js';
 import { Store } from './store.js';
 import { Hub } from './hub.js';
 import { Peers, PeerReply, forbidden, httpOrigin } from './peers.js';
@@ -24,8 +25,6 @@ const SECURITY = {
 
 function loadToken(home) {
   const file = join(home, 'token');
-  mkdirSync(home, { recursive: true, mode: 0o700 });
-  chmodSync(home, 0o700);
   if (existsSync(file)) {
     chmodSync(file, 0o600);
     return readFileSync(file, 'utf8').trim();
@@ -38,6 +37,12 @@ function loadConfig(home) { try { return JSON.parse(readFileSync(join(home, 'con
 
 /** Build a host: storage, agents, the hub and an HTTP server that is not listening yet. */
 export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts = [] } = {}) {
+  const release = claimHostHome(home);
+  try { return buildHost({ home, port, listen, allowHosts }, release); }
+  catch (error) { release(); throw error; }
+}
+
+function buildHost({ home, port, listen, allowHosts }, release) {
   const config = loadConfig(home);
   const token = loadToken(home);
   const origins = new Set(Array.isArray(config.browser_origins) ? config.browser_origins.map(httpOrigin).filter(Boolean) : []);
@@ -188,7 +193,7 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
     return true;
   }
 
-  const server = createServer(async (req, res) => {
+  async function handle(req, res) {
     try {
       const host = String(req.headers.host || '');
       if (!allowed().has(host)) {
@@ -276,13 +281,29 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
       if (result instanceof PeerReply) return sendPeer(res, result, identity.id);
       json(res, 200, result);
     } catch (err) { if (!res.destroyed) fail(res, err); }
+  }
+  const requests = new Set();
+  const server = createServer((req, res) => {
+    const pending = handle(req, res);
+    requests.add(pending);
+    const settled = () => requests.delete(pending);
+    pending.then(settled, settled);
+  });
+  const stopped = Promise.withResolvers();
+  let terminalsStopped = Promise.resolve();
+  server.once('close', () => {
+    push.close();
+    Promise.allSettled([terminalsStopped, hub.shutdown(), ...requests]).then(() => {
+      try { release(); stopped.resolve(); } catch (err) { stopped.reject(err); }
+    });
   });
   // Start terminal teardown before waiting for HTTP streams to finish.
   const closeServer = server.close.bind(server);
   server.close = (callback) => {
-    const stopped = Promise.all([terminals.shutdown(), hub.shutdown()]);
-    return closeServer(callback && ((error) => { stopped.then(() => callback.call(server, error)); }));
+    terminalsStopped = terminals.shutdown();
+    const halted = Promise.allSettled([terminalsStopped, hub.shutdown()]);
+    return closeServer(callback && ((error) => { halted.then(() => callback.call(server, error)); }));
   };
-  server.on('close', () => { push.close(); });
-  return { server, hub, terminals, token, config, adapters, port, listen, home };
+  stopped.promise.catch(() => {});
+  return { server, hub, terminals, token, config, adapters, port, listen, home, stopped: stopped.promise };
 }
