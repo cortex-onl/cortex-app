@@ -10,8 +10,10 @@ import { spawnSession } from './spawn.js';
 import { changes } from './changes.js';
 import { memoryStatus, proposeMemory } from './memory.js';
 import { inspect } from './worktrees.js';
+import { forbidden } from './peers.js';
 import { ApiError, VERSION } from './util.js';
 
+const PEER_NAME = { type: 'string', required: true, in: 'path', description: 'The configured peer name.' };
 const ID = (what) => ({ type: 'string', required: true, in: 'path', description: `The ${what} id.` });
 
 const profileName = { type: 'string', required: true, in: 'path', description: 'The profile name, using letters, digits, underscores or hyphens.' };
@@ -52,9 +54,10 @@ export const OPS = [
       title: { type: 'string', description: 'A short name for the session.' },
       worktree: { type: 'boolean', default: false, description: 'Create a worktree from HEAD when the host worktree directory is outside the repository’s checkouts and Git metadata.' },
       branch: { type: 'string', description: 'New branch name for the worktree. Defaults to cortex/<session-id>.' },
+      peer: { type: 'string', description: 'Create the session on this configured peer. The folder must exist there.' },
     } },
   { name: 'folders.inspect', method: 'GET', scope: 'read', path: '/v1/folders/inspect', summary: 'Check whether a folder is in a git working tree.', input: { cwd: { type: 'string', required: true, description: 'Folder to inspect.' } } },
-  { name: 'sessions.list', method: 'GET', scope: 'read', path: '/v1/sessions', summary: 'Sessions on this host, most recently active first.',
+  { name: 'sessions.list', method: 'GET', scope: 'read', path: '/v1/sessions', summary: 'Local sessions and last observed delegated sessions, most recently active first. Peer callers see local sessions.',
     input: { state: { type: 'string', enum: ['idle', 'running', 'waiting', 'closed'], description: 'Only sessions in this state. waiting means an approval is pending.' }, limit: { type: 'integer', default: 200, description: 'How many to return.' } } },
   { name: 'sessions.get', method: 'GET', scope: 'read', path: '/v1/sessions/{id}', summary: 'One session with its state, usage and last message.', input: { id: ID('session') } },
   { name: 'sessions.prompt', method: 'POST', scope: 'control', path: '/v1/sessions/{id}/turns', summary: 'Send a message to an idle session. Returns at once; follow with sessions.wait.',
@@ -102,7 +105,8 @@ export const OPS = [
     input: { id: ID('plan') } },
   { name: 'permissions.list', method: 'GET', scope: 'read', path: '/v1/permissions', summary: 'Approval requests waiting for an answer, across all sessions.', input: {} },
   { name: 'permissions.decide', method: 'POST', scope: 'approve', path: '/v1/permissions/{id}', summary: 'Answer an approval request.',
-    input: { id: ID('approval request'), decision: { type: 'string', required: true, enum: ['allow', 'allow_session', 'deny'], description: 'Use a choice from the pending request’s decisions when present. For Codex, allow_session sends Codex a session decision when offered. For other agents, allow_session allows the tool for the rest of the session. Allow approves this once. Deny refuses.' }, note: { type: 'string', description: 'A denial note sent to Claude Code or the built-in model loop.' } } },
+    input: { id: ID('approval request'), decision: { type: 'string', required: true, enum: ['allow', 'allow_session', 'deny'], description: 'Use a choice from the pending request’s decisions when present. For Codex, allow_session sends Codex a session decision when offered. For other agents, allow_session allows the tool for the rest of the session. Allow approves this once. Deny refuses.' }, note: { type: 'string', description: 'A denial note sent to Claude Code or the built-in model loop.' },
+      session: { type: 'string', description: 'Require this approval to belong to the given session ID.' } } },
   { name: 'races.create', method: 'POST', scope: 'control', path: '/v1/races', summary: 'Give the same prompt to two or more agents at once and compare. In edits and full, each racer gets its own worktree when the git repository has a commit and the host worktree directory is outside its checkouts and Git metadata. In ask, racers share the folder and use their usual approval rules.',
     input: {
       prompt: { type: 'string', required: true, description: 'The task every agent receives.' },
@@ -136,6 +140,14 @@ export const OPS = [
   { name: 'memory.status', method: 'GET', scope: 'read', path: '/v1/memory', summary: 'Report whether the memory CLI is on PATH and its version if available.', input: {} },
   { name: 'memory.propose', method: 'POST', scope: 'control', path: '/v1/sessions/{id}/memory', summary: 'Queue memory proposals from a session transcript for review and return the candidates and summary.',
     input: { id: ID('session') } },
+  { name: 'peers.add', method: 'PUT', scope: 'admin', path: '/v1/peers/{name}', summary: 'Register or update a Cortex peer using its device token.',
+    input: { name: PEER_NAME, url: { type: 'string', required: true, description: 'HTTP or HTTPS origin of the peer.' },
+      token: { type: 'string', required: true, description: 'The peer device token. Send it in the JSON body.' } } },
+  { name: 'peers.list', method: 'GET', scope: 'read', path: '/v1/peers', summary: 'List peer names, URLs and last reach results.', input: {} },
+  { name: 'peers.remove', method: 'DELETE', scope: 'admin', path: '/v1/peers/{name}', summary: 'Remove a configured peer.', input: { name: PEER_NAME } },
+  { name: 'peers.call', method: 'POST', scope: 'control', path: '/v1/peers/{name}/call', summary: 'Forward a request-and-reply operation advertised by the peer. Also requires that operation’s scope.',
+    input: { name: PEER_NAME, op: { type: 'string', required: true, description: 'An operation ID from the peer’s OpenAPI document.' },
+      input: { type: 'object', required: true, description: 'The peer operation’s input, including any path parameters.' } } },
   { name: 'events.feed', method: 'GET', scope: 'read', path: '/v1/events', stream: true, streamOnly: true, summary: 'An HTTP-only live stream (text/event-stream) of new stored events across sessions.', input: {} },
 ];
 
@@ -145,7 +157,7 @@ export function isPairingClaim(op) {
 }
 
 /** Bind each operation name to the function that performs it. */
-export function bindOps({ hub, adapters, config, push, devices }) {
+export function bindOps({ hub, adapters, config, push, devices, peers, delegated }) {
   /** A local agent named without a model gets the largest one installed. Vendor agents choose their own. */
   async function defaultModel(agentId) {
     const adapter = adapters.get(agentId);
@@ -166,9 +178,9 @@ export function bindOps({ hub, adapters, config, push, devices }) {
   const plans = new Plans(hub, defaultModel);
 
   return {
-    'host.info': async () => {
+    'host.info': async (_input, { fromPeer } = {}) => {
       const agents = await detectAgents(adapters, config);
-      const sessions = hub.list({ limit: 100000 });
+      const sessions = hub.list({ limit: 100000, localOnly: fromPeer });
       return {
         name: 'cortex-host', version: VERSION, machine: hostname(),
         docs: { for_agents: '/llms.txt', openapi: '/openapi.json' },
@@ -183,9 +195,9 @@ export function bindOps({ hub, adapters, config, push, devices }) {
     'profiles.list': (_input, { identity }) => ({ ...hub.profiles.list(), can_manage: identity.scopes.includes('admin') }),
     'profiles.set': (input) => hub.profiles.set(input),
     'profiles.delete': ({ name }) => hub.profiles.delete(name),
-    'sessions.create': (input) => createSession(input),
+    'sessions.create': (input, context) => input.peer ? delegated.create(input, context) : createSession(input),
     'folders.inspect': async ({ cwd }) => inspect(cwd),
-    'sessions.list': async (input) => ({ sessions: hub.list(input) }),
+    'sessions.list': async (input, { fromPeer } = {}) => ({ sessions: hub.list({ ...input, localOnly: fromPeer }) }),
     'sessions.get': async ({ id }) => hub.view(hub.must(id)),
     'sessions.prompt': async ({ id, text }) => hub.prompt(id, text),
     'sessions.wait': async ({ id, after, timeout_s }) => hub.wait(id, { after, timeout_s }),
@@ -198,14 +210,15 @@ export function bindOps({ hub, adapters, config, push, devices }) {
     'sessions.interrupt': async ({ id }) => hub.interrupt(id),
     'sessions.close': async ({ id, worktree, force }) => hub.close(id, { worktree, force }),
     'sessions.spawn': (input) => spawnSession(hub, createSession, input),
-    'sessions.graph': ({ plan }) => plans.graph(plan),
+    'sessions.graph': ({ plan }, { fromPeer } = {}) => plans.graph(plan, { localOnly: fromPeer }),
     'plans.create': (input) => plans.create(input),
     'plans.run': ({ id }) => plans.run(id),
     'plans.get': ({ id }) => plans.get(id),
     'plans.list': () => plans.list(),
     'plans.cancel': ({ id }) => plans.cancel(id),
     'permissions.list': async () => ({ permissions: hub.pending() }),
-    'permissions.decide': async ({ id, decision, note }) => hub.decide(id, decision, note),
+    'permissions.decide': async (input, context) => input.id.includes(':')
+      ? delegated.decide(input, context) : hub.decide(input.id, input.decision, input.note, input.session),
     'races.create': async (input) => {
       const agents = (input.agents || []).map(racerSpec);
       for (const { profile, agent } of agents) hub.profiles.envFor(profile, agent);
@@ -226,6 +239,17 @@ export function bindOps({ hub, adapters, config, push, devices }) {
     'devices.list': () => devices.list(),
     'devices.revoke': ({ id }) => devices.revoke(id),
     'memory.status': () => memoryStatus(),
-    'memory.propose': ({ id }) => proposeMemory(hub, id),
+    'memory.propose': ({ id }, { fromPeer } = {}) => {
+      if (delegated?.pointer(id)) {
+        if (fromPeer) throw forbidden();
+        throw new ApiError(409, 'memory_transcript_unavailable', 'The session transcript belongs to a different host.',
+          'Switch to the host running the session to propose memory.');
+      }
+      return proposeMemory(hub, id);
+    },
+    'peers.add': (input) => peers.add(input),
+    'peers.list': () => peers.list(),
+    'peers.remove': ({ name }) => peers.remove(name),
+    'peers.call': ({ name, op, input }, context) => peers.call(peers.must(name), op, input, context),
   };
 }

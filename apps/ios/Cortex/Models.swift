@@ -67,7 +67,12 @@ struct HostInfo: Codable, Equatable {
     let version: String
     let machine: String
     let agentsReady: [String]
-    enum CodingKeys: String, CodingKey { case name, version, machine; case agentsReady = "agents_ready" }
+    let counts: Counts?
+    struct Counts: Codable, Equatable {
+        let pendingPermissions: Int
+        enum CodingKeys: String, CodingKey { case pendingPermissions = "pending_permissions" }
+    }
+    enum CodingKeys: String, CodingKey { case name, version, machine, counts; case agentsReady = "agents_ready" }
 }
 
 struct Agent: Codable, Identifiable, Hashable {
@@ -131,8 +136,9 @@ struct Session: Codable, Identifiable, Hashable {
     let raceId: String?
     let worktree: SessionWorktree?
     let worktreeRemoved: Bool?
+    let peer: String?
     enum CodingKeys: String, CodingKey {
-        case id, agent, cwd, model, mode, title, state, seq, usage, worktree
+        case id, agent, cwd, model, mode, title, state, seq, usage, worktree, peer
         case agentLabel = "agent_label", updatedAt = "updated_at", lastMessage = "last_message"
         case lastTurn = "last_turn", lastError = "last_error", raceId = "race_id", worktreeRemoved = "worktree_removed"
     }

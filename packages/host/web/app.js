@@ -16,25 +16,67 @@ function h(tag, attrs, ...kids) {
 
 // ---- state -------------------------------------------------------------------------------------
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
-const state = { token: window.CORTEX_DEMO ? 'recording' : store.get('cortex.token') || '', info: null, agents: [], sessions: [], permissions: [], online: true, timeline: null };
-if (!window.CORTEX_DEMO && location.hash.startsWith('#token=')) {
-  state.token = decodeURIComponent(location.hash.slice(7)); store.set('cortex.token', state.token);
+const localOrigin = location.origin || '';
+const pairingsKey = 'cortex.hosts';
+const activeKey = 'cortex.activeHost';
+const demo = Boolean(window.CORTEX_DEMO);
+function loadPairings() {
+  try {
+    const saved = JSON.parse(store.get(pairingsKey));
+    if (Array.isArray(saved)) return saved;
+  } catch { /* Try the original credential. */ }
+  const token = store.get('cortex.token');
+  if (!token) return [];
+  const migrated = [{ name: location.host || 'This host', url: localOrigin, token }];
+  store.set(pairingsKey, JSON.stringify(migrated));
+  store.set(activeKey, localOrigin);
+  return migrated;
+}
+let pairings = demo ? [] : loadPairings();
+function pagePairing() {
+  const requested = location.search && new URLSearchParams(location.search).get('host');
+  // Web Push opens a session link on the origin that sent the notification.
+  const sessionLink = /^#\/(s|approval)\//.test(location.hash);
+  const url = requested || (sessionLink ? localOrigin : store.get(activeKey));
+  return pairings.find((pairing) => pairing.url === url) || (sessionLink ? undefined : pairings[0]);
+}
+let active = demo || pairings.length === 0 ? undefined : pagePairing();
+function savePairing(pairing) {
+  pairings = [...pairings.filter(({ url }) => url !== pairing.url), pairing];
+  store.set(pairingsKey, JSON.stringify(pairings));
+  store.set(activeKey, pairing.url);
+  if (pairing.url === localOrigin) store.set('cortex.token', pairing.token);
+  active = pairing;
+}
+function localPairing(token) {
+  return { name: pairings.find(({ url }) => url === localOrigin)?.name || location.host || 'This host', url: localOrigin, token };
+}
+if (!demo && location.hash.startsWith('#token=')) {
+  try {
+    const token = decodeURIComponent(location.hash.slice(7));
+    if (token) savePairing(localPairing(token));
+  } catch { /* Keep the current pairing for a malformed link. */ }
   history.replaceState(null, '', location.pathname);
 }
+const state = { token: demo ? 'recording' : active?.token || '', info: null, agents: [], sessions: [], permissions: [], online: true, timeline: null };
 const theme = store.get('cortex.theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
 document.documentElement.dataset.theme = theme;
 
-async function api(method, path, body, token = state.token) {
+const onThisHost = () => demo || !active || active.url === localOrigin;
+const endpoint = (path, url) => !url || url === localOrigin ? path : url + path;
+
+async function api(method, path, body, token = state.token, { url = active?.url, signal } = {}) {
   const headers = body ? { 'content-type': 'application/json' } : {};
   if (path !== '/v1/pair') headers.authorization = `Bearer ${token}`;
-  const redirect = path === '/v1/pair' || path.startsWith('/v1/devices') ? 'error' : undefined;
-  const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined, redirect });
+  const res = await fetch(endpoint(path, url), {
+    method, headers, body: body ? JSON.stringify(body) : undefined, redirect: 'error', credentials: 'omit', signal,
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { const e = new Error(data.error?.message || `The host answered ${res.status}.`); e.fix = data.error?.fix; e.code = data.error?.code; e.status = res.status; throw e; }
   return data;
 }
 async function* sse(path, signal) {
-  const res = await fetch(path, { headers: { authorization: `Bearer ${state.token}`, accept: 'text/event-stream' }, signal });
+  const res = await fetch(endpoint(path, active?.url), { headers: { authorization: `Bearer ${state.token}`, accept: 'text/event-stream' }, redirect: 'error', credentials: 'omit', signal });
   if (!res.ok) throw new Error(`stream ${res.status}`);
   const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
   for (;;) {
@@ -240,7 +282,7 @@ function renderSide() {
   const r = route();
   const row = (s) => h('button', { class: `row${r.name === 's' && r.id === s.id ? ' on' : ''}`, onclick: () => { location.hash = `#/s/${s.id}`; } },
     h('span', { class: `dot ${dotClass(s)}`, title: stateWord(s) }),
-    h('span', { class: 'main' }, h('span', { class: 'title' }, s.title), h('span', { class: 'meta' }, `${s.agent_label}${s.model ? ` · ${s.model}` : ''} · ${folder(s.cwd)} · ${ago(s.updated_at)}`), s.last_message ? h('span', { class: 'snip' }, s.last_message) : null));
+    h('span', { class: 'main' }, h('span', { class: 'title' }, s.title), h('span', { class: 'meta' }, `${s.agent_label}${s.model ? ` · ${s.model}` : ''} · ${folder(s.cwd)}${s.peer ? ` · ${s.peer}` : ''} · ${ago(s.updated_at)}`), s.last_message ? h('span', { class: 'snip' }, s.last_message) : null));
   const open = state.sessions.filter((s) => s.state !== 'closed');
   const working = open.filter((s) => s.state === 'running' || s.state === 'waiting');
   const rest = open.filter((s) => !working.includes(s));
@@ -259,7 +301,7 @@ function renderSide() {
       working.length ? [h('div', { class: 'label' }, 'Working'), working.map(row)] : null,
       rest.length ? [h('div', { class: 'label' }, 'Sessions'), rest.map(row)] : null,
       !open.length ? h('div', { class: 'empty' }, h('h2', null, 'No sessions yet'), h('p', null, 'Start an agent in a folder on this machine. It keeps working when you close this tab.'), h('button', { class: 'btn primary', onclick: () => { location.hash = '#/new'; } }, 'Start a session')) : null),
-    h('footer', { class: 'foot' }, !window.CORTEX_DEMO && h('a', { href: '#/plans' }, 'Plans'), !window.CORTEX_DEMO && h('a', { href: '#/devices' }, 'Devices'), !window.CORTEX_DEMO && h('a', { href: '#/profiles' }, 'Profiles'), h('span', null, 'Agents can drive this host too:'), h('a', { href: '/llms.txt', target: '_blank', rel: 'noopener' }, 'llms.txt'), h('a', { href: '/openapi.json', target: '_blank', rel: 'noopener' }, 'openapi.json')));
+    h('footer', { class: 'foot' }, !demo && [h('a', { href: '#/hosts' }, 'Hosts'), h('a', { href: '#/plans' }, 'Plans'), h('a', { href: '#/devices' }, 'Devices'), h('a', { href: '#/profiles' }, 'Profiles')], h('span', null, 'Agents can drive this host too:'), h('a', { href: endpoint('/llms.txt', active?.url), target: '_blank', rel: 'noopener' }, 'llms.txt'), h('a', { href: endpoint('/openapi.json', active?.url), target: '_blank', rel: 'noopener' }, 'openapi.json')));
 }
 
 function renderApproval(session, id) {
@@ -277,7 +319,7 @@ function renderSession(id) {
   const send = h('button', { class: 'btn primary' }, 'Send');
   const stopBtn = h('button', { class: 'btn danger hide' }, 'Stop');
   const review = h('div', { class: 'review hide' });
-  const memory = window.CORTEX_DEMO ? null : h('div', { class: 'timeline hide' });
+  const memory = window.CORTEX_DEMO || s?.peer ? null : h('div', { class: 'timeline hide' });
   let canPropose = false;
   const updateMemory = () => memory?.classList.toggle('hide', !canPropose || !review.classList.contains('hide'));
   const busy = (v, finished = !v) => {
@@ -750,6 +792,69 @@ function renderPlanEditor() {
   main.replaceChildren(planHeader('New plan', '#/plans'), h('div', { class: 'scroll' }, form));
 }
 
+function switchHost(url) {
+  store.set(activeKey, url);
+  const address = url === localOrigin ? location.pathname : location.pathname + '?host=' + encodeURIComponent(url);
+  history.replaceState(null, '', address);
+  location.reload();
+}
+
+async function addPairing(link, name) {
+  const url = new URL(link);
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.pathname !== '/') {
+    throw new Error('Enter a browser pairing link from the host.');
+  }
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  let token = fragment.get('token');
+  if (!token && fragment.get('pair')) {
+    ({ token } = await api('POST', '/v1/pair', { code: fragment.get('pair') }, '', { url: url.origin }));
+  }
+  if (!token) throw new Error('Enter a browser pairing link from the host.');
+  await acceptPairing({ name: name || url.host, url: url.origin, token });
+  switchHost(url.origin);
+}
+
+async function acceptPairing(pairing) {
+  if (pairing.url === localOrigin && 'indexedDB' in window && store.get('cortex.token') !== pairing.token) {
+    // Fence older tabs before clearing their worker credential.
+    store.set('cortex.token', '');
+    const { resetPushSettings } = await import('./push-settings.js');
+    await resetPushSettings(() => !store.get('cortex.token'));
+  }
+  savePairing(pairing);
+  state.token = pairing.token;
+}
+
+function renderHosts() {
+  const target = main || $app;
+  const rows = pairings.map((pairing) => {
+    const status = h('p', { class: 'note', role: 'status' }, 'Checking…');
+    api('GET', '/v1', undefined, pairing.token, { url: pairing.url, signal: AbortSignal.timeout(3000) })
+      .then((info) => { status.textContent = `Reachable · ${info.counts.pending_permissions} pending approvals`; })
+      .catch((error) => {
+        status.textContent = error.status
+          ? `Reachable · ${error.status === 401 ? 'Pairing refused' : 'Approvals unavailable'}`
+          : 'Unreachable';
+      });
+    return h('div', { class: 'card' }, h('h3', null, pairing.name), h('p', null, pairing.url), status,
+      pairing.url === active?.url ? h('p', null, 'Active') : h('button', { class: 'btn', onclick: () => switchHost(pairing.url) }, 'Switch'));
+  });
+  const link = h('input', { type: 'url', required: true, autocomplete: 'off', spellcheck: 'false' });
+  const name = h('input', { type: 'text', autocomplete: 'off' });
+  const error = h('p', { class: 'note', role: 'alert' });
+  const add = h('button', { class: 'btn primary', type: 'submit' }, 'Add host');
+  const form = h('form', { class: 'form', onsubmit: async (ev) => {
+    ev.preventDefault();
+    add.disabled = true;
+    try { await addPairing(link.value.trim(), name.value.trim()); }
+    catch (err) { error.textContent = err.message; }
+    finally { add.disabled = false; }
+  } }, h('label', null, 'Name (optional)', name), h('label', null, 'Browser pairing link', link), add, error);
+  target.replaceChildren(h('header', { class: 'bar' },
+    h('a', { class: 'btn quiet', href: '#/' }, 'Back'), h('h1', null, 'Hosts')),
+  h('div', { class: 'scroll' }, ...rows, form));
+}
+
 function renderDevices(adminOnly = false) {
   const items = h('div', { class: 'form' }, h('p', { class: 'note', role: 'status' }, 'Loading devices…'));
   const result = h('div', { class: 'form', 'aria-live': 'polite' });
@@ -797,7 +902,7 @@ function renderDevices(adminOnly = false) {
   h('fieldset', null, h('legend', null, 'Scopes'), scopes.map((input) => h('label', { class: 'check' }, input, input.value))), pairButton);
 
   main.replaceChildren(h('header', { class: 'bar' },
-    adminOnly ? h('button', { class: 'btn quiet', onclick: () => { store.set('cortex.token', ''); location.reload(); } }, 'Switch token')
+    adminOnly ? h('a', { class: 'btn quiet', href: '#/hosts' }, 'Hosts')
       : h('a', { class: 'btn quiet', href: '#/' }, 'Back'),
     h('h1', null, 'Devices')),
   h('div', { class: 'scroll' }, form, result, items));
@@ -815,10 +920,11 @@ function renderMain() {
     renderApproval(r.id, r.permission);
   } else if (r.name === 'new') renderNew();
   else if (r.name === 'race') renderRace(r.id);
-  else if (r.name === 'profiles' && !window.CORTEX_DEMO) renderProfiles();
-  else if (r.name === 'devices' && !window.CORTEX_DEMO) renderDevices();
-  else if (r.name === 'plans' && !window.CORTEX_DEMO) r.id === 'new' ? renderPlanEditor() : renderPlans();
-  else if (r.name === 'plan' && r.id && !window.CORTEX_DEMO) renderPlan(r.id);
+  else if (r.name === 'profiles' && !demo) renderProfiles();
+  else if (r.name === 'devices' && !demo) renderDevices();
+  else if (r.name === 'plans' && !demo) r.id === 'new' ? renderPlanEditor() : renderPlans();
+  else if (r.name === 'plan' && r.id && !demo) renderPlan(r.id);
+  else if (r.name === 'hosts' && !demo) renderHosts();
   else main.replaceChildren(h('div', { class: 'empty' }, h('h2', null, 'Pick a session, or start one'), h('p', null, 'Agents run on this machine under your own logins. Local models stay on it.')));
   renderSide();
 }
@@ -838,35 +944,47 @@ function refresh() {
 
 function askToken(message) {
   const input = h('input', { type: 'text', name: 'token', required: true, autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', 'aria-label': 'Host token' });
-  $app.replaceChildren(h('form', { class: 'form scroll', onsubmit: (e) => { e.preventDefault(); state.token = input.value.trim(); store.set('cortex.token', state.token); boot(); } },
+  $app.replaceChildren(h('form', { class: 'form scroll', onsubmit: async (e) => {
+    e.preventDefault();
+    try { await acceptPairing(localPairing(input.value.trim())); switchHost(localOrigin); }
+    catch (err) { askToken(err.message); }
+  } },
     h('div', { class: 'empty' }, h('h2', null, 'Connect to this host'), h('p', null, message || 'Paste the host token. On the host machine, run `cortex-host url` and open the address it prints, or run `cortex-host token`.')),
-    h('label', null, 'Host token', input), h('button', { class: 'btn primary', type: 'submit' }, 'Connect')));
+    h('label', null, 'Host token', input), h('button', { class: 'btn primary', type: 'submit' }, 'Connect'),
+    h('a', { class: 'btn quiet', href: '#/hosts' }, 'Hosts')));
 }
 
 async function alertInHiddenTab(title) {
   if (window.CORTEX_DEMO || !document.hidden || !('Notification' in window) || window.Notification.permission !== 'granted') return;
-  try {
-    const { pushActive } = await import('./push-settings.js');
-    if (await pushActive(state.token)) return;
-  } catch { /* Keep tab alerts working when the push settings are unavailable. */ }
+  if (onThisHost()) {
+    try {
+      const { pushActive } = await import('./push-settings.js');
+      if (await pushActive(state.token)) return;
+    } catch { /* Keep tab alerts working when the push settings are unavailable. */ }
+  }
   if (!document.hidden) return;
   try { new window.Notification('An agent needs you', { body: title }); } catch { /* Some browsers permit only worker notifications. */ }
 }
 
 async function boot(message) {
-  if (!state.token) return askToken(message);
-  try { state.info = await api('GET', '/v1'); }
+  if (!state.token) return route().name === 'hosts' ? renderHosts() : askToken(message);
+  try { state.info = await api('GET', '/v1', undefined, state.token, { signal: globalThis.AbortSignal?.timeout(3000) }); }
   catch (err) {
     if (err.status === 403) {
       try {
         await api('GET', '/v1/devices');
+        if (route().name === 'hosts') return renderHosts();
         main = h('main', { class: 'pane mainpane' });
         $app.classList.add('detail');
         $app.replaceChildren(main);
         return renderDevices(true);
       } catch { /* Show the read refusal on the connect form. */ }
     }
+    if (route().name === 'hosts') return renderHosts();
     return askToken(err.status === 401 ? 'That token was not accepted. Ask for a new pairing link or paste the owner token from `cortex-host token`.' : `${err.message} ${err.fix || ''}`);
+  }
+  if (!onThisHost() && !new URLSearchParams(location.search).has('host')) {
+    history.replaceState(null, '', location.pathname + '?host=' + encodeURIComponent(active.url) + location.hash);
   }
   side = h('aside', { class: 'pane side' }); main = h('main', { class: 'pane mainpane' });
   $app.replaceChildren(side, main);
@@ -891,12 +1009,12 @@ async function boot(message) {
     else if (e.key === '/') { e.preventDefault(); document.querySelector('.composer textarea, .form textarea')?.focus(); }
     else if (e.key === 'Escape') location.hash = '#/';
   });
-  if (!window.CORTEX_DEMO) {
+  if (!demo && onThisHost()) {
+    const token = state.token;
     import('./push-settings.js').then(({ pushSettings }) => {
-      const token = state.token;
       notificationSettings = pushSettings({
-        h, token, worker, api: (method, path, body) => api(method, path, body, token),
-        isCurrent: () => (store.get('cortex.token') ?? state.token) === token,
+        h, token, worker, api: (method, path, body) => api(method, path, body, token, { url: localOrigin }),
+        isCurrent: () => onThisHost() && (store.get('cortex.token') ?? state.token) === token,
       });
       renderSide();
     }).catch(toast);
@@ -907,27 +1025,26 @@ async function open() {
     const fragment = location.hash.slice(6);
     history.replaceState(null, '', location.pathname + location.search);
     try {
-      const { token } = await api('POST', '/v1/pair', { code: decodeURIComponent(fragment) });
-      if ('indexedDB' in window) {
-        // Fence older tabs before clearing their worker credential.
-        state.token = '';
-        store.set('cortex.token', '');
-        const { resetPushSettings } = await import('./push-settings.js');
-        await resetPushSettings(() => !(store.get('cortex.token') ?? state.token));
-      }
-      state.token = token;
-      store.set('cortex.token', token);
+      const { token } = await api('POST', '/v1/pair', { code: decodeURIComponent(fragment) }, '', { url: localOrigin });
+      await acceptPairing(localPairing(token));
+      history.replaceState(null, '', location.pathname);
     } catch (err) { return boot(`${err.message} ${err.fix || ''}`.trim()); }
   }
   return boot();
 }
 
 addEventListener('hashchange', () => {
-  if (!window.CORTEX_DEMO && location.hash.startsWith('#pair=')) location.reload();
+  if (!demo && /^#(?:pair|token)=/.test(location.hash)) location.reload();
   else if (side) renderMain();
+  else if (route().name === 'hosts' && !demo) renderHosts();
+  else if (main && state.token) renderDevices(true);
+  else askToken();
 });
 addEventListener('storage', (event) => {
-  if (!window.CORTEX_DEMO && event.key === 'cortex.token' && event.newValue !== state.token) location.reload();
+  if (demo) return;
+  if (event.key === activeKey && event.newValue !== active?.url && route().name === 'home' && !location.search) location.reload();
+  else if (event.key === pairingsKey && event.newValue !== JSON.stringify(pairings)) location.reload();
+  else if (event.key === 'cortex.token' && onThisHost() && event.newValue !== state.token) location.reload();
 });
 // Register the installable shell even on the connect screen. The replay uses this script too.
 const worker = !window.CORTEX_DEMO && window.isSecureContext

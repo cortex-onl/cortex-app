@@ -1,0 +1,440 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer, get } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
+import { callOp } from '../src/client.js';
+import { serveMcp } from '../src/mcp.js';
+import { createHost } from '../src/server.js';
+
+process.env.CORTEX_HOST_MOCK = '1';
+
+function workspace(t) {
+  const root = mkdtempSync(join(tmpdir(), 'cortex-peers-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const project = join(root, 'project');
+  mkdirSync(project);
+  return { root, project };
+}
+
+async function listen(t, server) {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address();
+  assert.ok(port > 7700);
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  return `http://127.0.0.1:${port}`;
+}
+
+async function start(t, home, extraConfig = {}) {
+  mkdirSync(home, { recursive: true });
+  const ids = ['claude', 'codex', 'codex-local', ...[...ACP_AGENTS, ...ACP_REGISTRY_AGENTS].map(({ id }) => id)];
+  writeFileSync(join(home, 'config.json'), JSON.stringify({
+    agents: Object.fromEntries(ids.map((id) => [id, { command: join(home, 'no-program') }])),
+    providers: ['ollama', 'lmstudio'].map((id) => ({ id, base_url: 'invalid-for-test' })),
+    ...extraConfig,
+  }));
+  const oldHome = process.env.CORTEX_HOST_HOME;
+  process.env.CORTEX_HOST_HOME = home;
+  let host;
+  try { host = createHost({ home: process.env.CORTEX_HOST_HOME }); }
+  finally {
+    if (oldHome === undefined) delete process.env.CORTEX_HOST_HOME;
+    else process.env.CORTEX_HOST_HOME = oldHome;
+  }
+  const base = await listen(t, host.server);
+
+  function request(method, path, body, { token = host.token, headers } = {}) {
+    return fetch(base + path, {
+      method,
+      headers: { ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      redirect: 'manual',
+    });
+  }
+
+  async function ok(...args) {
+    const reply = await request(...args);
+    const body = await reply.text();
+    assert.equal(reply.status, 200, body);
+    return JSON.parse(body);
+  }
+
+  async function pair(scopes) {
+    const { code } = await ok('POST', '/v1/devices/pairings', { scopes });
+    return ok('POST', '/v1/pair', { code }, { token: null });
+  }
+  return { ...host, base, request, ok, pair };
+}
+
+async function linked(t, scopes = ['read', 'control']) {
+  const { root, project } = workspace(t);
+  const a = await start(t, join(root, 'a'));
+  const b = await start(t, join(root, 'b'));
+  const device = await b.pair(scopes);
+  const add = () => a.ok('PUT', '/v1/peers/b', { url: b.base, token: device.token });
+  await add();
+  return { a, b, add, device, project };
+}
+
+async function refusal(reply, status, code) {
+  assert.equal(reply.status, status);
+  assert.equal((await reply.json()).error.code, code);
+}
+
+test('a delegated session runs on the peer and keeps its pointer across a restart', async (t) => {
+  const { a, b, project } = await linked(t);
+  const spec = { agent: 'mock', cwd: project, peer: 'b' };
+  const made = await a.ok('POST', '/v1/sessions', spec);
+  assert.equal(made.peer, 'b');
+  assert.notEqual(made.id, made.remote_id);
+  assert.equal((await a.ok('GET', '/v1/sessions')).sessions[0].peer, 'b');
+  const prompted = await a.ok('POST', `/v1/sessions/${made.id}/turns`, { text: 'Hello from A' });
+  assert.equal(prompted.session_id, made.id);
+  const result = await a.ok('GET', `/v1/sessions/${made.id}/wait?timeout_s=2`);
+  assert.equal(result.reason, 'turn_completed');
+  assert.equal(result.last_message, 'You said: Hello from A');
+  assert.equal(result.session.id, made.id);
+  assert.ok(result.events.every((event) => event.session_id === made.id));
+  const { events } = await a.ok('GET', `/v1/sessions/${made.id}/events`);
+  assert.ok(events.some((ev) => ev.type === 'turn.completed'));
+  assert.equal((await b.ok('GET', '/v1/sessions')).sessions[0].id, made.remote_id);
+  assert.match(readFileSync(join(b.home, 'sessions', made.remote_id, 'events.jsonl'), 'utf8'), /You said: Hello from A/);
+
+  assert.deepEqual((await a.ok('GET', '/v1/graph')).nodes.map(({ id }) => id), [made.id]);
+  await refusal(await a.request('POST', `/v1/sessions/${made.id}/memory`), 409, 'memory_transcript_unavailable');
+
+  const restarted = await start(t, a.home);
+  assert.deepEqual((await restarted.ok('GET', '/v1/sessions')).sessions, [result.session]);
+  assert.equal((await restarted.ok('GET', `/v1/sessions/${made.id}`)).remote_id, made.remote_id);
+});
+
+test('revoking the peer device returns the peer 401 and body verbatim', async (t) => {
+  const { a, b, device } = await linked(t);
+  await a.ok('POST', '/v1/peers/b/call', { op: 'host.info', input: {} });
+  await b.ok('DELETE', `/v1/devices/${device.id}`);
+  const direct = await b.request('GET', '/v1', undefined, { token: device.token });
+  const proxied = await a.request('POST', '/v1/peers/b/call', { op: 'host.info', input: {} });
+  assert.equal(proxied.status, 401);
+  assert.equal(direct.status, proxied.status);
+  assert.equal(await proxied.text(), await direct.text());
+  const { peers: [peer] } = await a.ok('GET', '/v1/peers');
+  assert.equal(peer.last_reach.status, 401);
+  assert.equal(peer.last_reach.reachable, true);
+});
+
+test('device, peer, terminal and chained operations are refused', async (t) => {
+  const { a, b, project } = await linked(t);
+  for (const op of ['devices.pair', 'peers.add', 'terminals.open', 'events.feed']) {
+    await refusal(await a.request('POST', '/v1/peers/b/call', { op, input: {} }), 403, 'op_not_forwardable');
+  }
+  const device = await a.pair(['read', 'control']);
+  await b.ok('PUT', '/v1/peers/a', { url: a.base, token: device.token });
+  const spec = { agent: 'mock', cwd: project, peer: 'a' };
+  const back = await b.ok('POST', '/v1/sessions', spec);
+  for (const [op, input] of [['sessions.create', spec], ['sessions.get', { id: back.id }]]) {
+    await refusal(await a.request('POST', '/v1/peers/b/call', { op, input }), 403, 'op_not_forwardable');
+  }
+  const remote = await a.ok('POST', '/v1/peers/b/call', { op: 'sessions.list', input: {} });
+  assert.deepEqual(remote.sessions, []);
+  assert.deepEqual(await a.ok('POST', '/v1/peers/b/call', { op: 'sessions.graph', input: {} }), { nodes: [], edges: [] });
+  await refusal(await a.request('POST', '/v1/peers/b/call', { op: 'memory.propose', input: { id: back.id } }), 403, 'op_not_forwardable');
+  await refusal(await a.request('POST', '/v1/peers/b/call', { op: 'missing.operation', input: {} }), 404, 'unknown_operation');
+});
+
+test('peer tokens are private, omitted from the list and removable', async (t) => {
+  const { a, b, device, project, add } = await linked(t);
+  const file = join(a.home, 'peers.json');
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8'))[0].token, device.token);
+  const list = await a.ok('GET', '/v1/peers');
+  assert.deepEqual(list, { peers: [{ name: 'b', url: b.base, last_reach: null }] });
+  assert.doesNotMatch(JSON.stringify(list), new RegExp(device.token));
+  const { id, remote_id: remote } = await a.ok('POST', '/v1/sessions', { agent: 'mock', cwd: project, peer: 'b' });
+  await add(); // Rotating credentials for the same registration preserves the pointer.
+  assert.equal((await a.ok('GET', `/v1/sessions/${id}`)).remote_id, remote);
+  assert.equal((await a.ok('DELETE', '/v1/peers/b')).removed, true);
+  assert.deepEqual(await a.ok('GET', '/v1/peers'), { peers: [] });
+  await add();
+  await refusal(await a.request('GET', `/v1/sessions/${id}`), 404, 'unknown_peer');
+});
+
+test('a stalled peer refuses within the discovery timeout', async (t) => {
+  const { root } = workspace(t);
+  const a = await start(t, join(root, 'a'));
+  const stalled = await listen(t, createServer(() => {}));
+  await a.ok('PUT', '/v1/peers/stalled', { url: stalled, token: 'x'.repeat(43) });
+  const startTime = performance.now();
+  await refusal(await a.request('POST', '/v1/peers/stalled/call', { op: 'host.info', input: {} }), 502, 'peer_unreachable');
+  assert.ok(performance.now() - startTime < 4500);
+  const { peers: [peer] } = await a.ok('GET', '/v1/peers');
+  assert.equal(peer.last_reach.reachable, false);
+});
+
+test('peer operations enforce local and remote scopes', async (t) => {
+  const { a, b, device } = await linked(t, ['read', 'control', 'approve']);
+  const read = await a.pair(['read']);
+  const control = await a.pair(['control']);
+  const admin = await a.pair(['admin']);
+  const caller = { token: read.token };
+  assert.equal((await a.ok('GET', '/v1/peers', undefined, caller)).peers.length, 1);
+  await refusal(await a.request('PUT', '/v1/peers/b', { url: b.base, token: device.token }, caller), 403, 'scope_missing');
+  await refusal(await a.request('DELETE', '/v1/peers/b', undefined, caller), 403, 'scope_missing');
+  await refusal(await a.request('POST', '/v1/peers/b/call', { op: 'host.info', input: {} }, caller), 403, 'scope_missing');
+  await refusal(await a.request('GET', '/v1/peers', undefined, { token: admin.token }), 403, 'scope_missing');
+  await refusal(await a.request('POST', '/v1/peers/b/call', { op: 'permissions.decide', input: { id: 'missing', decision: 'allow' } }, { token: control.token }), 403, 'scope_missing');
+  const remoteRead = await b.pair(['read']);
+  await a.ok('PUT', '/v1/peers/b', { url: b.base, token: remoteRead.token });
+  const direct = await b.request('POST', '/v1/permissions/missing', { decision: 'allow' }, { token: remoteRead.token });
+  const proxied = await a.request('POST', '/v1/peers/b/call', { op: 'permissions.decide', input: { id: 'missing', decision: 'allow' } });
+  assert.equal(proxied.status, 403);
+  assert.equal(await proxied.text(), await direct.text());
+});
+
+test('delegated approvals and live events retain the local session ID and bind the decision to it', async (t) => {
+  const { a, b, project } = await linked(t, ['read', 'control', 'approve']);
+  const spec = { agent: 'mock', cwd: project, peer: 'b' };
+  const first = await a.ok('POST', '/v1/sessions', spec);
+  const second = await a.ok('POST', '/v1/sessions', { ...spec, prompt: 'edit' });
+  const result = await a.ok('GET', `/v1/sessions/${second.id}/wait?timeout_s=2`);
+  const [approval] = result.pending_permissions;
+  assert.equal(result.reason, 'permission_requested');
+  assert.equal(approval.session_id, second.id);
+  const response = await a.request('GET', `/v1/sessions/${second.id}/events`, undefined, {
+    headers: { accept: 'text/event-stream', 'last-event-id': '1' },
+  });
+  assert.equal(response.status, 200);
+  const reader = response.body.getReader();
+  try {
+    let text = '';
+    while (!text.includes(': ready')) text += Buffer.from((await reader.read()).value).toString();
+    assert.doesNotMatch(text, /event: session.created/);
+    assert.ok(text.includes(approval.id), text);
+    assert.ok(!text.includes(second.remote_id), text);
+  } finally { await reader.cancel(); }
+
+  const wrong = approval.id.replace(second.id, first.id);
+  await refusal(await a.request('POST', `/v1/permissions/${wrong}`, { decision: 'allow' }), 404, 'unknown_permission');
+  assert.equal((await b.ok('GET', '/v1/permissions')).permissions.length, 1);
+  const approve = await a.pair(['approve']);
+  const answered = await a.ok('POST', `/v1/permissions/${approval.id}`, { decision: 'allow' }, { token: approve.token });
+  assert.equal(answered.session_id, second.id);
+  const finished = await a.ok('GET', `/v1/sessions/${second.id}/wait?after=${result.next_after}&timeout_s=2`);
+  assert.equal(finished.reason, 'turn_completed');
+});
+
+test('peer discovery stays at the configured origin and accepts only safe advertised routes', async (t) => {
+  const { root } = workspace(t);
+  const a = await start(t, join(root, 'a'));
+  let redirected = false;
+  const other = await listen(t, createServer((_req, res) => { redirected = true; res.end(); }));
+  const spec = (id, scope = 'read') => ({ get: { operationId: id, 'x-cortex-scope': scope } });
+  let outgoing;
+  const peer = await listen(t, createServer((req, res) => {
+    if (req.url === '/openapi.json') {
+      assert.equal(req.headers.authorization, undefined);
+      return res.end(JSON.stringify({ paths: {
+        '/v1/extra': spec('extra.read'),
+        '/v1/terminals/open': spec('extra.blocked'),
+        '/v1/{id}': spec('extra.parameter'),
+        '/v1/devices/{id}': spec('extra.alias'),
+      } }));
+    }
+    outgoing = req.headers.authorization;
+    res.writeHead(307, { location: other, 'content-type': 'text/plain' });
+    res.end(' peer answer \n');
+  }));
+  await a.ok('PUT', '/v1/peers/x', { url: peer, token: 'x'.repeat(43) });
+  const forward = (op, input = {}) => a.request('POST', '/v1/peers/x/call', { op, input });
+  await refusal(await forward('extra.alias', { id: 'a' }), 403, 'op_not_forwardable');
+  await refusal(await forward('extra.blocked'), 403, 'op_not_forwardable');
+  await refusal(await forward('extra.parameter', { id: 'devices' }), 403, 'op_not_forwardable');
+  await refusal(await forward('extra.parameter', { id: '..' }), 400, 'bad_field');
+  assert.equal(outgoing, undefined);
+  const result = await forward('extra.read');
+  assert.equal(result.status, 307);
+  assert.equal(await result.text(), ' peer answer \n');
+  assert.equal(outgoing, 'Bearer ' + 'x'.repeat(43));
+  await assert.rejects(callOp('peers.add', { name: 'redirect', url: a.base, token: 'x'.repeat(43) }, { base: peer, token: a.token }),
+    { code: 'host_unreachable' });
+  assert.equal(redirected, false);
+});
+
+test('the peer operations appear in OpenAPI, the host guide, MCP and the HTTP client', async (t) => {
+  const { root } = workspace(t);
+  const a = await start(t, join(root, 'a'));
+  const guide = await (await a.request('GET', '/llms.txt')).text();
+  const api = await a.ok('GET', '/openapi.json');
+  const input = new PassThrough();
+  const output = new PassThrough();
+  serveMcp(input, output);
+  const reply = once(output, 'data');
+  input.end('{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n');
+  const [{ result: { tools } }] = (await reply).map((chunk) => JSON.parse(chunk));
+  const operations = [
+    ['peers.add', '/v1/peers/{name}', 'put', 'admin'],
+    ['peers.list', '/v1/peers', 'get', 'read'],
+    ['peers.remove', '/v1/peers/{name}', 'delete', 'admin'],
+    ['peers.call', '/v1/peers/{name}/call', 'post', 'control'],
+  ];
+  for (const [name, path, method, scope] of operations) {
+    assert.equal(api.paths[path]?.[method].operationId, name);
+    assert.equal(api.paths[path][method]['x-cortex-scope'], scope);
+    assert.ok(guide.includes('### ' + name));
+    assert.ok(tools.some((tool) => tool.name === 'cortex_' + name.replace('.', '_')));
+  }
+  const options = { base: a.base, token: a.token };
+  await callOp('peers.add', { name: 'here', url: a.base, token: 'x'.repeat(43) }, options);
+  assert.equal((await callOp('peers.list', {}, options)).peers[0].name, 'here');
+});
+
+test('cross-origin browser requests require explicit origins and the same Host and token checks', async (t) => {
+  const { root } = workspace(t);
+  const origin = 'https://approved.invalid';
+  const a = await start(t, join(root, 'a'), { browser_origins: [origin, '*'] });
+  const b = await start(t, join(root, 'b'));
+  const page = await a.request('GET', '/');
+  assert.ok(page.headers.get('content-security-policy').includes(`connect-src 'self' ${origin};`));
+  assert.ok((await b.request('GET', '/')).headers.get('content-security-policy').includes("connect-src 'self';"));
+  const allow = await a.request('OPTIONS', '/v1', undefined, { token: null, headers: { origin } });
+  assert.equal(allow.status, 204);
+  assert.equal(allow.headers.get('access-control-allow-origin'), origin);
+  const deny = await a.request('OPTIONS', '/v1', undefined, { token: null, headers: { origin: 'https://other.invalid' } });
+  assert.equal(deny.headers.get('access-control-allow-origin'), null);
+  await refusal(await a.request('GET', '/v1', undefined, { token: null, headers: { origin } }), 401, 'unauthorized');
+  const badHost = await new Promise((resolve, reject) => {
+    get(a.base + '/v1', { headers: { origin, host: 'unlisted.invalid' } }, resolve).on('error', reject);
+  });
+  badHost.resume();
+  assert.equal(badHost.statusCode, 421);
+  assert.equal(badHost.headers['access-control-allow-origin'], undefined);
+});
+
+test('the browser migrates the legacy credential and adds a fragment pairing beside another host', () => {
+  const source = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8').split('async function api(')[0];
+  const here = 'http://localhost:7717';
+  const other = { name: 'Remote', url: 'https://remote.invalid', token: 'remote-token' };
+  const storage = new Map([['cortex.token', 'legacy-token']]);
+  const run = (hash) => runInNewContext(source + '\nstate.token;', {
+    window: {},
+    document: { getElementById() {}, documentElement: { dataset: {} } },
+    location: new URL(here + hash),
+    URLSearchParams,
+    history: { replaceState() {} },
+    localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
+    matchMedia: () => ({ matches: true }),
+  });
+  run('');
+  const key = 'cortex.hosts';
+  const [original] = JSON.parse(storage.get(key));
+  assert.deepEqual(original, { name: 'localhost:7717', url: here, token: 'legacy-token' });
+  storage.set(key, JSON.stringify([original, other]));
+  storage.set('cortex.activeHost', other.url);
+  const reviewLink = '#/approval/ses_000000000001/perm_000000000001';
+  assert.equal(run('/' + reviewLink), original.token);
+  assert.equal(run('/?host=' + encodeURIComponent(other.url) + reviewLink), other.token);
+  run('/#token=new-token');
+  assert.equal(storage.get('cortex.activeHost'), here);
+  assert.deepEqual(JSON.parse(storage.get(key)), [other, { ...original, token: 'new-token' }]);
+});
+
+test('the browser adds a code pairing for a second host and probes both saved hosts', async () => {
+  const here = 'http://localhost:7717';
+  const other = 'http://127.0.0.1:7718';
+  const storage = new Map([['cortex.token', 'local-token']]);
+  const requests = [];
+  const timeouts = [];
+  let reloads = 0;
+  function element(tag, text) {
+    return {
+      tag, text, nodeType: 1, attributes: {}, children: [], handlers: {},
+      classList: { toggle() {} },
+      setAttribute(key, value) { this.attributes[key] = value; },
+      addEventListener(key, listener) { this.handlers[key] = listener; },
+      append(...children) { this.children.push(...children); },
+      replaceChildren(...children) { this.children = children; },
+    };
+  }
+  const source = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8')
+    .replaceAll("import('./push-settings.js')", 'loadPushSettings()');
+  async function page(hash = '#/hosts') {
+    const app = element('app');
+    const location = new URL(here + '/' + hash);
+    location.reload = () => { reloads++; };
+    await runInNewContext(source, {
+      window: {}, navigator: {}, location, URL, URLSearchParams, AbortController, addEventListener() {},
+      AbortSignal: { timeout(ms) { timeouts.push(ms); return AbortSignal.timeout(ms); } },
+      document: { getElementById: () => app, createElement: element, createTextNode: (text) => element('#text', text), documentElement: { dataset: {} } },
+      localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
+      history: { replaceState() {} },
+      matchMedia: () => ({ matches: true }),
+      loadPushSettings: async () => ({ pushSettings: () => null }),
+      fetch: async (path, options) => {
+        requests.push({ path, options });
+        const { pathname, origin } = new URL(path, here);
+        const remote = origin === other;
+        if (pathname === '/v1/events') return new Promise(() => {});
+        const replies = {
+          '/v1': { counts: { pending_permissions: remote ? 2 : 1 } },
+          '/v1/agents': { agents: [] }, '/v1/sessions': { sessions: [] }, '/v1/permissions': { permissions: [] },
+          '/v1/pair': { token: remote ? 'remote-token' : 'new-local-token' },
+        };
+        return Response.json(replies[pathname]);
+      },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    return app;
+  }
+  function find(node, predicate) {
+    if (!node) return;
+    if (predicate(node)) return node;
+    return node.children.map((child) => find(child, predicate)).find(Boolean);
+  }
+
+  const first = await page();
+  const form = find(first, (node) => node.tag === 'form');
+  find(form, (node) => node.tag === 'input' && node.attributes.type === 'url').value = other + '/#pair=abcd';
+  find(form, (node) => node.tag === 'input' && node.attributes.type === 'text').value = 'Remote lab';
+  await form.handlers.submit({ preventDefault() {} });
+  assert.deepEqual(JSON.parse(storage.get('cortex.hosts')), [
+    { name: 'localhost:7717', url: here, token: 'local-token' },
+    { name: 'Remote lab', url: other, token: 'remote-token' },
+  ]);
+  assert.equal(storage.get('cortex.activeHost'), other);
+  const claim = requests.find(({ path }) => path === other + '/v1/pair');
+  assert.equal(claim.options.headers.authorization, undefined);
+  assert.equal(claim.options.redirect, 'error');
+  assert.deepEqual(JSON.parse(claim.options.body), { code: 'abcd' });
+
+  timeouts.length = 0;
+  requests.length = 0;
+  const second = await page();
+  assert.deepEqual(timeouts, [3000, 3000, 3000]);
+  assert.equal(requests.find(({ path }) => path === '/v1').options.headers.authorization, 'Bearer local-token');
+  assert.equal(requests.find(({ path }) => path === other + '/v1').options.headers.authorization, 'Bearer remote-token');
+  assert.ok(find(second, (node) => node.textContent === 'Reachable · 1 pending approvals'));
+  assert.ok(find(second, (node) => node.textContent === 'Reachable · 2 pending approvals'));
+  find(second, (node) => node.tag === 'button' && node.children.some((child) => child.text === 'Switch')).handlers.click();
+  assert.equal(storage.get('cortex.activeHost'), here);
+  assert.equal(reloads, 2);
+
+  storage.set('cortex.activeHost', other);
+  await page('#pair=local-code');
+  assert.equal(storage.get('cortex.activeHost'), here);
+  assert.deepEqual(JSON.parse(storage.get('cortex.hosts')), [
+    { name: 'Remote lab', url: other, token: 'remote-token' },
+    { name: 'localhost:7717', url: here, token: 'new-local-token' },
+  ]);
+  const fragmentClaim = requests.find(({ path }) => path === '/v1/pair');
+  assert.equal(fragmentClaim.options.headers.authorization, undefined);
+  assert.deepEqual(JSON.parse(fragmentClaim.options.body), { code: 'local-code' });
+});

@@ -5,6 +5,10 @@ import Security
 struct Pairing: Equatable {
     var url: URL
     var token: String
+    var name: String? = nil
+
+    var id: String { url.absoluteString }
+    var label: String { name ?? url.host ?? id }
 
     /// Accepts what `cortex-host url` prints (http://host:7717/#token=...), or cortex://pair?url=...&token=...
     static func parse(_ text: String) -> Pairing? {
@@ -12,11 +16,14 @@ struct Pairing: Equatable {
         guard let comps = URLComponents(string: trimmed), let scheme = comps.scheme?.lowercased() else { return nil }
         if scheme == "cortex" {
             let items = comps.queryItems ?? []
-            guard let raw = items.first(where: { $0.name == "url" })?.value, let url = URL(string: raw),
+            guard let raw = items.first(where: { $0.name == "url" })?.value,
+                  let origin = URLComponents(string: raw), let url = origin.url,
+                  let transport = origin.scheme?.lowercased(), ["http", "https"].contains(transport),
+                  origin.host != nil, origin.user == nil, origin.password == nil,
                   let token = items.first(where: { $0.name == "token" })?.value, !token.isEmpty else { return nil }
             return Pairing(url: clean(url), token: token)
         }
-        guard scheme == "http" || scheme == "https", comps.host != nil else { return nil }
+        guard scheme == "http" || scheme == "https", comps.host != nil, comps.user == nil, comps.password == nil else { return nil }
         let fragment = comps.fragment ?? ""
         guard let range = fragment.range(of: "token=") else { return nil }
         let token = String(fragment[range.upperBound...]).split(separator: "&").first.map(String.init) ?? ""
@@ -57,39 +64,77 @@ enum PairingStore {
     private static let urlKey = "cortex.host.url"
     private static let service = "onl.cortex.app.host-token"
 
-    static func load() -> Pairing? {
-        guard let raw = UserDefaults.standard.string(forKey: urlKey), let url = URL(string: raw), let token = readToken(account: raw) else { return nil }
-        return Pairing(url: url, token: token)
+    private static let listKey = "cortex.hosts"
+    private struct Host: Codable {
+        let id: String
+        let name: String
     }
 
-    static func save(_ pairing: Pairing) {
-        clear()
-        let account = pairing.url.absoluteString
-        UserDefaults.standard.set(account, forKey: urlKey)
-        let add: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            kSecValueData as String: Data(pairing.token.utf8),
-        ]
-        SecItemAdd(add as CFDictionary, nil)
+    private static var hosts: [Host] {
+        get {
+            let defaults = UserDefaults.standard
+            if let data = defaults.data(forKey: listKey), let saved = try? JSONDecoder().decode([Host].self, from: data) {
+                return saved
+            }
+            // The old URL is already the Keychain account for this credential.
+            guard let id = defaults.string(forKey: urlKey), let url = URL(string: id) else { return [] }
+            let migrated = [Host(id: id, name: url.host ?? id)]
+            hosts = migrated
+            return migrated
+        }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: listKey) }
     }
 
-    static func clear() {
-        UserDefaults.standard.removeObject(forKey: urlKey)
-        let all: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
-        SecItemDelete(all as CFDictionary)
+    static func loadAll() -> [Pairing] {
+        hosts.compactMap { host in
+            guard let url = URL(string: host.id), let token = readToken(account: host.id) else { return nil }
+            return Pairing(url: url, token: token, name: host.name)
+        }
+    }
+
+    static func active(in pairings: [Pairing]) -> Pairing? {
+        pairings.first { $0.id == UserDefaults.standard.string(forKey: urlKey) } ?? pairings.first
+    }
+
+    static func activate(_ pairing: Pairing?) {
+        UserDefaults.standard.set(pairing?.id, forKey: urlKey)
+    }
+
+    static func save(_ pairing: Pairing) throws {
+        let query = tokenQuery(account: pairing.id)
+        let value = [kSecValueData as String: Data(pairing.token.utf8)]
+        var status = SecItemUpdate(query as CFDictionary, value as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = query
+            add[kSecValueData as String] = Data(pairing.token.utf8)
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            status = SecItemAdd(add as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else {
+            throw ApiFailure(code: "keychain_error", message: "Cortex could not save the host token.",
+                             fix: "Unlock this iPhone and try pairing again.", field: nil)
+        }
+        var saved = hosts
+        saved.removeAll { $0.id == pairing.id }
+        saved.append(Host(id: pairing.id, name: pairing.label))
+        hosts = saved
+        activate(pairing)
+    }
+
+    static func remove(_ pairing: Pairing) {
+        SecItemDelete(tokenQuery(account: pairing.id) as CFDictionary)
+        hosts = hosts.filter { $0.id != pairing.id }
+    }
+
+    private static func tokenQuery(account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service, kSecAttrAccount as String: account]
     }
 
     private static func readToken(account: String) -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
+        var query = tokenQuery(account: account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
         return String(decoding: data, as: UTF8.self)
@@ -128,7 +173,7 @@ struct HostClient {
     let base: URL
     let token: String
 
-    private final class ClaimRedirects: NSObject, URLSessionTaskDelegate {
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
             completionHandler(nil)
@@ -170,10 +215,11 @@ struct HostClient {
         return ApiFailure(code: "http_\(status)", message: "The host answered with status \(status).", fix: "Check the address. It should be the one `cortex-host url` prints.", field: nil)
     }
 
-    func send<T: Decodable>(_ method: String, _ path: String, query: [String: String] = [:], body: [String: Any]? = nil, as type: T.Type = T.self) async throws -> T {
-        let req = try request(method, path, query: query, body: body)
+    func send<T: Decodable>(_ method: String, _ path: String, query: [String: String] = [:], body: [String: Any]? = nil, timeout: TimeInterval? = nil, as type: T.Type = T.self) async throws -> T {
+        var req = try request(method, path, query: query, body: body)
+        if let timeout { req.timeoutInterval = timeout }
         let data: Data, response: URLResponse
-        do { (data, response) = try await Self.session.data(for: req, delegate: path == "/v1/pair" ? ClaimRedirects() : nil) }
+        do { (data, response) = try await Self.session.data(for: req, delegate: NoRedirects()) }
         catch let error as CancellationError { throw error }
         catch { throw ApiFailure.unreachable(error) }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -191,7 +237,7 @@ struct HostClient {
                 do {
                     var req = try request("GET", path, query: ["after": String(after)])
                     req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-                    let (bytes, response) = try await Self.session.bytes(for: req)
+                    let (bytes, response) = try await Self.session.bytes(for: req, delegate: NoRedirects())
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                     guard status == 200 else { throw Self.failure(status: status, data: Data()) }
                     var parser = SSEParser()

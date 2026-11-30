@@ -50,6 +50,7 @@ export class Hub extends EventEmitter {
     const recovery = [];
     for (const s of store.loadSessions()) {
       this.sessions.set(s.id, s);
+      if (s._peer_id) continue;
       this.checkpoints.register(s);
       const interruptedRace = s.race_id && !this.races.has(s.race_id);
       if (interruptedRace) {
@@ -82,11 +83,12 @@ export class Hub extends EventEmitter {
     const { native, allow_tools, checkpoint_workspace, worktree_identity, worktree_intent, worktree_kept_branch, ...pub } = s;
     if (s.race_id) delete pub.worktree;
     for (const k of Object.keys(pub)) if (k.startsWith('_')) delete pub[k];
-    pub.pending_permissions = this.pending(s.id).length;
+    pub.pending_permissions = s._peer_id ? s.pending_permissions : this.pending(s.id).length;
     return pub;
   }
-  list({ state, limit = 200 } = {}) {
+  list({ state, limit = 200, localOnly = false } = {}) {
     let all = [...this.sessions.values()];
+    if (localOnly) all = all.filter((s) => !s._peer_id);
     if (state) all = all.filter((s) => s.state === state);
     all.sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
     return all.slice(0, limit).map((s) => this.view(s));
@@ -361,7 +363,7 @@ export class Hub extends EventEmitter {
       throw new ApiError(409, 'worktree_busy', 'A turn or restore is still using the worktree.',
         'Wait for it to finish or interrupt the turn before removing the worktree.', 'worktree');
     }
-    if ([...this.sessions.values()].some((s) => s !== session && (s.state !== 'closed' || s._stopPending) && worktrees.inside(path, s.cwd)) ||
+    if ([...this.sessions.values()].some((s) => !s._peer_id && s !== session && (s.state !== 'closed' || s._stopPending) && worktrees.inside(path, s.cwd)) ||
         [...this.preparing].some((s) => worktrees.inside(path, s.cwd))) {
       throw new ApiError(409, 'worktree_in_use', 'Another session is using the worktree.',
         'Close the other session or keep the worktree.', 'worktree');
@@ -472,9 +474,9 @@ export class Hub extends EventEmitter {
     });
   }
 
-  decide(id, decision, note) {
+  decide(id, decision, note, sessionId) {
     const perm = this.permissions.get(id);
-    if (!perm) throw new ApiError(404, 'unknown_permission', `No approval request with id "${id}".`, 'Call permissions.list for the pending ids.', 'id');
+    if (!perm || (sessionId && perm.session_id !== sessionId)) throw new ApiError(404, 'unknown_permission', `No approval request with id "${id}".`, 'Call permissions.list for the pending ids.', 'id');
     if (perm.state !== 'pending') throw new ApiError(409, 'already_decided', `This request was already ${perm.state}.`, 'Call permissions.list for the ones still pending.');
     if (perm.decisions && !perm.decisions.includes(decision)) {
       throw new ApiError(400, 'bad_field', 'This approval request does not offer that decision.',

@@ -149,7 +149,7 @@ export class Profiles {
 
   #requireUnused(name) {
     if ([...this.#holds].some((names) => names.has(name))
-      || [...this.sessions.values()].some((session) => session.state !== 'closed' && session.profile === name)) {
+      || [...this.sessions.values()].some((session) => !session._peer_id && session.state !== 'closed' && session.profile === name)) {
       throw new ApiError(409, 'profile_in_use', 'A session is using this profile.',
         'Close sessions that use it and wait for any creation in progress, or choose another profile.', 'name');
     }

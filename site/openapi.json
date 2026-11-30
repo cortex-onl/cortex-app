@@ -337,6 +337,10 @@
          "branch": {
           "type": "string",
           "description": "New branch name for the worktree. Defaults to cortex/<session-id>."
+         },
+         "peer": {
+          "type": "string",
+          "description": "Create the session on this configured peer. The folder must exist there."
          }
         },
         "required": [
@@ -350,7 +354,7 @@
    },
    "get": {
     "operationId": "sessions.list",
-    "summary": "Sessions on this host, most recently active first.",
+    "summary": "Local sessions and last observed delegated sessions, most recently active first. Peer callers see local sessions.",
     "parameters": [
      {
       "name": "state",
@@ -1540,6 +1544,10 @@
          "note": {
           "type": "string",
           "description": "A denial note sent to Claude Code or the built-in model loop."
+         },
+         "session": {
+          "type": "string",
+          "description": "Require this approval to belong to the given session ID."
          }
         },
         "required": [
@@ -2239,6 +2247,222 @@
         "schema": {
          "$ref": "#/components/schemas/Error"
         }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/peers/{name}": {
+   "put": {
+    "operationId": "peers.add",
+    "summary": "Register or update a Cortex peer using its device token.",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "description": "The configured peer name.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "url": {
+          "type": "string",
+          "description": "HTTP or HTTPS origin of the peer."
+         },
+         "token": {
+          "type": "string",
+          "description": "The peer device token. Send it in the JSON body."
+         }
+        },
+        "required": [
+         "url",
+         "token"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "operationId": "peers.remove",
+    "summary": "Remove a configured peer.",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "description": "The configured peer name.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/peers": {
+   "get": {
+    "operationId": "peers.list",
+    "summary": "List peer names, URLs and last reach results.",
+    "parameters": [],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "read",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/peers/{name}/call": {
+   "post": {
+    "operationId": "peers.call",
+    "summary": "Forward a request-and-reply operation advertised by the peer. Also requires that operation’s scope.",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "description": "The configured peer name.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "x-cortex-scope": "control",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "op": {
+          "type": "string",
+          "description": "An operation ID from the peer’s OpenAPI document."
+         },
+         "input": {
+          "type": "object",
+          "description": "The peer operation’s input, including any path parameters."
+         }
+        },
+        "required": [
+         "op",
+         "input"
+        ]
        }
       }
      }

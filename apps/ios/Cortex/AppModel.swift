@@ -59,6 +59,8 @@ struct CheckpointRestoreConfirmation {
 @Observable
 final class AppModel {
     var pairing: Pairing?
+    var pairings: [Pairing] = []
+    var hostStatuses: [String: String] = [:]
     var info: HostInfo?
     var agents: [Agent] = []
     var sessions: [Session] = []
@@ -67,6 +69,8 @@ final class AppModel {
     var failure: ApiFailure?
     var path: [Route] = []
 
+    private var started = false
+    private var connection = UUID()
     private var feed: Task<Void, Never>?
     private var pendingRefresh: Task<Void, Never>?
 
@@ -80,7 +84,10 @@ final class AppModel {
     }
 
     func start() {
-        if pairing == nil { pairing = PairingStore.load() }
+        guard !started else { return }
+        started = true
+        pairings = PairingStore.loadAll()
+        pairing = PairingStore.active(in: pairings)
         #if DEBUG
         // For screenshots and UI checks in the simulator, where a link shows a confirm sheet:
         //   simctl launch <device> onl.cortex.app -cortexPair "<host link>" -cortexOpen "cortex://session/<id>"
@@ -93,31 +100,61 @@ final class AppModel {
     func pair(link: String) async throws {
         if let invite = PairingInvite(link) {
             let candidate = try await HostClient.claim(invite)
-            acceptPairing(candidate, info: nil)
+            try acceptPairing(candidate)
             return
         }
-        guard let candidate = Pairing.parse(link) else {
+        guard var candidate = Pairing.parse(link) else {
             throw ApiFailure(code: "bad_link", message: "That is not a host link.",
                              fix: "Paste the phone link from Devices or scan its QR code again.", field: nil)
         }
         let probe = HostClient(base: candidate.url, token: candidate.token)
         let info: HostInfo = try await probe.send("GET", "/v1")
-        acceptPairing(candidate, info: info)
+        candidate.name = info.machine
+        try acceptPairing(candidate)
     }
 
-    private func acceptPairing(_ candidate: Pairing, info: HostInfo?) {
-        unpair()
-        PairingStore.save(candidate)
-        pairing = candidate
-        self.info = info
+    private func acceptPairing(_ candidate: Pairing) throws {
+        try PairingStore.save(candidate)
+        pairings = PairingStore.loadAll()
+        select(candidate)
+    }
+
+    func select(_ candidate: Pairing?) {
+        connection = UUID()
+        feed?.cancel(); feed = nil
+        pendingRefresh?.cancel(); pendingRefresh = nil
+        PairingStore.activate(candidate)
+        pairing = candidate; info = nil; agents = []; sessions = []; permissions = []; online = false; path = []
         connect()
     }
 
     func unpair() {
-        feed?.cancel(); feed = nil
-        pendingRefresh?.cancel(); pendingRefresh = nil
-        PairingStore.clear()
-        pairing = nil; info = nil; agents = []; sessions = []; permissions = []; online = false; path = []
+        if let pairing { PairingStore.remove(pairing) }
+        pairings = PairingStore.loadAll()
+        select(pairings.first)
+    }
+
+    func checkHosts() async {
+        let saved = pairings
+        await withTaskGroup(of: (String, String).self) { group in
+            for host in saved {
+                group.addTask {
+                    let client = HostClient(base: host.url, token: host.token)
+                    do {
+                        let info: HostInfo = try await client.send("GET", "/v1", timeout: 3)
+                        let status = info.counts.map { "Reachable · \($0.pendingPermissions) pending approvals" } ?? "Approvals unavailable"
+                        return (host.id, status)
+                    } catch let error as ApiFailure where error.code != "host_unreachable" {
+                        return (host.id, "Approvals unavailable")
+                    } catch {
+                        return (host.id, "Unreachable")
+                    }
+                }
+            }
+            for await (id, status) in group {
+                if !Task.isCancelled && pairings == saved { hostStatuses[id] = status }
+            }
+        }
     }
 
     /// One long-lived stream of everything that happens on the host. Reconnects by itself.
@@ -129,7 +166,7 @@ final class AppModel {
             while !Task.isCancelled {
                 do {
                     for try await item in client.events(path: "/v1/events", after: 0) {
-                        guard let self else { return }
+                        guard let self, !Task.isCancelled else { return }
                         self.online = true
                         delay = 1
                         switch item {
@@ -161,21 +198,24 @@ final class AppModel {
 
     func refresh() async {
         guard let client else { return }
+        let source = connection
         do {
             async let info: HostInfo = client.send("GET", "/v1")
             async let list: SessionList = client.send("GET", "/v1/sessions")
             async let perms: PermissionList = client.send("GET", "/v1/permissions")
             let (i, l, p) = try await (info, list, perms)
+            guard source == connection, !Task.isCancelled else { return }
             self.info = i; self.sessions = l.sessions; self.permissions = p.permissions
             self.online = true
         } catch let error as ApiFailure {
-            if error.code == "unauthorized" { failure = error; unpair() }
+            if source == connection && !Task.isCancelled && error.code == "unauthorized" { failure = error; unpair() }
         } catch {}
     }
 
     func loadAgents() async {
         guard let client else { return }
-        if let list: AgentList = try? await client.send("GET", "/v1/agents") { agents = list.agents }
+        let source = connection
+        if let list: AgentList = try? await client.send("GET", "/v1/agents"), source == connection && !Task.isCancelled { agents = list.agents }
     }
 
     func session(_ id: String) -> Session? { sessions.first { $0.id == id } }
@@ -184,13 +224,17 @@ final class AppModel {
     @discardableResult
     func attempt<T>(_ work: (HostClient) async throws -> T) async -> T? {
         guard let client else { return nil }
+        let source = connection
         do {
             let value = try await work(client)
+            guard source == connection, !Task.isCancelled else { return nil }
             failure = nil
             return value
-        } catch let error as ApiFailure { failure = error }
-        catch is CancellationError {}
-        catch { failure = ApiFailure.unreachable(error) }
+        } catch let error as ApiFailure {
+            if source == connection && !Task.isCancelled { failure = error }
+        } catch is CancellationError {} catch {
+            if source == connection && !Task.isCancelled { failure = ApiFailure.unreachable(error) }
+        }
         return nil
     }
 
@@ -211,6 +255,7 @@ final class AppModel {
     }
 
     func close(_ id: String, remove: Bool, force: Bool) async -> Bool {
+        let source = connection
         var query: [String: String] = [:]
         if remove { query["worktree"] = "remove" }
         if force { query["force"] = "true" }
@@ -218,10 +263,11 @@ final class AppModel {
             try await $0.send("DELETE", "/v1/sessions/\(id)", query: query)
         }
         await refresh()
-        return result != nil
+        return source == connection && result != nil
     }
 
     func create(racers: [(agent: String, profile: String)], cwd: String, prompt: String, mode: String, model: String?, worktree: Bool) async {
+        let source = connection
         if racers.count > 1 {
             let agents = racers.map { racer -> Any in
                 if racer.profile.isEmpty { return racer.agent }
@@ -229,7 +275,7 @@ final class AppModel {
             }
             let race: Race? = await attempt { try await $0.send("POST", "/v1/races", body: ["prompt": prompt, "cwd": cwd, "agents": agents, "mode": mode]) }
             await refresh()
-            if let race { path = [.race(race.id)] }
+            if let race, source == connection { path = [.race(race.id)] }
         } else if let racer = racers.first {
             var body: [String: Any] = ["agent": racer.agent, "cwd": cwd, "prompt": prompt, "mode": mode]
             body["worktree"] = worktree
@@ -237,7 +283,7 @@ final class AppModel {
             if !racer.profile.isEmpty { body["profile"] = racer.profile }
             let made: Session? = await attempt { try await $0.send("POST", "/v1/sessions", body: body) }
             await refresh()
-            if let made { path = [.session(made.id)] }
+            if let made, source == connection { path = [.session(made.id)] }
         }
     }
 }

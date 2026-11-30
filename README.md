@@ -201,19 +201,30 @@ The default scopes let the device view sessions and answer approvals. <!-- claim
 
 ## Memory proposals
 
-On a finished session in the browser or iPhone app, choose **Propose to memory** to see the candidates and summary. <!-- claim:C220 -->
+On the browser or iPhone app connected to the host running a finished session, choose **Propose to memory** to see the candidates and summary. <!-- claim:C220 -->
 The host runs Cortex OS only when someone calls a memory operation. <!-- claim:C221 -->
 `memory.propose` writes a transcript to `<host home>/memory-out/<session-id>.jsonl` inside the account home folder and passes it to the local Cortex OS CLI to queue proposals. <!-- claim:C221 -->
 Nothing is stored as memory without the person's review in Cortex OS. <!-- claim:C221 -->
 On the host, use `cortex-os review` to review and promote proposals. <!-- claim:C220 -->
 `memory.status` reports whether the CLI is on the host's PATH and its version when available. <!-- claim:C222 -->
 
+## Several machines
+
+Open **Hosts** in the browser to paste a browser pairing link or switch between saved hosts. <!-- claim:C184 --> The list checks `GET /v1` on each host with a three-second timeout and shows its pending approvals when available. <!-- claim:C184 --> For cross-origin use, set `browser_origins` in each host’s `config.json` to an array of the other exact HTTP or HTTPS origins it should work with and restart the hosts. <!-- claim:C185 --> Each host still checks its allowed Host names and requires a token for authenticated calls. <!-- claim:C185 --> Manage Web Push from the paired host’s own page. <!-- claim:C184 -->
+
+On iPhone, scan another host’s QR or choose **Add host** in the host menu to paste its link. <!-- claim:C186 --> Choose the active host in the same menu. <!-- claim:C186 --> The app keeps one Keychain item per host URL. <!-- claim:C186 -->
+
+To link two hosts, ask the remote host’s owner to issue a device pairing with the narrowest scopes needed. <!-- claim:C187 --> Grant `read` and `control` for starting and following delegated sessions, and add `approve` only if this host should answer requests there. <!-- claim:C187 --> Claim the invitation with `devices.claim`, then give the returned token and the remote origin to `peers.add` on the calling host. <!-- claim:C187 --> Revoke the device on the remote host to invalidate its token. <!-- claim:C188 -->
+
+Use `sessions.create` with `peer` set to the name from `peers.list` and `cwd` set to a folder on that peer. <!-- claim:C189 --> The calling host lists the last observed session with its peer name and forwards requests for the session, including prompts, waits, events and approval decisions. <!-- claim:C189 --> For other request-and-reply operations, `peers.call` requires `control` and the scope of the advertised operation. <!-- claim:C190 --> It refuses peer, device and terminal operations and returns the remote operation’s status and body. <!-- claim:C190 -->
+
 ## What the host does with your data
 
-- The claim call `POST /v1/pair` accepts a one-time code in the JSON body. <!-- claim:C25 --> The other `/v1` calls require a token. <!-- claim:C25 --> The owner token file is mode 0600 and the host stores only SHA-256 hashes of device tokens. <!-- claim:C25 -->
+- The claim call `POST /v1/pair` accepts a one-time code in the JSON body. <!-- claim:C25 --> All other `/v1` operations require a token. <!-- claim:C25 --> The owner token file is mode 0600 and the host stores only SHA-256 hashes of tokens it issues to paired devices. <!-- claim:C25 -->
 - The host refuses requests with a Host header outside its supported names. <!-- claim:C37 -->
 - The host has no telemetry, analytics or update check. <!-- claim:C26 --> The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. <!-- claim:C26 --> In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected server. <!-- claim:C26 -->
 - When an approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription. <!-- claim:C170 -->
+- A Cortex host contacts other Cortex hosts through peer operations only after a person adds a peer. <!-- claim:C191 --> The calling host stores the remote device token in `peers.json` with mode 0600 and sends it to the configured peer. <!-- claim:C187 -->
 - Agent programs handle their own login. <!-- claim:C27 --> Cortex does not read, store or forward the login or start a sign-in. <!-- claim:C27 --> It starts the program with the host environment, plus any configured overrides. <!-- claim:C27 --> The program may send work to its vendor under your account. <!-- claim:C27 -->
 - For a model server you add, `api_key_env` names an environment variable the host reads and sends as a Bearer header to that server’s configured endpoints. <!-- claim:C28 --> The host does not write the header to session files. <!-- claim:C28 -->
 - By default, sessions are plain text files under `~/.cortex/host/sessions`, including `session.json` and `events.jsonl`. <!-- claim:C29 --> `CORTEX_HOST_HOME` changes the host folder. <!-- claim:C29 -->

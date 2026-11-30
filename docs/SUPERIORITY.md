@@ -1,6 +1,6 @@
 # Scorecard against T3 Code
 
-The bar for this project is to be better than T3 Code. This page scores that bar row by row, and it is not met yet. Cortex is ahead on 10 rows, level on 10 and behind on 11.
+The bar for this project is to be better than T3 Code. This page scores that bar row by row, and it is not met yet. Cortex is ahead on 10 rows, level on 11 and behind on 10.
 
 Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 Code rows come from T3 Code's own README and user docs as read that day (file named in each row); where we did not read a primary source the row says "not assessed" instead of guessing.
 
@@ -10,7 +10,7 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 |---|---|---|---|---|
 | 1 | Local models | Uses a built-in tool loop with Ollama, LM Studio or a configured OpenAI-compatible endpoint. A configured server can require an API key. | FAQ: "Does T3 Code support local models? No." (`docs/user/faq.md`) | Test "a local model reads a file through the built-in tools, with no account anywhere"; `docs/shots/ios-race.png` shows a real Ollama run |
 | 2 | Safe default | New sessions start in `ask`. The built-in model loop asks about edits and commands unless a tool was allowed for the session. Claude Code and ACP ask about actions they would prompt for. Cortex relays supported Codex app-server approvals with complete previews. | New threads default to Full access (`docs/user/permission-modes.md`) | `mode` default in `packages/host/src/ops.js`; test "in ask mode an edit waits for the person" |
-| 3 | Telemetry | None. No analytics, no update check | On by default, with an opt-out variable (`docs/user/telemetry.md`) | `rg -n -F "fetch(" packages/host/src` shows model server discovery and completions, the CLI and MCP client talking to the host, and opt-in Web Push delivery. |
+| 3 | Telemetry | None. No analytics, no update check | On by default, with an opt-out variable (`docs/user/telemetry.md`) | `rg -n -F "fetch(" packages/host/src` shows model server discovery and completions, the CLI and MCP client talking to the host, opt-in Web Push delivery and requests to configured peers. |
 | 4 | One surface for people and agents | Routes, the host’s `/llms.txt`, OpenAPI and MCP tools use one operations list. MCP and `cortex-host call` expose request-and-reply operations. Live event feeds use HTTP. | Outside agents can connect over MCP (`docs/user/outside-agents.md`). An agent guide and OpenAPI document: not assessed | Test "llms.txt, openapi.json and MCP are generated from the one operations list" |
 | 5 | Refusals an agent can act on | API refusals carry `code`, `message` and `fix`, with `field` for field errors. | Not assessed | Test "every refusal names the field and says how to fix it" |
 | 6 | Race | Same task to several agents at once, a local model included, compared side by side | Not found in the docs we read | Test "a race gives the same task to several agents"; `docs/shots/web-desktop-race.png` |
@@ -33,6 +33,7 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 | 18 | Pairing | QR pairing with a reachable LAN address and scoped device tokens. T3 Code also lists optional device approval. Cortex checks the invitation, scopes and revocation in `node --test packages/host/test/pair.test.js`. |
 | 26 | Several accounts per provider | T3 Code supports this for Claude. Cortex has named configuration folders for Claude Code and Codex. Check “Claude and both Codex transports launch with the selected folder and keep unrelated configured env” in `packages/host/test/profiles.test.js`. |
 | 23 | Worktree per session | T3 Code lets each thread have its own. Cortex sessions can create a worktree from HEAD outside the repository’s checkouts and Git metadata. Edits and full races use separate worktrees on the same conditions. Check `session worktrees isolate agent edits and preserve the checkout`. |
+| 27 | Work across machines | The clients can switch among saved hosts. Cortex delegates sessions to a named peer with a scoped device token. Check `node --test packages/host/test/peers.test.js` for browser pairing, delegation, revocation and scope enforcement. T3 Code offers linked machines and delegated tasks. |
 
 ## Behind today
 
@@ -46,7 +47,6 @@ Scored 2026-11-29. Cortex rows name a check you can run in this repository. T3 C
 | 22 | Terminal | None | Terminals in the app | A terminal operation with its own approval scope |
 | 24 | Codex approvals | The app server starts read-only in ask. Cortex offers one-time approval for reviewable in-folder patches. Edits uses Codex’s workspace sandbox and declines explicit patch approvals. Supported command approvals require a complete preview in either mode. Trusted commands may run without asking. Full runs unrestricted. The exec JSON fallback uses its sandbox without Cortex approval prompts. | Supervised mode asks | See the Codex app-server fixture tests listed in claim C4. |
 | 25 | Built-in providers we have not run | ACP adapters for Grok Build, Cursor Agent and Gemini CLI. The replay contains no turns from these or the 13 registry adapters. | Lists more providers, among them Antigravity, Kiro, Pi, Muse Code | Run each to a completed turn and record it here |
-| 27 | Work across machines | One host per client pairing | Linked machines and delegated tasks | Several pairings in the clients; host-to-host calls |
 | 28 | Install path | Source checkout only | Public releases every few days | A public repository and a package, both the owner's decision |
 | 29 | People using it | None yet | 83,710 stars on its repository | Ship, then earn it |
 

@@ -264,9 +264,9 @@ export class Plans {
     }
   }
 
-  #planSessions() {
+  #planSessions(sessions = this.hub.sessions) {
     const plans = new Map();
-    for (const session of this.hub.sessions.values()) {
+    for (const session of sessions.values()) {
       const { plan, step } = session.parent || {};
       if (!plan) continue;
       if (!plans.has(plan)) plans.set(plan, new Map());
@@ -275,8 +275,11 @@ export class Plans {
     return plans;
   }
 
-  graph(id) {
-    const links = this.#planSessions();
+  graph(id, { localOnly = false } = {}) {
+    const sessions = localOnly
+      ? new Map([...this.hub.sessions].filter(([, session]) => !session._peer_id))
+      : this.hub.sessions;
+    const links = this.#planSessions(sessions);
     const plans = id === undefined ? this.#plans.values() : [this.get(id, 'plan')];
     const chosen = new Set();
     const edges = [];
@@ -294,13 +297,13 @@ export class Plans {
     }
     // The graph includes spawn descendants of the recorded plan sessions, or all sessions.
     const children = new Map();
-    for (const session of this.hub.sessions.values()) {
+    for (const session of sessions.values()) {
       const parentId = session.parent?.session;
-      if (!this.hub.sessions.has(parentId)) continue;
+      if (!sessions.has(parentId)) continue;
       if (!children.has(parentId)) children.set(parentId, []);
       children.get(parentId).push(session.id);
     }
-    if (id === undefined) for (const sessionId of this.hub.sessions.keys()) chosen.add(sessionId);
+    if (id === undefined) for (const sessionId of sessions.keys()) chosen.add(sessionId);
     for (const parentId of chosen) {
       for (const childId of children.get(parentId) || []) {
         chosen.add(childId);

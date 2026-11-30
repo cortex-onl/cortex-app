@@ -4,10 +4,15 @@ import SwiftUI
 
 struct PairView: View {
     @Environment(AppModel.self) private var model
+    private let onPaired: () -> Void
     @State private var link = ""
     @State private var working = false
     @State private var problem: ApiFailure?
     @FocusState private var focused: Bool
+
+    init(onPaired: @escaping () -> Void = {}) {
+        self.onPaired = onPaired
+    }
 
     var body: some View {
         ScrollView {
@@ -60,7 +65,7 @@ struct PairView: View {
     private func connect() {
         working = true; problem = nil
         Task {
-            do { try await model.pair(link: link); model.failure = nil }
+            do { try await model.pair(link: link); model.failure = nil; onPaired() }
             catch let error as ApiFailure { problem = error }
             catch { problem = ApiFailure.unreachable(error) }
             working = false
@@ -72,6 +77,7 @@ struct PairView: View {
 
 struct HomeView: View {
     @Environment(AppModel.self) private var model
+    @State private var addingHost = false
 
     var body: some View {
         ScrollView {
@@ -103,7 +109,9 @@ struct HomeView: View {
             .padding(.bottom, Theme.Space.lg)
         }
         .background(Theme.Palette.bg)
-        .refreshable { await model.refresh() }
+        .refreshable { await model.refresh(); await model.checkHosts() }
+        .task(id: model.pairings) { await model.checkHosts() }
+        .sheet(isPresented: $addingHost) { PairView(onPaired: { addingHost = false }) }
         .navigationTitle("Cortex")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -118,6 +126,14 @@ struct HomeView: View {
             ToolbarItem(placement: .topBarLeading) {
                 Menu {
                     Button("Plans") { model.path.append(.plans) }
+                    ForEach(model.pairings, id: \.id) { host in
+                        Button { model.select(host) } label: {
+                            let status = model.hostStatuses[host.id] ?? "Checking…"
+                            Label("\(host.label) · \(status)", systemImage: host.id == model.pairing?.id ? "checkmark" : "desktopcomputer")
+                        }
+                        .disabled(host.id == model.pairing?.id)
+                    }
+                    Button("Add host") { addingHost = true }
                     Button("Disconnect from this host", role: .destructive) { model.unpair() }
                 } label: {
                     Image(systemName: "ellipsis.circle").frame(minWidth: Theme.HitTarget.touch, minHeight: Theme.HitTarget.touch)
@@ -143,7 +159,7 @@ struct SessionRow: View {
             HStack(alignment: .top, spacing: Theme.Space.sm) {
                 StateDot(mark: session.mark).padding(.top, 7)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(session.title ?? "Session").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.Palette.ink).lineLimit(1)
+                    Text([session.title ?? "Session", session.peer].compactMap { $0 }.joined(separator: " · ")).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.Palette.ink).lineLimit(1)
                     Text(session.summaryLine).font(.footnote).foregroundStyle(Theme.Palette.inkMuted).lineLimit(1)
                     if let last = session.lastMessage, !last.isEmpty {
                         Text(last).font(.footnote).foregroundStyle(Theme.Palette.inkMuted).lineLimit(1)
@@ -201,7 +217,7 @@ struct SessionView: View {
                             Text(session?.state == "waiting" ? "Waiting for your answer" : "Working").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
                         }
                     }
-                    if let session, !session.isBusy, !timeline.busy, session.lastTurn != nil || session.state == "closed" {
+                    if let session, session.peer == nil, !session.isBusy, !timeline.busy, session.lastTurn != nil || session.state == "closed" {
                         memoryActions
                     }
                     Color.clear.frame(height: 1).id(bottom)

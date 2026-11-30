@@ -2,9 +2,12 @@
 import { createServer } from 'node:http';
 import { readFileSync, existsSync, mkdirSync, chmodSync, writeFileSync } from 'node:fs';
 import { join, extname, normalize } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { randomBytes } from 'node:crypto';
 import { Store } from './store.js';
 import { Hub } from './hub.js';
+import { Peers, PeerReply, forbidden, httpOrigin } from './peers.js';
+import { DelegatedSessions } from './delegated.js';
 import { Devices, requireScope } from './devices.js';
 import { createPush } from './push.js';
 import { buildAdapters, detectAgents } from './agents/index.js';
@@ -36,6 +39,10 @@ function loadConfig(home) { try { return JSON.parse(readFileSync(join(home, 'con
 export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts = [] } = {}) {
   const config = loadConfig(home);
   const token = loadToken(home);
+  const origins = new Set(Array.isArray(config.browser_origins) ? config.browser_origins.map(httpOrigin).filter(Boolean) : []);
+  const webSecurity = origins.size ? {
+    ...SECURITY, 'content-security-policy': SECURITY['content-security-policy'].replace("connect-src 'self';", `connect-src 'self' ${[...origins].join(' ')};`),
+  } : SECURITY;
   const streams = new Map();
   const devices = new Devices(home, token, (id) => {
     for (const response of streams.get(id) || []) response.end();
@@ -46,7 +53,9 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
   detectAgents(adapters, config).catch(() => {}); // warm, so the first screen does not wait on CLI probes
   const hub = new Hub({ store, adapters, config });
   const push = createPush({ home, config: config.push, hub, deviceActive: (id) => devices.active(id) });
-  const run = bindOps({ hub, adapters, config, push, devices });
+  const peers = new Peers(home, OPS);
+  const delegated = new DelegatedSessions(hub, peers);
+  const run = bindOps({ hub, adapters, config, push, devices, peers, delegated });
   const routes = OPS.map((op) => ({ op, re: new RegExp(`^${op.path.replace(/\{(\w+)\}/g, '(?<$1>[^/]+)')}$`) }));
   // The names this host answers to. Anything else is refused, which stops DNS rebinding from a web page.
   const allowed = () => {
@@ -106,6 +115,27 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
     });
   }
 
+  function trackStream(res, deviceId) {
+    if (!streams.has(deviceId)) streams.set(deviceId, new Set());
+    streams.get(deviceId).add(res);
+    res.once('close', () => {
+      const active = streams.get(deviceId);
+      active?.delete(res);
+      if (!active?.size) streams.delete(deviceId);
+    });
+  }
+
+  async function sendPeer(res, reply, deviceId) {
+    const live = !Buffer.isBuffer(reply.body);
+    if (live) trackStream(res, deviceId);
+    res.writeHead(reply.status, {
+      ...SECURITY, 'content-type': reply.contentType, 'cache-control': 'no-store',
+      ...(live ? { 'x-accel-buffering': 'no' } : {}),
+    });
+    if (live) await pipeline(reply.body, res).catch(() => {});
+    else res.end(reply.body);
+  }
+
   function stream(res, sessionId, after, deviceId) {
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', 'x-accel-buffering': 'no', ...SECURITY });
     const send = (ev) => {
@@ -120,16 +150,10 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
     const onEvent = (ev) => { if (sessionId ? ev.session_id === sessionId : !ev.ephemeral) send(ev); };
     hub.on('event', onEvent);
     const beat = setInterval(() => res.write(': keep-alive\n\n'), 15000);
-    if (deviceId) {
-      if (!streams.has(deviceId)) streams.set(deviceId, new Set());
-      streams.get(deviceId).add(res);
-    }
+    if (deviceId) trackStream(res, deviceId);
     res.on('close', () => {
       clearInterval(beat);
       hub.off('event', onEvent);
-      const active = streams.get(deviceId);
-      active?.delete(res);
-      if (active?.size === 0) streams.delete(deviceId);
     });
   }
 
@@ -137,7 +161,7 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
     const rel = pathname === '/' ? 'index.html' : normalize(pathname).replace(/^[/\\]+/, '');
     const content = readWebAsset(rel);
     if (content === null) return false;
-    res.writeHead(200, { 'content-type': TYPES[extname(rel)] || 'application/octet-stream', 'cache-control': 'no-cache', ...SECURITY });
+    res.writeHead(200, { 'content-type': TYPES[extname(rel)] || 'application/octet-stream', 'cache-control': 'no-cache', ...webSecurity });
     res.end(content);
     return true;
   }
@@ -157,6 +181,17 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
       if (!pathname.startsWith('/v1')) {
         if (req.method === 'GET' && serveStatic(res, pathname)) return;
         throw new ApiError(404, 'not_found', `Nothing is served at ${pathname}.`, 'The API is under /v1. Read /llms.txt for the list of operations.');
+      }
+      if (origins.size) res.setHeader('vary', 'Origin');
+      if (origins.has(req.headers.origin)) {
+        res.setHeader('access-control-allow-origin', req.headers.origin);
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, {
+            'access-control-allow-methods': 'GET, POST, PUT, DELETE',
+            'access-control-allow-headers': 'Authorization, Content-Type, Last-Event-ID',
+          });
+          return res.end();
+        }
       }
       let match = null, pathOk = false;
       for (const r of routes) { const m = r.re.exec(pathname); if (!m) continue; pathOk = true; if (r.op.method === req.method) { match = { op: r.op, params: m.groups || {} }; break; } }
@@ -182,26 +217,40 @@ export function createHost({ home, port = 7717, listen = '127.0.0.1', allowHosts
       if (needsToken) requireToken(identity);
       // Pairing codes belong in the body so they do not enter request URLs.
       const raw = byCode ? body : { ...Object.fromEntries(url.searchParams), ...body, ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, decodeURIComponent(v)])) };
+      if (op.name === 'peers.add') raw.token = Object.hasOwn(body, 'token') ? body.token : undefined;
       let input;
       if (byCode) devices.checkClaimRate();
       try { input = validate(op.input, raw, op.name); }
       catch (err) { if (byCode) devices.recordClaimFailure(); throw err; }
       devices.seen(identity);
       const wantsStream = op.stream && (op.streamOnly || String(req.headers.accept || '').includes('text/event-stream'));
-      if (wantsStream) {
-        if (input.id) hub.must(input.id);
-        return stream(res, input.id || null, Number(req.headers['last-event-id'] || input.after || 0), identity.id);
+      const fromPeer = req.headers['x-cortex-peer-call'] === '1';
+      if (fromPeer && (/^(peers|devices|terminals)\./.test(op.name) || op.name === 'events.feed')) throw forbidden();
+      const context = { identity, fromPeer };
+      const pointer = op.name.startsWith('sessions.') && input.id ? delegated.pointer(input.id) : null;
+      if (pointer || op.name.startsWith('peers.') || input.peer || (op.name === 'permissions.decide' && input.id.includes(':'))) {
+        const abort = new AbortController();
+        res.once('close', () => abort.abort());
+        context.signal = abort.signal;
+        context.recheck = () => requireToken(identity);
       }
-      const context = { identity };
       if (op.name === 'devices.pair') {
         // Origin can indicate HTTPS behind a proxy. The authority must match the checked Host.
         const httpsBase = new URL(`https://${host}`).origin;
         context.base = req.headers.origin === httpsBase ? httpsBase : new URL(base).origin;
       }
-      const result = await run[op.name](input, context);
+      if (wantsStream && !pointer) {
+        if (input.id) hub.must(input.id);
+        return stream(res, input.id || null, Number(req.headers['last-event-id'] || input.after || 0), identity.id);
+      }
+      if (pointer && wantsStream && req.headers['last-event-id'] !== undefined) input.after = Number(req.headers['last-event-id']) || 0;
+      const result = pointer
+        ? await delegated.call(pointer, op.name, input, context, { stream: wantsStream })
+        : await run[op.name](input, context);
       if (needsToken && req.method === 'GET') requireToken(identity);
+      if (result instanceof PeerReply) return sendPeer(res, result, identity.id);
       json(res, 200, result);
-    } catch (err) { fail(res, err); }
+    } catch (err) { if (!res.destroyed) fail(res, err); }
   });
   server.on('close', () => { push.close(); hub.shutdown(); });
   return { server, hub, token, config, adapters, port, listen, home };

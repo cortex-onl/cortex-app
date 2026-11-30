@@ -32,7 +32,7 @@ export async function callOp(name, input = {}, { base = baseUrl(), token } = {})
   let res;
   const headers = { 'content-type': 'application/json' };
   if (!isPairingClaim(op)) headers.authorization = `Bearer ${token === undefined ? readToken() : token}`;
-  const redirect = op.name.startsWith('devices.') ? 'error' : undefined;
+  const redirect = /^(devices|peers)\./.test(op.name) ? 'error' : undefined;
   try {
     if (op.name === 'devices.pair') headers.origin = new URL(base).origin;
     res = await fetch(url, { method: op.method, headers, body, redirect });

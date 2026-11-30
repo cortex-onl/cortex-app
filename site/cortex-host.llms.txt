@@ -8,7 +8,7 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 
 - Base URL: `http://127.0.0.1:7717` (the person may give you another).
 - Send `Authorization: Bearer <token>` for `/v1` calls. For `devices.claim`, omit that header and send the pairing code in a JSON body. The owner token, printed by `cortex-host token`, grants every scope. Device tokens grant the scopes returned at claim.
-- API refusals are JSON with error.code, error.message and error.fix. A field error can also name the field. POST bodies over 2 MB get a 413 refusal.
+- API refusals are JSON with error.code, error.message and error.fix. A field error can also name the field. JSON request bodies over 2 MB get a 413 refusal.
 - On the host machine use `cortex-host call <operation> --field value` or MCP via `cortex-host mcp` for request-and-reply operations. Live event feeds are HTTP only.
 
 ## The loop
@@ -73,6 +73,7 @@ Required scope: `control`.
 - `title` (string, optional): A short name for the session.
 - `worktree` (boolean, optional, default false): Create a worktree from HEAD when the host worktree directory is outside the repository’s checkouts and Git metadata.
 - `branch` (string, optional): New branch name for the worktree. Defaults to cortex/<session-id>.
+- `peer` (string, optional): Create the session on this configured peer. The folder must exist there.
 
 ### folders.inspect
 
@@ -82,7 +83,7 @@ Required scope: `read`.
 
 ### sessions.list
 
-`GET /v1/sessions` Sessions on this host, most recently active first.
+`GET /v1/sessions` Local sessions and last observed delegated sessions, most recently active first. Peer callers see local sessions.
 Required scope: `read`.
 - `state` (string, optional, one of idle | running | waiting | closed): Only sessions in this state. waiting means an approval is pending.
 - `limit` (integer, optional, default 200): How many to return.
@@ -219,6 +220,7 @@ Required scope: `approve`.
 - `id` (string, required, in the path): The approval request id.
 - `decision` (string, required, one of allow | allow_session | deny): Use a choice from the pending request’s decisions when present. For Codex, allow_session sends Codex a session decision when offered. For other agents, allow_session allows the tool for the rest of the session. Allow approves this once. Deny refuses.
 - `note` (string, optional): A denial note sent to Claude Code or the built-in model loop.
+- `session` (string, optional): Require this approval to belong to the given session ID.
 
 ### races.create
 
@@ -307,6 +309,33 @@ Required scope: `read`.
 Required scope: `control`.
 - `id` (string, required, in the path): The session id.
 
+### peers.add
+
+`PUT /v1/peers/{name}` Register or update a Cortex peer using its device token.
+Required scope: `admin`.
+- `name` (string, required, in the path): The configured peer name.
+- `url` (string, required): HTTP or HTTPS origin of the peer.
+- `token` (string, required): The peer device token. Send it in the JSON body.
+
+### peers.list
+
+`GET /v1/peers` List peer names, URLs and last reach results.
+Required scope: `read`.
+
+### peers.remove
+
+`DELETE /v1/peers/{name}` Remove a configured peer.
+Required scope: `admin`.
+- `name` (string, required, in the path): The configured peer name.
+
+### peers.call
+
+`POST /v1/peers/{name}/call` Forward a request-and-reply operation advertised by the peer. Also requires that operation’s scope.
+Required scope: `control`.
+- `name` (string, required, in the path): The configured peer name.
+- `op` (string, required): An operation ID from the peer’s OpenAPI document.
+- `input` (object, required): The peer operation’s input, including any path parameters.
+
 ### events.feed
 
 `GET /v1/events` An HTTP-only live stream (text/event-stream) of new stored events across sessions.
@@ -326,11 +355,13 @@ Stored events have `seq`, `ts`, `type` and `data`. The session event stream can 
 
 ## Where the data is
 
-The owner token file is mode 0600. The host stores only SHA-256 hashes of device tokens in `devices.json`, also mode 0600.
+The owner token file is mode 0600. The host stores only SHA-256 hashes of tokens it issues to paired devices in `devices.json`, also mode 0600.
 
 By default, sessions are plain text files under `~/.cortex/host/sessions/<id>/`, including `session.json` and `events.jsonl`. `CORTEX_HOST_HOME` changes the host folder.
 
 The host has no telemetry, analytics or update check. The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected model server.
+
+Peer operations contact other Cortex hosts only after a person adds a peer. The calling host stores the peer device token in mode 0600 `peers.json` and sends it to the configured peer. Pair with the narrowest required scopes.
 
 When an approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription.
 
