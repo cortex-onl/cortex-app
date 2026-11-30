@@ -4,7 +4,7 @@
 import { closeSync, constants, fstatSync, openSync, readSync, readFileSync, writeFileSync, readdirSync, statSync, lstatSync, realpathSync, mkdirSync } from 'node:fs';
 import { resolve, relative, isAbsolute, dirname, basename, join, sep } from 'node:path';
 import { spawn } from 'node:child_process';
-import { clip } from '../util.js';
+import { APPROVAL_INPUT_LIMIT, clip } from '../util.js';
 
 export const LOCAL_PROVIDERS = [
   { id: 'ollama', label: 'Ollama (local model)', base_url: 'http://127.0.0.1:11434/v1', list: 'http://127.0.0.1:11434/api/tags', hint: 'Start Ollama and pull a model, for example `ollama pull qwen3-coder`.' },
@@ -22,7 +22,7 @@ const TOOLS = [
 const KIND = { read_file: 'read', list_dir: 'read', search: 'read', write_file: 'edit', run_command: 'execute' };
 
 // Leave room under the hub's 8,000-character limit, including JSON escaping and the path.
-export const APPROVAL_INPUT_LIMIT = 8000;
+export { APPROVAL_INPUT_LIMIT } from '../util.js';
 const PREVIEW_BYTES = 6000;
 const PREVIEW_LINES = 120;
 const TOO_LARGE = 'This change is too large to preview.';

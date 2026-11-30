@@ -47,7 +47,7 @@
   "/v1/agents": {
    "get": {
     "operationId": "agents.list",
-    "summary": "Known adapters and model lists. A CLI must pass its version check to be available. A turn can still fail if it is signed out or the account cannot run it. Unavailable registry entries are omitted.",
+    "summary": "Known adapters and model lists. A CLI must pass detection to be available. A turn can still fail if it is signed out or the account cannot run it. Unavailable registry entries are omitted.",
     "parameters": [
      {
       "name": "fresh",
@@ -153,7 +153,7 @@
            "full"
           ],
           "default": "ask",
-          "description": "For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code and ACP agents submit actions when they would ask for permission. The host skips prompts in full or for tools allowed for the session. Cortex relays approval requests from the Codex app server."
+          "description": "For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code and ACP agents submit actions when they would ask for permission. The host skips prompts in full or for tools allowed for the session. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. Cortex relays supported approval requests with complete previews and declines explicit patch requests in edits. Trusted Codex commands can run without asking. The exec JSON fallback uses the sandbox for the mode without Cortex approval prompts."
          },
          "title": {
           "type": "string",
@@ -908,7 +908,7 @@
            "allow_session",
            "deny"
           ],
-          "description": "allow: this once. allow_session: this tool for the rest of the session. deny: refuse; the agent is told."
+          "description": "Use a choice from the pending request’s decisions when present. For Codex, allow_session sends Codex a session decision when offered. For other agents, allow_session allows the tool for the rest of the session. Allow approves this once. Deny refuses."
          },
          "note": {
           "type": "string",

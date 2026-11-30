@@ -70,7 +70,8 @@ const ago = (iso) => { const s = Math.max(0, (Date.now() - new Date(iso)) / 1000
 const folder = (p) => (p || '').split('/').filter(Boolean).pop() || '/';
 const dotClass = (s) => (s.state === 'running' ? 'running' : s.state === 'waiting' ? 'waiting' : s.last_turn === 'failed' ? 'failed' : s.last_turn === 'completed' ? 'ok' : '');
 const stateWord = (s) => (s.state === 'running' ? 'Working' : s.state === 'waiting' ? 'Needs you' : s.state === 'closed' ? 'Closed' : s.last_turn === 'failed' ? 'Stopped with an error' : 'Ready');
-const modeWord = (m) => (m === 'full' ? 'nothing waits for you' : m === 'edits' ? 'commands wait for you' : 'edits and commands wait for you');
+const modeWord = (s) => s.agent === 'codex' || s.agent === 'codex-local' ? `${s.mode} mode`
+  : s.mode === 'full' ? 'nothing waits for you' : s.mode === 'edits' ? 'commands wait for you' : 'edits and commands wait for you';
 const usageWord = (u) => { const n = (u?.input_tokens || 0) + (u?.output_tokens || 0); return n ? ` · ${n >= 1000 ? `${(n / 1000).toFixed(1)}k` : n} tokens${u.cost_usd ? ` · $${u.cost_usd.toFixed(2)}` : ''}` : ''; };
 /** Markdown, lightly: fenced code, inline code, bold, links. Everything else is shown as written. */
 function md(text) {
@@ -107,8 +108,12 @@ function permBody(p) {
     return shown;
   };
   if (i && p.kind === 'execute' && (i.command || i.cmd)) {
-    const cmd = i.command || i.cmd;
-    return [h('pre', { class: 'cmd' }, `$ ${Array.isArray(cmd) ? cmd.join(' ') : cmd}`), i.description ? h('p', null, i.description) : null];
+    const { command, cmd, ...context } = i;
+    const shown = command || cmd;
+    return [
+      h('pre', { class: 'cmd' }, `${i.kind === 'writeStdin' ? '' : '$ '}${Array.isArray(shown) ? shown.join(' ') : shown}`),
+      p.decisions ? h('pre', null, JSON.stringify(context, null, 2)) : i.description ? h('p', null, i.description) : null,
+    ];
   }
   const path = i && (i.file_path || i.path || i.notebook_path);
   if (i && p.kind === 'edit' && path) {
@@ -130,15 +135,16 @@ function permBody(p) {
   return raw && raw !== '{}' ? h('pre', null, raw) : null;
 }
 function permCard(p, withContext) {
+  const can = (decision) => p.decisions?.includes(decision) ?? true;
   const what = p.kind === 'edit' ? 'change a file' : p.kind === 'execute' ? 'run a command' : p.kind === 'fetch' ? 'reach the network' : 'do this';
   return h('div', { class: 'card need', 'data-perm': p.id, role: 'group', 'aria-label': `Approval: ${p.title}` },
     h('h3', null, p.title),
     withContext ? h('p', null, `${p.agent} in ${folder(p.cwd)} wants to ${what}.`) : null,
     permBody(p),
     h('div', { class: 'acts' },
-      h('button', { class: 'btn primary', onclick: (e) => decide(p.id, 'allow', e.currentTarget) }, 'Allow'),
-      h('button', { class: 'btn', onclick: (e) => decide(p.id, 'allow_session', e.currentTarget) }, 'Allow for this session'),
-      h('button', { class: 'btn danger', onclick: (e) => decide(p.id, 'deny', e.currentTarget) }, 'Deny')));
+      can('allow') && h('button', { class: 'btn primary', onclick: (e) => decide(p.id, 'allow', e.currentTarget) }, 'Allow'),
+      can('allow_session') && h('button', { class: 'btn', onclick: (e) => decide(p.id, 'allow_session', e.currentTarget) }, 'Allow for this session'),
+      can('deny') && h('button', { class: 'btn danger', onclick: (e) => decide(p.id, 'deny', e.currentTarget) }, 'Deny')));
 }
 
 // ---- the session timeline ----------------------------------------------------------------------
@@ -290,7 +296,7 @@ function renderSession(id) {
   main.replaceChildren(
     h('header', { class: 'bar' },
       h('button', { class: 'btn quiet only-phone', 'aria-label': 'Back to sessions', onclick: () => { location.hash = '#/'; } }, '‹ Back'),
-      h('h1', null, h('span', { class: 't' }, s?.title || 'Session'), h('span', { class: 'sub' }, s ? `${s.agent_label}${s.model ? ` · ${s.model}` : ''} · ${modeWord(s.mode)} · ${s.cwd}${usageWord(s.usage)}` : id)),
+      h('h1', null, h('span', { class: 't' }, s?.title || 'Session'), h('span', { class: 'sub' }, s ? `${s.agent_label}${s.model ? ` · ${s.model}` : ''} · ${modeWord(s)} · ${s.cwd}${usageWord(s.usage)}` : id)),
       reviewBtn,
       h('button', { class: 'btn quiet', onclick: async () => { if (!confirm('Close this session? The agent process stops. The log stays on the host.')) return; const remove = s?.worktree && confirm('Remove the worktree folder? The branch will be kept. Cancel keeps the folder.'); try { await api('DELETE', `/v1/sessions/${id}${remove ? '?worktree=remove' : ''}`); location.hash = '#/'; refresh(); } catch (e) { toast(e); } } }, 'Close')),
     h('div', { class: 'scroll' }, timeline, review),
@@ -305,7 +311,11 @@ function renderNew() {
   const ready = state.agents.filter((a) => a.runs !== 'test' || a.available);
   const agentNotes = { local: 'Local option', hosted: 'Configured model server', test: 'Scripted test agent' };
   const pick = (a, type) => h('label', { class: 'pick' }, h('input', { type, name: 'agent', value: a.id, disabled: !a.available }), h('b', null, a.label), h('span', null, a.available ? (agentNotes[a.runs] || 'Uses the agent’s own login') : 'Unavailable on this host'));
-  const modes = [['ask', 'Ask', 'The local tool loop asks about edits and commands. Other agents ask as needed. Codex uses its sandbox.'], ['edits', 'Edits', 'The host allows edit requests. Codex may write in the workspace.'], ['full', 'Full', 'The host skips approvals. Codex runs without its sandbox.']];
+  const modes = [
+    ['ask', 'Ask', 'The local tool loop asks about edits and commands. The Codex app server starts read-only. Cortex relays supported approval requests with complete previews. Trusted Codex commands can run without asking.'],
+    ['edits', 'Edits', 'The host allows local edit requests. The Codex app server can write in the sandboxed workspace. Cortex declines explicit patch requests and relays supported command requests with complete previews. Trusted commands can run without asking.'],
+    ['full', 'Full', 'The host skips approval prompts. Codex runs unrestricted.'],
+  ];
   const modeHelp = h('p', { class: 'note' }, modes[0][2]);
   const modeSel = h('select', { name: 'mode', 'aria-label': 'Approval mode', onchange: (e) => { modeHelp.textContent = modes.find((m) => m[0] === e.target.value)[2]; } }, modes.map((m) => h('option', { value: m[0] }, m[1])));
   const model = h('select', { name: 'model' }, h('option', { value: '' }, 'Agent default'));
@@ -343,6 +353,7 @@ function renderNew() {
     h('label', { class: 'check' }, raceBox, h('span', null, 'Send the same task to several agents and compare the answers')),
     h('label', null, 'Folder on this machine', folderInput, h('datalist', { id: 'recent' }, recent.map((d) => h('option', { value: d })))), ownLabel,
     h('div', { class: 'pair' }, h('label', null, 'Model', model), h('label', null, 'Approvals', modeSel)), modeHelp,
+    h('p', { class: 'note' }, 'The Codex exec JSON fallback uses the sandbox for the selected mode without Cortex approval prompts.'),
     h('div', { class: 'submit' }, h('button', { class: 'btn primary', type: 'submit' }, 'Start')));
   main.replaceChildren(
     h('header', { class: 'bar' }, h('button', { class: 'btn quiet only-phone', onclick: () => { location.hash = '#/'; } }, '‹ Back'), h('h1', null, 'New session')),

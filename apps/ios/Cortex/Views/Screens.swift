@@ -386,9 +386,9 @@ struct NewSessionView: View {
     @FocusState private var taskFocused: Bool
 
     private let modes: [(id: String, label: String, help: String)] = [
-        ("ask", "Ask", "The local tool loop asks about edits and commands. Other agents ask as needed. Codex uses its sandbox."),
-        ("edits", "Edits", "The host allows edit requests. Codex may write in the workspace."),
-        ("full", "Full", "The host skips approvals. Codex runs without its sandbox."),
+        ("ask", "Ask", "The local tool loop asks about edits and commands. The Codex app server starts read-only. Cortex relays supported approval requests with complete previews. Trusted Codex commands can run without asking."),
+        ("edits", "Edits", "The host allows local edit requests. The Codex app server can write in the sandboxed workspace. Cortex declines explicit patch requests and relays supported command requests with complete previews. Trusted commands can run without asking."),
+        ("full", "Full", "The host skips approval prompts. Codex runs unrestricted."),
     ]
     private var listed: [Agent] { model.agents.filter { $0.runs != "test" || $0.available } }
     private var picked: Agent? { chosen.first.flatMap { id in model.agents.first { $0.id == id } } }
@@ -440,6 +440,8 @@ struct NewSessionView: View {
                 }
                 .pickerStyle(.segmented)
                 Text(modes.first { $0.id == mode }?.help ?? "").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+                Text("The Codex exec JSON fallback uses the sandbox for the selected mode without Cortex approval prompts.")
+                    .font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
             }
             .padding(Theme.Space.md)
         }

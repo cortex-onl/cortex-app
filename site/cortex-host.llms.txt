@@ -13,17 +13,17 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 
 ## The loop
 
-1. `agents.list` shows which CLIs passed their version check and which models the servers listed. A turn can still fail if the CLI is signed out or the account cannot run it.
+1. `agents.list` shows which CLIs passed detection and which models the servers listed. A turn can still fail if the CLI is signed out or the account cannot run it.
 2. `sessions.create` with `agent`, `cwd` and `prompt`. Keep the returned `id`.
 3. `sessions.wait` with that id. It returns for a finished or failed turn, a pending approval, an idle or closed session, or a timeout. Pass `next_after` as `after` in the next call.
-4. If an approval is pending, tell the person what the agent wants to do (`pending_permissions[].title`) and send their answer with `permissions.decide`. Then wait again.
+4. If an approval is pending, tell the person what the agent wants to do (`pending_permissions[].input` and `pending_permissions[].cwd`) and send their answer with `permissions.decide`. Then wait again.
 5. Read `last_message` for the answer. Use `sessions.changes` to check the git patch before reporting any edits. Its summary explains when the patch is incomplete.
 6. Send a follow-up with `sessions.prompt`, or finish with `sessions.close`.
 
 ## Rules for agents
 
 - The person decides approvals. Do not call `permissions.decide` with `allow` or `allow_session` unless the person told you to approve that action or that kind of action.
-- Start in `ask` unless the person requested `edits` or `full`. The built-in model loop asks about edits and commands in `ask`. Claude Code asks about actions it would prompt for itself. The host skips prompts in `full` and for tools allowed for the session. Cortex relays approval requests from the Codex app server.
+- Start in `ask` unless the person requested `edits` or `full`. The built-in model loop asks about edits and commands in `ask`. Claude Code asks about actions it would prompt for itself. The host skips prompts in `full` and for tools allowed for the session. Cortex relays supported Codex app-server approvals with complete previews. The Codex exec JSON fallback uses its sandbox without Cortex approval prompts.
 - Use an agent the person named. If they named none, list the available ones and ask.
 - Do not point a session at a folder the person did not mention.
 - Tell the person which model server or vendor CLI you will use. Check the configured model server address before treating it as local.
@@ -37,7 +37,7 @@ Required scope: `read`.
 
 ### agents.list
 
-`GET /v1/agents` Known adapters and model lists. A CLI must pass its version check to be available. A turn can still fail if it is signed out or the account cannot run it. Unavailable registry entries are omitted.
+`GET /v1/agents` Known adapters and model lists. A CLI must pass detection to be available. A turn can still fail if it is signed out or the account cannot run it. Unavailable registry entries are omitted.
 Required scope: `read`.
 - `fresh` (boolean, optional): Detect again instead of using the result from the last 30 seconds.
 
@@ -49,7 +49,7 @@ Required scope: `control`.
 - `cwd` (string, required): Absolute path of the folder the agent works in.
 - `prompt` (string, optional): The first message. Leave out to create an idle session.
 - `model` (string, optional): Model name. For adapters that need a model, omit to use the configured or first detected model. Other CLIs choose their own default.
-- `mode` (string, optional, one of ask | edits | full, default ask): For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code and ACP agents submit actions when they would ask for permission. The host skips prompts in full or for tools allowed for the session. Cortex relays approval requests from the Codex app server.
+- `mode` (string, optional, one of ask | edits | full, default ask): For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code and ACP agents submit actions when they would ask for permission. The host skips prompts in full or for tools allowed for the session. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. Cortex relays supported approval requests with complete previews and declines explicit patch requests in edits. Trusted Codex commands can run without asking. The exec JSON fallback uses the sandbox for the mode without Cortex approval prompts.
 - `title` (string, optional): A short name for the session.
 - `worktree` (boolean, optional, default false): Create a separate git worktree for this session.
 - `branch` (string, optional): New branch name for the worktree; defaults to cortex/<session-id>.
@@ -142,7 +142,7 @@ Required scope: `read`.
 `POST /v1/permissions/{id}` Answer an approval request.
 Required scope: `approve`.
 - `id` (string, required, in the path): The approval request id.
-- `decision` (string, required, one of allow | allow_session | deny): allow: this once. allow_session: this tool for the rest of the session. deny: refuse; the agent is told.
+- `decision` (string, required, one of allow | allow_session | deny): Use a choice from the pending request’s decisions when present. For Codex, allow_session sends Codex a session decision when offered. For other agents, allow_session allows the tool for the rest of the session. Allow approves this once. Deny refuses.
 - `note` (string, optional): A denial note sent to Claude Code or the built-in model loop.
 
 ### races.create

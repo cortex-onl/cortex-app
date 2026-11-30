@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { realpathSync, statSync } from 'node:fs';
 import { resolve as resolvePath, basename, join } from 'node:path';
 import * as worktrees from './worktrees.js';
-import { ApiError, newId, now, clip } from './util.js';
+import { ApiError, APPROVAL_INPUT_LIMIT, newId, now, clip } from './util.js';
 import { Checkpoints } from './checkpoints.js';
 
 export const MODES = ['ask', 'edits', 'full'];
@@ -237,15 +237,26 @@ export class Hub extends EventEmitter {
   requestPermission(session, req) {
     const base = { tool: req.tool, title: clip(req.title || req.tool, 300), kind: req.kind || 'other' };
     const auto = (rule) => { this.event(session, 'permission.auto', { ...base, decision: 'allow', rule }); return Promise.resolve({ decision: 'allow', auto: true }); };
-    if (session.mode === 'full') return auto('mode full allows every action');
-    if (session.mode === 'edits' && base.kind === 'edit') return auto('mode edits allows file edits');
-    if (session.allow_tools.includes(req.tool)) return auto(`"${req.tool}" was allowed for this session`);
+    const { decisions, signal } = req;
+    if (signal?.aborted) return Promise.resolve({ decision: 'deny', cancelled: true });
+    // Request-specific decisions belong to the adapter, including any session grant.
+    if (!decisions) {
+      if (session.mode === 'full') return auto('mode full allows every action');
+      if (session.mode === 'edits' && base.kind === 'edit') return auto('mode edits allows file edits');
+      if (session.allow_tools.includes(req.tool)) return auto(`"${req.tool}" was allowed for this session`);
+    }
     const perm = {
-      id: newId('perm'), session_id: session.id, agent: session.agent, cwd: session.cwd,
-      ...base, input: clip(req.input, 8000), state: 'pending', created_at: now(),
+      id: newId('perm'), session_id: session.id, agent: session.agent, cwd: req.cwd ?? session.cwd,
+      ...base, input: clip(req.input, APPROVAL_INPUT_LIMIT), state: 'pending', created_at: now(),
+      ...(decisions && { decisions }),
     };
     return new Promise((resolve) => {
-      perm._resolve = resolve;
+      const cancel = () => this.#cancelPermission(session, perm, signal.reason);
+      perm._resolve = (answer) => {
+        signal?.removeEventListener('abort', cancel);
+        resolve(answer);
+      };
+      signal?.addEventListener('abort', cancel, { once: true });
       this.permissions.set(perm.id, perm);
       this.event(session, 'permission.requested', this.permView(perm));
     });
@@ -255,10 +266,14 @@ export class Hub extends EventEmitter {
     const perm = this.permissions.get(id);
     if (!perm) throw new ApiError(404, 'unknown_permission', `No approval request with id "${id}".`, 'Call permissions.list for the pending ids.', 'id');
     if (perm.state !== 'pending') throw new ApiError(409, 'already_decided', `This request was already ${perm.state}.`, 'Call permissions.list for the ones still pending.');
+    if (perm.decisions && !perm.decisions.includes(decision)) {
+      throw new ApiError(400, 'bad_field', 'This approval request does not offer that decision.',
+        `Use one of the pending request’s decisions: ${perm.decisions.join(', ')}.`, 'decision');
+    }
     const session = this.must(perm.session_id);
     perm.state = decision === 'deny' ? 'denied' : 'allowed';
     perm.decision = decision; perm.note = note || null; perm.decided_at = now();
-    if (decision === 'allow_session' && !session.allow_tools.includes(perm.tool)) session.allow_tools.push(perm.tool);
+    if (decision === 'allow_session' && !perm.decisions && !session.allow_tools.includes(perm.tool)) session.allow_tools.push(perm.tool);
     this.event(session, 'permission.resolved', { id, tool: perm.tool, decision, note: perm.note });
     perm._resolve({ decision, note: perm.note });
     return this.permView(perm);
@@ -266,11 +281,15 @@ export class Hub extends EventEmitter {
 
   #cancelPermissions(session, why) {
     for (const perm of this.permissions.values()) {
-      if (perm.session_id !== session.id || perm.state !== 'pending') continue;
-      perm.state = 'cancelled'; perm.decided_at = now();
-      this.event(session, 'permission.resolved', { id: perm.id, tool: perm.tool, decision: 'cancelled', note: why });
-      perm._resolve({ decision: 'deny', note: why, cancelled: true });
+      if (perm.session_id === session.id) this.#cancelPermission(session, perm, why);
     }
+  }
+
+  #cancelPermission(session, perm, why) {
+    if (perm.state !== 'pending') return;
+    perm.state = 'cancelled'; perm.decided_at = now();
+    this.event(session, 'permission.resolved', { id: perm.id, tool: perm.tool, decision: 'cancelled', note: why });
+    perm._resolve({ decision: 'deny', note: why, cancelled: true });
   }
 
   // ---- waiting: the call an agent uses instead of holding a stream open ------------------------

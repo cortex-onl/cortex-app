@@ -135,7 +135,11 @@ struct ApprovalBody: View {
 
     var body: some View {
         if let command {
-            CodeBlock(text: "$ \(command)")
+            CodeBlock(text: permission.input?["kind"]?.string == "writeStdin" ? command : "$ \(command)")
+            if permission.decisions != nil, let input = permission.input, case .object(let fields) = input {
+                let context = fields.filter { $0.key != "command" && $0.key != "cmd" }
+                CodeBlock(text: JSONValue.object(context).pretty)
+            }
         } else if let path {
             if !titleNamesPath { Text(path).font(.footnote.monospaced()).foregroundStyle(Theme.Palette.ink) }
             if !diff.isEmpty {
@@ -177,11 +181,19 @@ struct ApprovalCard: View {
                 Text(answer).font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
             } else {
                 HStack(spacing: Theme.Space.xs) {
-                    Button("Allow") { decide("allow") }.buttonStyle(HouseButton(look: .primary))
-                    Button("Deny") { decide("deny") }.buttonStyle(HouseButton(look: .danger))
+                    if permission.offers("allow") {
+                        Button("Allow") { decide("allow") }.buttonStyle(HouseButton(look: .primary))
+                    }
+                    if permission.offers("deny") {
+                        Button("Deny") { decide("deny") }.buttonStyle(HouseButton(look: .danger))
+                    }
                 }
-                Button("Allow for this session") { decide("allow_session") }.buttonStyle(HouseButton())
-                    .accessibilityHint("Stops asking about this tool until the session ends")
+                if permission.offers("allow_session") {
+                    Button("Allow for this session") { decide("allow_session") }.buttonStyle(HouseButton())
+                        .accessibilityHint(permission.decisions == nil
+                            ? "Stops asking about this tool until the session ends"
+                            : "Asks the agent to remember this approval for its session")
+                }
             }
         }
         .disabled(sending)

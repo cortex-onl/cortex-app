@@ -4,14 +4,14 @@ Run supported coding agents on your own machine. <!-- claim:C1 --> Answer approv
 
 Cortex is built and tested. <!-- claim:C35 --> The source is unreleased. <!-- claim:C17 --> The code carries the MIT license. <!-- claim:C32 -->
 
-Cortex starts supported coding CLIs and can use a model server you provide. <!-- claim:C1 --> Cortex relays approval requests from the Codex app server. <!-- claim:C4 --> In `ask`, the built-in model loop asks about edits and commands until you allow that tool for the session. <!-- claim:C3 --> Claude Code asks about the actions it would prompt for itself. <!-- claim:C3 -->
+Cortex starts supported coding CLIs and can use a model server you provide. <!-- claim:C1 --> Cortex relays supported Codex app-server approvals with complete previews. <!-- claim:C4 --> In `ask`, the built-in model loop asks about edits and commands until you allow that tool for the session. <!-- claim:C3 --> Claude Code asks about the actions it would prompt for itself. <!-- claim:C3 -->
 
 - [Replay a recorded session](https://www.cortex.onl/demo/). <!-- claim:C5 --> No agent runs and nothing is sent. <!-- claim:C5 --> If you press Deny the replay stops. <!-- claim:C5 --> That branch is not in the recording. <!-- claim:C5 -->
 - [Guide for agents](https://www.cortex.onl/llms.txt)
 
 ## What you do with it
 
-- **Approve.** The browser and iPhone can show commands and text diff previews in approval requests. <!-- claim:C6 --> Allow it once, allow that tool for the session, or deny it. <!-- claim:C22 -->
+- **Approve.** The browser and iPhone can show commands and text diff previews in approval requests. <!-- claim:C6 --> Choose an available answer. <!-- claim:C22 -->
 - **Review.** See files changed since the last git commit, including new files, and a patch marked when incomplete. <!-- claim:C7 --> An agent can request the same patch. <!-- claim:C7 -->
 - **Race.** Give one task to several agents at once and compare. <!-- claim:C8 --> In the recorded run Claude Code and Codex were right and Ollama was wrong. <!-- claim:C9 -->
 

@@ -12,7 +12,7 @@ const ID = (what) => ({ type: 'string', required: true, in: 'path', description:
 
 export const OPS = [
   { name: 'host.info', method: 'GET', scope: 'read', path: '/v1', summary: 'What this host is, which agents passed detection, and what needs attention right now.', input: {} },
-  { name: 'agents.list', method: 'GET', scope: 'read', path: '/v1/agents', summary: 'Known adapters and model lists. A CLI must pass its version check to be available. A turn can still fail if it is signed out or the account cannot run it. Unavailable registry entries are omitted.',
+  { name: 'agents.list', method: 'GET', scope: 'read', path: '/v1/agents', summary: 'Known adapters and model lists. A CLI must pass detection to be available. A turn can still fail if it is signed out or the account cannot run it. Unavailable registry entries are omitted.',
     input: { fresh: { type: 'boolean', description: 'Detect again instead of using the result from the last 30 seconds.' } } },
   { name: 'sessions.create', method: 'POST', scope: 'control', path: '/v1/sessions', summary: 'Start a session with one agent in one folder. With "prompt" the first turn starts at once.',
     input: {
@@ -20,7 +20,7 @@ export const OPS = [
       cwd: { type: 'string', required: true, description: 'Absolute path of the folder the agent works in.' },
       prompt: { type: 'string', description: 'The first message. Leave out to create an idle session.' },
       model: { type: 'string', description: 'Model name. For adapters that need a model, omit to use the configured or first detected model. Other CLIs choose their own default.' },
-      mode: { type: 'string', enum: MODES, default: 'ask', description: 'For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code and ACP agents submit actions when they would ask for permission. The host skips prompts in full or for tools allowed for the session. Cortex relays approval requests from the Codex app server.' },
+      mode: { type: 'string', enum: MODES, default: 'ask', description: 'For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code and ACP agents submit actions when they would ask for permission. The host skips prompts in full or for tools allowed for the session. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. Cortex relays supported approval requests with complete previews and declines explicit patch requests in edits. Trusted Codex commands can run without asking. The exec JSON fallback uses the sandbox for the mode without Cortex approval prompts.' },
       title: { type: 'string', description: 'A short name for the session.' },
       worktree: { type: 'boolean', default: false, description: 'Create a separate git worktree for this session.' },
       branch: { type: 'string', description: 'New branch name for the worktree; defaults to cortex/<session-id>.' },
@@ -47,7 +47,7 @@ export const OPS = [
   { name: 'sessions.close', method: 'DELETE', scope: 'control', path: '/v1/sessions/{id}', summary: 'Stop the agent process and close the session. The log stays on disk.', input: { id: ID('session'), worktree: { type: 'string', enum: ['keep', 'remove'], default: 'keep', description: 'Keep or remove the session worktree; the branch is kept.' }, force: { type: 'boolean', default: false, description: 'Remove a dirty worktree.' } } },
   { name: 'permissions.list', method: 'GET', scope: 'read', path: '/v1/permissions', summary: 'Approval requests waiting for an answer, across all sessions.', input: {} },
   { name: 'permissions.decide', method: 'POST', scope: 'approve', path: '/v1/permissions/{id}', summary: 'Answer an approval request.',
-    input: { id: ID('approval request'), decision: { type: 'string', required: true, enum: ['allow', 'allow_session', 'deny'], description: 'allow: this once. allow_session: this tool for the rest of the session. deny: refuse; the agent is told.' }, note: { type: 'string', description: 'A denial note sent to Claude Code or the built-in model loop.' } } },
+    input: { id: ID('approval request'), decision: { type: 'string', required: true, enum: ['allow', 'allow_session', 'deny'], description: 'Use a choice from the pending request’s decisions when present. For Codex, allow_session sends Codex a session decision when offered. For other agents, allow_session allows the tool for the rest of the session. Allow approves this once. Deny refuses.' }, note: { type: 'string', description: 'A denial note sent to Claude Code or the built-in model loop.' } } },
   { name: 'races.create', method: 'POST', scope: 'control', path: '/v1/races', summary: 'Give the same prompt to two or more agents at once and compare. In edits and full, each racer gets its own worktree in a git repository with a commit. In ask, racers share the folder and use their usual approval rules.',
     input: {
       prompt: { type: 'string', required: true, description: 'The task every agent receives.' },

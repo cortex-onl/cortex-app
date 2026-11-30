@@ -148,6 +148,7 @@ struct Session: Codable, Identifiable, Hashable {
         }
     }
     var modeWord: String {
+        if agent == "codex" || agent == "codex-local" { return "\(mode) mode" }
         switch mode {
         case "full": return "nothing waits for you"
         case "edits": return "commands wait for you"
@@ -172,7 +173,9 @@ struct Permission: Codable, Identifiable, Hashable {
     let title: String
     let kind: String?
     let input: JSONValue?
-    enum CodingKeys: String, CodingKey { case id, agent, cwd, tool, title, kind, input; case sessionId = "session_id" }
+    let decisions: [String]?
+    enum CodingKeys: String, CodingKey { case id, agent, cwd, tool, title, kind, input, decisions; case sessionId = "session_id" }
+    func offers(_ decision: String) -> Bool { decisions?.contains(decision) ?? true }
 
     var folder: String { (cwd ?? "").split(separator: "/").last.map(String.init) ?? "/" }
     var ask: String {

@@ -51,7 +51,7 @@ The host needs Node 22 or newer and uses the Node standard library. <!-- claim:C
 ## What you can do with it
 
 - **Start a session** with one agent in one folder and follow it live. <!-- claim:C20 -->
-- **Answer approvals.** The browser and iPhone can show commands and text diff previews in approval requests. <!-- claim:C6 --> The built-in model loop includes removed and added lines for text replacements that fit in the preview. <!-- claim:C6 --> Allow it once, allow that tool for the session, or deny it. <!-- claim:C22 --> Cortex relays approval requests from the Codex app server. <!-- claim:C4 -->
+- **Answer approvals.** The browser and iPhone can show commands and text diff previews in approval requests. <!-- claim:C6 --> The built-in model loop includes removed and added lines for text replacements that fit in the preview. <!-- claim:C6 --> Choose an available answer. <!-- claim:C22 --> Cortex relays supported Codex app-server approvals with complete previews. <!-- claim:C4 -->
 - **Review the changes.** See files changed since the last git commit, including new files, and a patch marked when incomplete. <!-- claim:C7 -->
 - **Race agents.** Give the same task to several agents and compare the answers side by side. <!-- claim:C8 --> In `edits` and `full`, each racer gets its own git worktree in a repository with a commit. <!-- claim:C8 --> In `ask`, racers share the folder and use their usual approval rules. <!-- claim:C8 -->
 - **Stop, continue, close.** You can interrupt a turn, send a follow-up to an idle session or close it and keep the log. <!-- claim:C35 -->
@@ -78,7 +78,9 @@ The host exposes `sessions.checkpoints`, `sessions.restore`, and the optional `t
 
 Claude Code and ACP agents send the host the actions they would ask about. <!-- claim:C3 --> The host applies the mode and any tool allowed for that session. <!-- claim:C3 -->
 
-Cortex relays approval requests from the Codex app server. <!-- claim:C4 --> Codex starts read-only in `ask`, allows workspace writes in `edits` and runs unrestricted in `full`. <!-- claim:C4 -->
+With the Codex app server, `ask` starts read-only and offers one-time approval for eligible in-folder patches with complete previews. <!-- claim:C4 --> In `edits`, Codex can write within its workspace sandbox and Cortex declines explicit patch approval requests. <!-- claim:C4 --> Trusted Codex commands can run without asking in either mode. <!-- claim:C4 --> Supported command requests with complete previews can wait for your answer. <!-- claim:C4 --> Where Codex offers session approval for a plain command, Codex handles that decision. <!-- claim:C4 --> `full` runs unrestricted without Cortex approval prompts. <!-- claim:C4 -->
+
+Cortex declines requests for additional permissions for the turn. <!-- claim:C4 --> The Codex app-server approval reply has no field for a denial note. <!-- claim:C4 -->
 
 The browser and iPhone send a plain deny. <!-- claim:C22 --> You can send a denial note through HTTP or the CLI to Claude Code and the built-in model loop. <!-- claim:C22 -->
 
@@ -87,13 +89,13 @@ The browser and iPhone send a plain deny. <!-- claim:C22 --> You can send a deni
 | Agent | Adapter and status |
 |---|---|
 | Claude Code | `claude -p` with stream-json. <!-- claim:C1 --> Recorded with approvals. <!-- claim:C11 --> |
-| Codex | App server with a `codex exec --json` fallback. <!-- claim:C4 --> Recorded turns completed. <!-- claim:C11 --> |
+| Codex | App server, or `codex exec --json` when the app server is unsupported. <!-- claim:C4 --> The fallback uses the sandbox for the mode without Cortex approval prompts. <!-- claim:C4 --> Recorded turns completed. <!-- claim:C11 --> |
 | Ollama, LM Studio, OpenAI-compatible model servers | Built-in tool loop for file reads, listing, search, writes and commands. <!-- claim:C10 --> Recorded on Ollama. <!-- claim:C10 --> |
 | Codex on a local model | `codex exec --oss` with the Ollama provider. <!-- claim:C10 --> |
 | OpenCode, Grok Build, Cursor Agent, Gemini CLI | ACP adapters included. <!-- claim:C12 --> |
 | goose, GitHub Copilot CLI, Qwen Code, Kiro CLI, Cline, Auggie, Kilo, Factory Droid, Kimi Code, Mistral Vibe, Amp, Junie, Devin | Thirteen registry adapters. <!-- claim:C13 --> Listed when their command passes detection. <!-- claim:C13 --> |
 
-For CLIs, detection means the installed command passed its version check. <!-- claim:C19 --> A turn can still fail if the CLI is signed out or the account cannot run it. <!-- claim:C19 -->
+CLI detection checks the installed command’s version. <!-- claim:C19 --> Codex also checks for app-server support. <!-- claim:C4 --> A turn can still fail if the CLI is signed out or the account cannot run it. <!-- claim:C19 -->
 
 Add another Agent Client Protocol agent with a block in the host’s `config.json`. <!-- claim:C39 -->
 

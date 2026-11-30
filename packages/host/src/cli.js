@@ -72,7 +72,16 @@ try {
         console.log(`agents: http://${listen === '0.0.0.0' ? '127.0.0.1' : listen}:${port}/llms.txt`);
         if (listen !== '127.0.0.1') console.log('note:   this address is reachable from other machines. Anyone with the owner token can run agents here.');
       });
-      const stop = () => { host.server.close(); host.hub.shutdown(); process.exit(0); };
+      let stopping = false;
+      const stop = () => {
+        if (stopping) return;
+        stopping = true;
+        host.server.close();
+        host.server.closeAllConnections();
+        host.hub.shutdown();
+        // Let child close handlers and their kill timers run before the final shutdown deadline.
+        setTimeout(() => process.exit(0), 3000).unref();
+      };
       process.on('SIGINT', stop); process.on('SIGTERM', stop);
       break;
     }

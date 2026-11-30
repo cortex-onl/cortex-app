@@ -55,6 +55,8 @@ export function which(bin, extraDirs = []) {
   return null;
 }
 
+export const APPROVAL_INPUT_LIMIT = 8000;
+
 /** Keep stored tool output bounded so a session log stays small. */
 export function clip(value, max = 32_000) {
   if (value == null) return value;

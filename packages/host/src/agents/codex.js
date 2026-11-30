@@ -1,4 +1,5 @@
 // Codex uses its app server when available. The exec transport also serves Codex on Ollama.
+import { statSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { cliVersion, start } from './proc.js';
 import { CodexAppServerRun } from './codex-app-server.js';
@@ -73,34 +74,55 @@ const approvals = 'Codex runs in its own sandbox: ask is read-only, edits may wr
 const execTransport = { transport: 'codex exec --json', approvals };
 const appTransport = {
   transport: 'codex app-server (stdio)',
-  approvals: 'Cortex relays Codex approval requests. Ask starts read-only. Edits auto-allows eligible in-folder patches. Codex can run trusted commands without asking in either mode. Full runs unrestricted without approval.',
+  approvals: 'Cortex relays Codex approval requests it can show in full. Ask starts read-only and can approve in-folder patches once. Edits allows sandboxed workspace writes and declines explicit patch approvals. Codex can run trusted commands without asking in either mode. Full runs unrestricted without approval prompts.',
 };
 const probes = new WeakMap();
 const defaultConfig = {};
 const probeKey = (cfg) => cfg.command || cfg.env ? cfg : defaultConfig;
 
-function appServerArgs(cfg, path = which(cfg.command || 'codex')) {
-  if (!path) return Promise.resolve(null);
+function appServerArgs(cfg, path = which(cfg.command || 'codex'), refresh = false) {
+  if (!path) {
+    return Promise.reject(Object.assign(new Error('Codex is not installed.'), {
+      code: 'agent_not_installed', fix: 'Install Codex and make sure it runs from a terminal, then try again.',
+    }));
+  }
+  const { dev, ino, size, mtimeNs, ctimeNs } = statSync(path, { bigint: true });
+  const identity = `${path}:${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}`;
   const key = probeKey(cfg);
   const cached = probes.get(key);
-  if (cached?.path === path) return cached.result;
-  const result = new Promise((resolve) => {
-    execFile(path, ['app-server', '--help'], { timeout: 8000, env: { ...process.env, ...cfg.env } }, (err, stdout) => {
-      if (err || !/^\s*Usage:.*\bapp-server\b/m.test(stdout)) resolve(null);
-      else resolve(/^\s+--listen\b/m.test(stdout) ? ['--listen', 'stdio://'] : []);
+  if (cached?.identity === identity && (!refresh || !cached.settled)) return cached.result;
+  const entry = { identity, settled: false };
+  entry.result = new Promise((resolve, reject) => {
+    execFile(path, ['app-server', '--help'], { timeout: 8000, killSignal: 'SIGKILL', env: { ...process.env, ...cfg.env } }, (err, stdout, stderr) => {
+      if (!err && /^\s*Usage:.*\bapp-server\b/m.test(stdout)) {
+        resolve(/^\s+--listen\b/m.test(stdout) ? ['--listen', 'stdio://'] : []);
+      } else if (typeof err?.code === 'number' && !err.killed
+          && /(?:unrecognized|unknown|invalid) subcommand ['"`]?app-server\b/i.test(stderr)) {
+        resolve(null);
+      } else {
+        reject(Object.assign(new Error('The Codex app-server help probe failed.'), {
+          code: 'agent_error',
+          fix: 'Check that codex app-server --help runs from a terminal, then refresh agents.list and try again.',
+        }));
+      }
     });
   });
-  probes.set(key, { path, result });
-  return result;
+  probes.set(key, entry);
+  entry.result.then(
+    () => { entry.settled = true; },
+    () => { if (probes.get(key) === entry) probes.delete(key); },
+  );
+  return entry.result;
 }
 
 export const codex = {
-  id: 'codex', label: 'Codex', vendor: 'OpenAI', runs: 'frontier', ...execTransport,
+  id: 'codex', label: 'Codex', vendor: 'OpenAI', runs: 'frontier',
+  transport: 'undetected', approvals: 'Codex transport has not been detected.',
   async detect(cfg = {}) {
     const found = await cliVersion(cfg.command || 'codex');
-    if (!found) return found;
+    if (!found?.ok) return found;
     // The transport this install will use; the registry lists it in place of the descriptor's default.
-    return { ...found, ...((await appServerArgs(cfg, found.path)) ? appTransport : execTransport) };
+    return { ...found, ...((await appServerArgs(cfg, found.path, true)) ? appTransport : execTransport) };
   },
   create(session, io, cfg = {}) {
     let run, cancelled = false;
