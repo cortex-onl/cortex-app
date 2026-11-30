@@ -23,3 +23,7 @@ async function withPushState(mode, action, isCurrent) {
 export const readPushState = () => withPushState('readonly', (store) => store.get('device'));
 export const writePushState = (value, isCurrent) => withPushState('readwrite',
   (store) => value ? store.put(value, 'device') : store.delete('device'), isCurrent);
+
+export function pushEnabled(state, token = state?.token) {
+  return Boolean(state?.id && state.token && state.token === token && !state.phase);
+}

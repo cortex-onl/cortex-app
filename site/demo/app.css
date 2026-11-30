@@ -64,7 +64,7 @@ pre.diff .more { color: var(--ink-muted); }
 .push-settings { padding: var(--space-xs) var(--space-md); }
 .push-settings label { display: flex; gap: var(--space-sm); align-items: center; min-height: var(--hit-touch); font-size: var(--text-subheadline); }
 .push-settings input { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
-.push-settings .note:empty { display: none; }
+.push-settings .note:empty, .push-settings [hidden] { display: none; }
 .foot { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: center; padding: var(--space-xs) var(--space-md) calc(var(--space-xs) + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); font-size: var(--text-caption1); color: var(--ink-muted); }
 .foot a { color: var(--accent); min-height: var(--hit-floor); display: inline-flex; align-items: center; }
 .note { font-size: var(--text-footnote); color: var(--ink-muted); }

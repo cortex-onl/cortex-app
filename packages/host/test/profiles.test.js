@@ -323,7 +323,7 @@ async function visit(h, hash) {
   const app = element('app');
   const location = new URL(h.url('/' + hash));
   const appSource = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8')
-    .replace("import('./push-settings.js')", 'loadPushSettings()');
+    .replaceAll("import('./push-settings.js')", 'loadPushSettings()');
   runInNewContext(appSource, {
     window: {}, navigator: {}, location, document: { getElementById: () => app, createElement: element,
       createTextNode: (text) => element('#text', text), documentElement: { dataset: {} } },

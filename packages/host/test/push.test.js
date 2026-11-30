@@ -1,19 +1,21 @@
 import assert from 'node:assert/strict';
-import { createDecipheriv, createECDH, createHmac, createPublicKey, randomBytes, verify } from 'node:crypto';
+import { createDecipheriv, createECDH, createHash, createHmac, createPublicKey, randomBytes, verify } from 'node:crypto';
 import { channel } from 'node:diagnostics_channel';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtempSync, writeFileSync, existsSync, statSync, rmSync, readFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, writeFileSync, existsSync, statSync, mkdirSync, rmSync, readFileSync, symlinkSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
 import { serveMcp } from '../src/mcp.js';
+import { createPush } from '../src/push.js';
 import { createHost } from '../src/server.js';
 
 process.env.CORTEX_HOST_MOCK = '1';
@@ -289,7 +291,9 @@ test('an expired response cannot remove a subscription refreshed during delivery
   t.after(() => resolve(410));
   f.codes.set(f.path, promise);
   const { id } = await f.sub(device());
-  const delivery = f.ping();
+  const peer = createPush({ home: f.home, config: { extra_endpoints: [f.endpoint] }, hub: new EventEmitter() });
+  t.after(() => peer.close());
+  const delivery = peer.test();
   await expectRequests(f.requests, 1);
   const refreshed = device();
   assert.equal((await f.sub(refreshed)).id, id);
@@ -302,7 +306,7 @@ test('an expired response cannot remove a subscription refreshed during delivery
 
 test('push storage and config refusals keep private contents out of API errors', async (t) => {
   const invalidSubject = 'fixture-non-url';
-  const f = await fixture(t, { subject: invalidSubject });
+  const f = await fixture(t);
   const stored = 'fixture-invalid-key-file';
   const file = join(f.home, 'vapid.json');
   writeFileSync(file, stored);
@@ -312,11 +316,112 @@ test('push storage and config refusals keep private contents out of API errors',
   assert.equal(key.body.includes(stored), false);
   rmSync(file);
   await f.sub(device());
+  const configFile = join(f.home, 'config.json');
+  const config = JSON.parse(readFileSync(configFile, 'utf8'));
+  config.push.subject = invalidSubject;
+  writeFileSync(configFile, JSON.stringify(config));
+  await f.restart();
   const delivery = await f.call('POST', '/v1/push/test');
   assert.equal(delivery.status, 500);
   assert.equal(JSON.parse(delivery.body).error.code, 'bad_push_config');
   assert.equal(delivery.body.includes(invalidSubject), false);
   assert.equal(f.requests.length, 0);
+});
+
+test('push state refuses symbolic links without changing their targets and repairs regular file modes', async (t) => {
+  const f = await fixture(t);
+  const target = join(f.home, 'unrelated.json');
+  writeFileSync(target, '[]');
+  const observed = [];
+  for (const [fileName, route] of [['vapid.json', '/v1/push/key'], ['push-subscriptions.json', '/v1/push/subscriptions']]) {
+    const stateFile = join(f.home, fileName);
+    chmodSync(target, 0o644);
+    symlinkSync(target, stateFile);
+    const response = await f.call('GET', route);
+    observed.push([fileName, (statSync(target).mode & 0o777).toString(8), response.status]);
+    if (response.status === 500) assert.equal(JSON.parse(response.body).error.code, 'push_storage_error');
+    rmSync(stateFile);
+  }
+  assert.deepEqual(observed, [['vapid.json', '644', 500], ['push-subscriptions.json', '644', 500]]);
+  await f.sub(device());
+  for (const fileName of ['vapid.json', 'push-subscriptions.json']) chmodSync(join(f.home, fileName), 0o644);
+  await f.restart();
+  await f.key();
+  await f.list();
+  for (const fileName of ['vapid.json', 'push-subscriptions.json']) {
+    assert.equal(statSync(join(f.home, fileName)).mode & 0o777, 0o600);
+  }
+});
+
+test('a second push instance sees removal before starting another delivery', async (t) => {
+  const f = await fixture(t);
+  const sub = await f.sub(device());
+  const peer = createPush({ home: f.home, config: { extra_endpoints: [f.endpoint] }, hub: new EventEmitter() });
+  t.after(() => peer.close());
+  assert.deepEqual(peer.list(), { subscriptions: [sub] });
+  assert.deepEqual(await f.unsub(sub.id), { removed: true });
+  assert.deepEqual(await peer.test(), { sent: 0, removed: 0, failed: 0 });
+  assert.deepEqual(peer.list(), { subscriptions: [] });
+  assert.equal(f.requests.length, 0);
+});
+
+test('a busy push store refuses a competing writer and permits a later retry', async (t) => {
+  const f = await fixture(t);
+  const client = device();
+  const sub = await f.sub(client);
+  const lock = join(f.home, 'push-subscriptions.lock');
+  mkdirSync(lock);
+  const response = await f.call('DELETE', `/v1/push/subscriptions/${sub.id}`);
+  assert.equal(response.status, 503, response.body);
+  assert.equal(JSON.parse(response.body).error.code, 'push_storage_busy');
+  assert.deepEqual(await f.list(), { subscriptions: [sub] });
+  rmSync(lock, { recursive: true });
+  assert.deepEqual(await f.unsub(sub.id), { removed: true });
+});
+
+test('browser registration IDs survive retry and cannot overwrite another endpoint', async (t) => {
+  const f = await fixture(t);
+  const client = device();
+  const registration_id = 'push_0123456789abcdef0123456789abcdef';
+  const body = { endpoint: f.endpoint, keys: client.keys, registration_id };
+  const post = (input) => f.call('POST', '/v1/push/subscriptions', input);
+  assert.equal(JSON.parse((await post(body)).body).id, registration_id);
+  assert.equal(JSON.parse((await post(body)).body).id, registration_id);
+  const bad = await post({ ...body, registration_id: '../invalid' });
+  assert.equal(bad.status, 400);
+  assert.equal(JSON.parse(bad.body).error.field, 'registration_id');
+  const clash = await post({ ...body, endpoint: f.origin + '/second' });
+  assert.equal(clash.status, 409);
+  assert.equal(JSON.parse(clash.body).error.code, 'push_registration_id_in_use');
+  assert.deepEqual(await f.list(), { subscriptions: [{ id: registration_id, origin: f.origin, name: null }] });
+  assert.deepEqual(await f.unsub(registration_id), { removed: true });
+});
+
+test('a bad VAPID contact cannot register a browser subscription', async (t) => {
+  const f = await fixture(t, { subject: 'fixture-invalid-contact' });
+  const response = await f.call('POST', '/v1/push/subscriptions', { endpoint: f.endpoint, keys: device().keys });
+  const key = await f.call('GET', '/v1/push/key');
+  for (const refusal of [response, key]) {
+    assert.equal(refusal.status, 500, refusal.body);
+    assert.equal(JSON.parse(refusal.body).error.code, 'bad_push_config');
+    assert.equal(refusal.body.includes('fixture-invalid-contact'), false);
+  }
+  assert.equal(existsSync(join(f.home, 'vapid.json')), false);
+  assert.deepEqual(await f.list(), { subscriptions: [] });
+  assert.equal(f.requests.length, 0);
+});
+
+test('push.test describes HTTP acceptance consistently on generated surfaces', async (t) => {
+  const f = await fixture(t);
+  const summary = /count push-service responses/;
+  assert.match((await f.ok('GET', '/openapi.json')).paths['/v1/push/test'].post.summary, summary);
+  assert.match((await f.call('GET', '/llms.txt')).body, summary);
+  const input = new PassThrough(), output = new PassThrough();
+  serveMcp(input, output);
+  const reply = once(output, 'data');
+  input.end('{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n');
+  const { result: { tools } } = JSON.parse((await reply)[0]);
+  assert.match(tools.find((tool) => tool.name === 'cortex_push_test').description, summary);
 });
 
 test('push delivery does not follow redirects or delete on other failures', async (t) => {
@@ -372,15 +477,14 @@ function globals(t, values) {
   }
 }
 
-function fakeDatabase() {
-  let value;
+function fakeDatabase(value) {
   const db = {
     close() {},
     transaction() {
       const tx = {
         objectStore: () => ({
-          get: () => request(value),
-          put: (v) => { value = v; return request(); },
+          get: () => request(structuredClone(value)),
+          put: (v) => { value = structuredClone(v); return request(); },
           delete: () => { value = undefined; return request(); },
         }),
       };
@@ -420,7 +524,18 @@ test('the worker shows fixed notification text and sends only explicit allow or 
     listeners.get(type)({ ...init, waitUntil: (promise) => { work = promise; } });
     await work;
   };
-  const click = (action) => dispatch('notificationclick', { action, notification: { data, close() {} } });
+  const click = (action, data = notifications[0]?.options.data) =>
+    dispatch('notificationclick', { action, notification: { data, close() {} } });
+  await dispatch('push', { data: { json: () => data } });
+  assert.equal(notifications.length, 0, 'no local opt-in');
+  for (const phase of ['enabling', 'removing']) {
+    await writePushState({ id: 'push_fixture', phase });
+    await dispatch('push', { data: { json: () => data } });
+    await dispatch('push', { data: { json: () => ({ type: 'test' }) } });
+    assert.equal(notifications.length, 0, phase);
+  }
+  const active = { id: 'push_fixture', token: 'fixture-host-token', directAllow: true };
+  await writePushState(active);
   await dispatch('push', { data: { json: () => data } });
   const shown = notifications[0];
   assert.equal(shown.title, 'Approval waiting');
@@ -434,7 +549,6 @@ test('the worker shows fixed notification text and sends only explicit allow or 
   await dispatch('push', { data: { json: () => ({ ...data, permission_id: '../sessions' }) } });
   assert.equal(notifications.length, 3);
 
-  await writePushState({ id: 'push_fixture', token: 'fixture-host-token' });
   await click('');
   await click('allow');
   await click('deny'); // A refused/stale action opens the session.
@@ -444,10 +558,38 @@ test('the worker shows fixed notification text and sends only explicit allow or 
     body: JSON.stringify({ decision }),
   })));
   assert.deepEqual(opened, Array(2).fill('https://example.invalid/#/s/ses_0123456789ab'));
+  const review = 'https://example.invalid/#/approval/ses_0123456789ab/perm_abcdef123456';
+  await writePushState({ ...active, directAllow: false });
+  await click('allow'); // A previously displayed Allow cannot bypass the revised setting.
+  await writePushState({ ...active, id: 'push_replacement' });
+  await click('allow'); // A notification from the previous subscription cannot authorize the new one.
   await writePushState(null);
   await click('allow');
   assert.equal(requests.length, 2);
-  assert.equal(opened.length, 3);
+  assert.deepEqual(opened.slice(2), [review, review, review]);
+});
+
+test('Allow opens the exact approval by default without sending a decision', async (t) => {
+  const data = { type: 'approval_waiting', session_id: 'ses_0123456789ab', permission_id: 'perm_abcdef123456' };
+  const listeners = new Map(), shown = [], requests = [], opened = [];
+  const worker = {
+    addEventListener: (type, fn) => listeners.set(type, fn),
+    registration: { showNotification: async (_title, options) => shown.push(options) },
+    location: new URL('https://example.invalid/sw.js'),
+    clients: { matchAll: async () => [], openWindow: async (url) => opened.push(url) },
+  };
+  globals(t, { self: worker, indexedDB: fakeDatabase({ id: 'push_fixture', token: 'fixture-host-token' }) });
+  t.mock.method(globalThis, 'fetch', async (...args) => { requests.push(args); return { ok: true }; });
+  await import('../web/sw.js?review');
+  const dispatch = async (type, init) => {
+    let work;
+    listeners.get(type)({ ...init, waitUntil: (promise) => { work = promise; } });
+    await work;
+  };
+  await dispatch('push', { data: { json: () => data } });
+  await dispatch('notificationclick', { action: 'allow', notification: { data: shown[0].data, close() {} } });
+  assert.equal(requests.length, 0);
+  assert.deepEqual(opened, ['https://example.invalid/#/approval/ses_0123456789ab/perm_abcdef123456']);
 });
 
 const element = (tag, attrs, ...children) => ({
@@ -461,8 +603,11 @@ test('the installed web app subscribes by choice and clears the worker token whe
   const calls = [];
   let current;
   let simulateOffline = true;
+  const endpoint = 'https://example.invalid/push-fixture';
+  let registrationId;
   const subscription = {
-    toJSON: () => ({ endpoint: 'https://example.invalid/push-fixture', keys: client.keys }),
+    endpoint,
+    toJSON: () => ({ endpoint, keys: client.keys }),
     unsubscribe: async () => { current = undefined; return true; },
   };
   const registration = { pushManager: {
@@ -474,15 +619,22 @@ test('the installed web app subscribes by choice and clears the worker token whe
   } };
   const ready = Promise.resolve(registration);
   const window = { isSecureContext: true, PushManager: {}, Notification: {}, indexedDB: true };
-  globals(t, { window, navigator: { serviceWorker: { ready } }, matchMedia: () => ({ matches: true }),
+  globals(t, { window, navigator: { serviceWorker: { ready }, locks: browserLocks() }, matchMedia: () => ({ matches: true }),
     Notification: { permission: 'granted' }, indexedDB: fakeDatabase() });
   const api = async (...args) => {
     calls.push(args);
     switch (args[0]) {
       case 'GET': return { public_key: client.keys.p256dh };
-      case 'POST': return { id: 'push_fixture' };
+      case 'POST':
+        registrationId = args[2].registration_id;
+        assert.match(registrationId, /^push_[a-f0-9]{32}$/);
+        assert.deepEqual(await readPushState(), {
+          id: registrationId, phase: 'enabling', endpoint,
+          credential: createHash('sha256').update('fixture-host-token').digest('hex'),
+        });
+        return { id: registrationId };
       case 'DELETE':
-        assert.deepEqual(await readPushState(), { id: 'push_fixture' });
+        assert.deepEqual(await readPushState(), { id: registrationId, phase: 'removing', endpoint });
         if (simulateOffline) throw new Error('Offline');
         return { removed: true };
     }
@@ -499,17 +651,239 @@ test('the installed web app subscribes by choice and clears the worker token whe
 
   await toggle.attrs.onchange();
   assert.equal(toggle.checked, true);
-  assert.deepEqual(await readPushState(), { id: 'push_fixture', token: 'fixture-host-token' });
-  assert.deepEqual(calls[1], ['POST', '/v1/push/subscriptions', subscription.toJSON()]);
+  assert.deepEqual(await readPushState(), { id: registrationId, endpoint, token: 'fixture-host-token' });
+  assert.deepEqual(calls[1], ['POST', '/v1/push/subscriptions', { ...subscription.toJSON(), registration_id: registrationId }]);
+  const [direct] = section.children[2].children;
+  assert.equal(direct.checked, false);
+  direct.checked = true;
+  await direct.attrs.onchange();
+  assert.equal((await readPushState()).directAllow, true);
 
   await toggle.attrs.onchange();
-  assert.deepEqual(await readPushState(), { id: 'push_fixture' });
+  assert.deepEqual(await readPushState(), { id: registrationId, endpoint, phase: 'removing' });
   assert.equal(current, undefined);
+  assert.equal(toggle.checked, false);
   assert.match(status.textContent, /try again/);
   simulateOffline = false;
-  await toggle.attrs.onchange();
+  await section.children[3].attrs.onclick();
   assert.equal(await readPushState(), undefined);
   assert.equal(toggle.checked, false);
+});
+
+function browserLocks() {
+  let queue = Promise.resolve();
+  return { request(name, action) {
+    assert.equal(name, 'cortex-push-settings');
+    const result = queue.then(action);
+    queue = result.catch(() => {});
+    return result;
+  } };
+}
+
+function settingsFixture(t, saved, initial, ids = []) {
+  const client = device();
+  const subscriptions = new Map(ids.map((id) => [id, initial]));
+  let current = initial, nextId = ids.length;
+  const registration = { pushManager: {
+    async getSubscription() { return current; },
+    async subscribe() {
+      if (!current) {
+        const endpoint = `https://example.invalid/browser-${nextId + 1}`;
+        current = { endpoint, toJSON: () => ({ endpoint, keys: client.keys }),
+          async unsubscribe() { current = undefined; return true; } };
+      }
+      return current;
+    },
+  } };
+  const worker = Promise.resolve(registration);
+  const calls = [];
+  const api = async (method, path, body) => {
+    calls.push({ method, path, body });
+    if (path === '/v1/push/key') return { public_key: client.keys.p256dh };
+    if (method === 'GET') return { subscriptions: [...subscriptions.keys()].map((id) => ({ id })) };
+    if (method === 'DELETE') return { removed: subscriptions.delete(path.split('/').at(-1)) };
+    const existing = [...subscriptions].find(([, sub]) => sub.endpoint === body.endpoint);
+    if (existing) return { id: existing[0] };
+    nextId++;
+    const id = body.registration_id || `push_fixture_${nextId}`;
+    subscriptions.set(id, current);
+    return { id };
+  };
+  globals(t, { window: { isSecureContext: true, PushManager: {}, Notification: {}, indexedDB: true },
+    navigator: { serviceWorker: { ready: worker }, locks: browserLocks() },
+    matchMedia: () => ({ matches: true }), Notification: { permission: 'granted' }, indexedDB: fakeDatabase(saved) });
+  return { api, calls, subscriptions, worker, current: () => current, token: 'fixture-host-token' };
+}
+
+async function settingsView({ api, worker, token }) {
+  const { pushSettings } = await import('../web/push-settings.js');
+  const section = pushSettings({ h: element, api, token, worker });
+  const [label, status] = section.children;
+  for (let i = 0; i < 100 && status.textContent === 'Updating notifications…'; i++) await sleep(5);
+  assert.notEqual(status.textContent, 'Updating notifications…');
+  return { toggle: label.children[0], status, section };
+}
+
+test('an untracked browser subscription is discarded on startup without opting in', async (t) => {
+  const endpoint = 'https://example.invalid/leftover';
+  let unsubscribed = false;
+  const f = settingsFixture(t, undefined, { endpoint, async unsubscribe() { unsubscribed = true; return true; } }, ['push_old']);
+  const { toggle } = await settingsView(f);
+  assert.equal(toggle.checked, false);
+  assert.equal(unsubscribed, true);
+  assert.equal(f.calls.some(({ method }) => method === 'POST'), false);
+});
+
+test('settings recover after the host saves the subscription but its response is lost', async (t) => {
+  const f = settingsFixture(t);
+  const { readPushState } = await import('../web/push-state.js');
+  const page = await settingsView({ ...f, api: async (...args) => {
+    const result = await f.api(...args);
+    if (args[0] === 'POST') throw new Error('Response lost');
+    return result;
+  } });
+  await page.toggle.attrs.onchange();
+  assert.equal(page.toggle.checked, false);
+  assert.equal(f.subscriptions.size, 1);
+  assert.equal((await readPushState()).phase, 'enabling');
+  assert.equal((await readPushState()).token, undefined);
+  const browser = f.current();
+  const id = [...f.subscriptions.keys()][0];
+  const reloaded = await settingsView(f);
+  assert.equal(reloaded.toggle.checked, true);
+  assert.equal(f.current(), browser);
+  assert.deepEqual([...f.subscriptions.keys()], [id]);
+  assert.equal((await readPushState()).id, id);
+  assert.equal(f.calls.filter(({ method }) => method === 'POST').length, 1);
+  assert.ok(f.calls.some(({ method, path }) => method === 'GET' && path === '/v1/push/subscriptions'));
+  await reloaded.toggle.attrs.onchange();
+  assert.equal(f.subscriptions.size, 0);
+});
+
+test('settings clean up the known host ID when an interrupted enrollment loses its browser subscription', async (t) => {
+  const f = settingsFixture(t);
+  const page = await settingsView({ ...f, api: async (...args) => {
+    const result = await f.api(...args);
+    if (args[0] === 'POST') throw new Error('Response lost');
+    return result;
+  } });
+  await page.toggle.attrs.onchange();
+  assert.equal(f.subscriptions.size, 1);
+  await f.current().unsubscribe();
+  const reloaded = await settingsView(f);
+  assert.equal(reloaded.toggle.checked, false);
+  assert.match(reloaded.status.textContent, /subscription is gone/);
+  assert.equal(f.subscriptions.size, 0);
+  assert.equal(f.calls.filter(({ method }) => method === 'POST').length, 1);
+});
+
+test('settings surface a bad VAPID contact and leave notifications off', async (t) => {
+  const f = settingsFixture(t);
+  const refusal = Object.assign(new Error('The VAPID contact is invalid.'), {
+    status: 500, code: 'bad_push_config', fix: 'Set push.subject in the host config.',
+  });
+  const { readPushState } = await import('../web/push-state.js');
+  const view = await settingsView({ ...f, api: async (...args) => {
+    if (args[0] === 'POST') throw refusal; // The configuration can also have changed since loading the key.
+    return f.api(...args);
+  } });
+  await view.toggle.attrs.onchange();
+  assert.equal(view.toggle.checked, false);
+  assert.match(view.status.textContent, /VAPID contact is invalid.*push.subject/);
+  assert.equal(f.current(), undefined);
+  assert.equal(await readPushState(), undefined);
+
+  const onLoad = await settingsView({ ...f, api: async () => { throw refusal; } });
+  assert.equal(onLoad.toggle.disabled, true);
+  assert.equal(onLoad.toggle.checked, false);
+  assert.match(onLoad.status.textContent, /VAPID contact is invalid.*push.subject/);
+  assert.equal(f.current(), undefined);
+});
+
+test('a stale settings window cannot delete a replacement browser subscription', async (t) => {
+  const f = settingsFixture(t);
+  const channels = [], messages = [];
+  globalThis.window.BroadcastChannel = class {
+    constructor() { channels.push(this); }
+    postMessage() { messages.push(this); }
+  };
+  const first = await settingsView(f);
+  await first.toggle.attrs.onchange();
+  const second = await settingsView(f);
+  assert.equal(second.toggle.checked, true);
+  await first.toggle.attrs.onchange();
+  await first.toggle.attrs.onchange();
+  assert.equal(f.subscriptions.size, 1);
+  const replacement = f.current();
+  await second.toggle.attrs.onchange();
+  assert.equal(f.current(), replacement);
+  assert.equal(second.toggle.checked, true);
+  await second.toggle.attrs.onchange();
+  assert.equal(f.current(), undefined);
+  assert.deepEqual([...f.subscriptions.keys()], []);
+  assert.ok(messages.includes(channels[1]));
+  channels[0].onmessage();
+  for (let i = 0; i < 100 && first.toggle.checked; i++) await sleep(5);
+  assert.equal(first.toggle.checked, false);
+});
+
+test('settings detect an expired host subscription and require an explicit re-enable', async (t) => {
+  const f = settingsFixture(t);
+  const first = await settingsView(f);
+  await first.toggle.attrs.onchange();
+  f.subscriptions.clear(); // Host removal or a push-service 410.
+  const reloaded = await settingsView(f);
+  assert.equal(reloaded.toggle.checked, false);
+  assert.match(reloaded.status.textContent, /no longer|gone/);
+  assert.equal(f.current(), undefined);
+  assert.deepEqual([...f.subscriptions], []);
+  await reloaded.toggle.attrs.onchange();
+  assert.equal(f.subscriptions.size, 1);
+});
+
+test('regular hidden tabs offer Alerts and fall back to the existing approval notification', async () => {
+  const dom = (tag, label) => ({ tag, label, nodeType: 1, children: [], handlers: {},
+    classList: { add() {}, toggle() {} },
+    addEventListener(name, f) { this.handlers[name] = f; }, setAttribute() {},
+    append(...items) { this.children.push(...items); }, replaceChildren(...items) { this.children = items; } });
+  const app = dom('app'), alerts = [];
+  let pushActive = false;
+  class Notification {
+    static permission = 'default';
+    static async requestPermission() { return this.permission = 'granted'; }
+    constructor(title, options) { alerts.push({ title, ...options }); }
+  }
+  const document = { getElementById: () => app, createElement: dom, createTextNode: (text) => dom('#', text),
+    documentElement: { dataset: {} }, hidden: true };
+  const fixture = { document, window: { Notification }, Notification, navigator: {},
+    location: new URL('https://example.invalid/'), matchMedia: () => ({ matches: true }), addEventListener() {},
+    localStorage: { getItem: () => 'fixture-host-token' }, setTimeout: () => 0, clearTimeout() {},
+    fetch: async (path) => ({ ok: true, json: async () => ({
+      '/v1/sessions': { sessions: [] }, '/v1/permissions': { permissions: [] },
+    }[path] || {}) }),
+    loadSettings: async () => ({ pushSettings: () => null, pushActive: async () => pushActive }),
+  };
+  const source = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8')
+    .replaceAll("import('./push-settings.js')", 'loadSettings()')
+    .replace(/open\(\);\s*$/, 'follow = (_path, deliver) => { globalThis.deliver = deliver; }; boot();');
+  await runInNewContext(source, fixture);
+  const header = app.children[0].children[0];
+  const button = header.children.find((node) => node.children.some((child) => child.label === 'Alerts'));
+  assert.ok(button);
+  await button.handlers.click();
+  const event = { type: 'permission.requested', data: { title: 'Fixture action' } };
+  fixture.deliver(event);
+  await sleep(0);
+  assert.deepEqual(alerts, [{ title: 'An agent needs you', body: 'Fixture action' }]);
+  pushActive = true;
+  fixture.deliver(event);
+  await sleep(0);
+  assert.equal(alerts.length, 1, 'active push suppresses the tab alert');
+  pushActive = false;
+  document.hidden = false;
+  fixture.deliver(event);
+  await sleep(0);
+  assert.equal(alerts.length, 1, 'a visible tab has no tab alert');
 });
 
 test('the browser explains when notifications need HTTPS, installation or Web Push support', async (t) => {

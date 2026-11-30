@@ -1,4 +1,4 @@
-import { readPushState } from './push-state.js';
+import { pushEnabled, readPushState } from './push-state.js';
 
 // Keeps the app shell available when the host is briefly unreachable. Never caches /v1 data.
 const SHELL = ['/', '/app.js', '/app.css', '/push-settings.js', '/push-state.js', '/tokens.css', '/icon.svg', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
@@ -16,22 +16,29 @@ function approval(data) {
     /^ses_[a-f0-9]{12}$/.test(data.session_id) && /^perm_[a-f0-9]{12}$/.test(data.permission_id);
 }
 
+async function showPush(data) {
+  const state = await readPushState().catch(() => null);
+  if (!pushEnabled(state)) return;
+  if (data?.type === 'test') {
+    await self.registration.showNotification('Cortex test notification', { icon: '/icon.svg' });
+  } else if (approval(data)) {
+    const directAllow = state.directAllow === true;
+    const actions = [{ action: 'allow', title: directAllow ? 'Allow' : 'Review to allow' }, { action: 'deny', title: 'Deny' }];
+    const maxActions = self.Notification?.maxActions ?? actions.length;
+    await self.registration.showNotification('Approval waiting', {
+      icon: '/icon.svg', data: { ...data, subscription: state.id, directAllow }, actions: actions.slice(0, maxActions),
+    });
+  }
+}
+
 self.addEventListener('push', (event) => {
   let data;
   try { data = event.data?.json(); } catch { return; }
-  if (data?.type === 'test') {
-    event.waitUntil(self.registration.showNotification('Cortex test notification', { icon: '/icon.svg' }));
-  } else if (approval(data)) {
-    const actions = [{ action: 'allow', title: 'Allow' }, { action: 'deny', title: 'Deny' }];
-    const maxActions = self.Notification?.maxActions ?? actions.length;
-    event.waitUntil(self.registration.showNotification('Approval waiting', {
-      icon: '/icon.svg', data, actions: actions.slice(0, maxActions),
-    }));
-  }
+  if (data?.type === 'test' || approval(data)) event.waitUntil(showPush(data));
 });
 
-async function openSession(id) {
-  const url = new URL(`/#/s/${id}`, self.location.origin);
+async function openApp(path) {
+  const url = new URL(path, self.location.origin);
   for (const client of await self.clients.matchAll({ type: 'window', includeUncontrolled: true })) {
     const current = new URL(client.url);
     if (current.origin !== url.origin || current.pathname !== '/') continue;
@@ -47,18 +54,21 @@ async function handleClick(action, data) {
   if (!approval(data)) return;
   if (action === 'allow' || action === 'deny') {
     try {
-      const { token } = await readPushState() || {};
-      if (token) {
+      const state = await readPushState();
+      const mayAnswer = action === 'deny' || (data.directAllow === true && state?.directAllow === true);
+      if (mayAnswer && pushEnabled(state) && data.subscription === state.id) {
         const res = await fetch(`/v1/permissions/${data.permission_id}`, {
           method: 'POST', redirect: 'error',
-          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          headers: { authorization: `Bearer ${state.token}`, 'content-type': 'application/json' },
           body: JSON.stringify({ decision: action }),
         });
         if (res.ok) return;
       }
     } catch { /* Open the session so the person can review the request in the app. */ }
   }
-  return openSession(data.session_id);
+  return openApp(action === 'allow'
+    ? `/#/approval/${data.session_id}/${data.permission_id}`
+    : `/#/s/${data.session_id}`);
 }
 
 self.addEventListener('notificationclick', (event) => {

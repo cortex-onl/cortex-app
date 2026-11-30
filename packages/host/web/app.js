@@ -30,7 +30,7 @@ async function api(method, path, body, token = state.token) {
   const redirect = path === '/v1/pair' || path.startsWith('/v1/devices') ? 'error' : undefined;
   const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined, redirect });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) { const e = new Error(data.error?.message || `The host answered ${res.status}.`); e.fix = data.error?.fix; e.status = res.status; throw e; }
+  if (!res.ok) { const e = new Error(data.error?.message || `The host answered ${res.status}.`); e.fix = data.error?.fix; e.code = data.error?.code; e.status = res.status; throw e; }
   return data;
 }
 async function* sse(path, signal) {
@@ -229,7 +229,10 @@ class Timeline {
 }
 
 // ---- screens -----------------------------------------------------------------------------------
-const route = () => { const [, a, b] = location.hash.split('/'); return { name: a || 'home', id: b }; };
+const route = () => {
+  const [, name, id, permission] = location.hash.split('/');
+  return { name: name || 'home', id, permission };
+};
 let side, main, notificationSettings;
 
 function renderSide() {
@@ -246,6 +249,9 @@ function renderSide() {
     h('header', { class: 'bar' },
       h('h1', null, 'Cortex', h('span', { class: 'sub' }, state.online ? `${state.info?.machine || 'this host'} · ${state.info?.agents_ready?.length || 0} agents detected` : 'Reconnecting to the host…')),
       h('button', { class: 'btn quiet', 'aria-label': 'Switch between light and dark', onclick: () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; store.set('cortex.theme', t); } }, 'Theme'),
+      !window.CORTEX_DEMO && 'Notification' in window && window.Notification.permission === 'default' &&
+        h('button', { class: 'btn quiet', title: 'Tell me when an agent needs an answer and this tab is hidden',
+          onclick: () => window.Notification.requestPermission().then(renderSide).catch(toast) }, 'Alerts'),
       h('button', { class: 'btn primary', title: 'New session (n)', onclick: () => { location.hash = '#/new'; } }, 'New')),
     h('div', { class: 'scroll' },
       notificationSettings,
@@ -254,6 +260,14 @@ function renderSide() {
       rest.length ? [h('div', { class: 'label' }, 'Sessions'), rest.map(row)] : null,
       !open.length ? h('div', { class: 'empty' }, h('h2', null, 'No sessions yet'), h('p', null, 'Start an agent in a folder on this machine. It keeps working when you close this tab.'), h('button', { class: 'btn primary', onclick: () => { location.hash = '#/new'; } }, 'Start a session')) : null),
     h('footer', { class: 'foot' }, !window.CORTEX_DEMO && h('a', { href: '#/devices' }, 'Devices'), !window.CORTEX_DEMO && h('a', { href: '#/profiles' }, 'Profiles'), h('span', null, 'Agents can drive this host too:'), h('a', { href: '/llms.txt', target: '_blank', rel: 'noopener' }, 'llms.txt'), h('a', { href: '/openapi.json', target: '_blank', rel: 'noopener' }, 'openapi.json')));
+}
+
+function renderApproval(session, id) {
+  const pending = state.permissions.find((p) => p.id === id && p.session_id === session);
+  main.replaceChildren(
+    h('header', { class: 'bar' }, h('a', { class: 'btn quiet', href: `#/s/${encodeURIComponent(session)}` }, 'Open session'),
+      h('h1', null, 'Review approval')),
+    h('div', { class: 'scroll' }, pending ? permCard(pending, true) : h('p', { class: 'note' }, 'This approval is no longer waiting.')));
 }
 
 function renderSession(id) {
@@ -535,7 +549,9 @@ function renderMain() {
   $app.classList.toggle('detail', r.name !== 'home');
   if (r.name !== 's') { state.timeline?.stop(); state.timeline = null; }
   if (r.name === 's') renderSession(r.id);
-  else if (r.name === 'new') renderNew();
+  else if (r.name === 'approval' && /^ses_[a-f0-9]{12}$/.test(r.id) && /^perm_[a-f0-9]{12}$/.test(r.permission)) {
+    renderApproval(r.id, r.permission);
+  } else if (r.name === 'new') renderNew();
   else if (r.name === 'race') renderRace(r.id);
   else if (r.name === 'profiles' && !window.CORTEX_DEMO) renderProfiles();
   else if (r.name === 'devices' && !window.CORTEX_DEMO) renderDevices();
@@ -549,7 +565,8 @@ function refresh() {
     try {
       const [info, sessions, perms] = await Promise.all([api('GET', '/v1'), api('GET', '/v1/sessions'), api('GET', '/v1/permissions')]);
       state.info = info; state.sessions = sessions.sessions; state.permissions = perms.permissions;
-      renderSide();
+      if (route().name === 'approval') renderMain();
+      else renderSide();
     } finally { refreshing = null; }
   })();
   return refreshing;
@@ -560,6 +577,16 @@ function askToken(message) {
   $app.replaceChildren(h('form', { class: 'form scroll', onsubmit: (e) => { e.preventDefault(); state.token = input.value.trim(); store.set('cortex.token', state.token); boot(); } },
     h('div', { class: 'empty' }, h('h2', null, 'Connect to this host'), h('p', null, message || 'Paste the host token. On the host machine, run `cortex-host url` and open the address it prints, or run `cortex-host token`.')),
     h('label', null, 'Host token', input), h('button', { class: 'btn primary', type: 'submit' }, 'Connect')));
+}
+
+async function alertInHiddenTab(title) {
+  if (window.CORTEX_DEMO || !document.hidden || !('Notification' in window) || window.Notification.permission !== 'granted') return;
+  try {
+    const { pushActive } = await import('./push-settings.js');
+    if (await pushActive(state.token)) return;
+  } catch { /* Keep tab alerts working when the push settings are unavailable. */ }
+  if (!document.hidden) return;
+  try { new window.Notification('An agent needs you', { body: title }); } catch { /* Some browsers permit only worker notifications. */ }
 }
 
 async function boot(message) {
@@ -585,6 +612,7 @@ async function boot(message) {
   let timer = null;
   follow(() => '/v1/events', (ev) => {
     if (ev.type === '_ready') { refresh(); return; }
+    if (ev.type === 'permission.requested') void alertInHiddenTab(ev.data.title);
     clearTimeout(timer); timer = setTimeout(refresh, 120);
   });
   addEventListener('keydown', (e) => {

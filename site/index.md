@@ -29,7 +29,7 @@ Cortex starts supported coding CLIs and can use a model server you provide. <!--
 | Thirteen more adapters from the public Agent Client Protocol registry | Listed when the command passes detection. <!-- claim:C13 --> |
 | An agent driving the host over HTTP, MCP or the command line | Works <!-- claim:C14 --> |
 | iPhone app | SwiftUI source and tests included. <!-- claim:C15 --> |
-| Notifications while the phone sleeps | Unavailable <!-- claim:C16 --> |
+| Notifications while the native iPhone app sleeps | Unavailable <!-- claim:C16 --> |
 | Android | Installable web app <!-- claim:C150 --> Native app source and tests included. <!-- claim:C151 --> |
 | Public package or desktop app | Unavailable <!-- claim:C17 --> |
 
@@ -63,7 +63,7 @@ API refusals are JSON with `code`, `message` and `fix`. <!-- claim:C23 --> POST 
 - The host listens on 127.0.0.1 unless you start it on another address. <!-- claim:C24 -->
 - The claim call `POST /v1/pair` accepts a one-time code in the JSON body. <!-- claim:C25 --> The other `/v1` calls require a token. <!-- claim:C25 --> The owner token file is mode 0600 and the host stores only SHA-256 hashes of device tokens. <!-- claim:C25 -->
 - The host has no telemetry, analytics or update check. <!-- claim:C26 --> The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. <!-- claim:C26 --> In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected server. <!-- claim:C26 -->
-- If you turn on notifications in the installed web app, the host sends an encrypted message with only the message type, session ID and approval ID to your browser’s push service when an approval is waiting. <!-- claim:C170 -->
+- When an approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription. <!-- claim:C170 -->
 - Agent programs handle their own login. <!-- claim:C27 --> Cortex does not read, store or forward the login or start a sign-in. <!-- claim:C27 --> It starts the program with the host environment, plus any configured overrides. <!-- claim:C27 --> The vendor program may send work to its vendor under your account. <!-- claim:C27 -->
 - For a model server you add, `api_key_env` names an environment variable the host reads and sends as a Bearer header to that server’s configured endpoints. <!-- claim:C28 --> The host does not write the header to session files. <!-- claim:C28 -->
 - By default, sessions are plain text files under `~/.cortex/host/sessions`. <!-- claim:C29 --> `CORTEX_HOST_HOME` changes the host folder. <!-- claim:C29 -->

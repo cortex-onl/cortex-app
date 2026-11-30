@@ -516,7 +516,10 @@ test('paired push uses the device token for worker approvals and stops at revoca
   const ecdh = createECDH('prime256v1');
   const keys = { p256dh: ecdh.generateKeys().toString('base64url'), auth: randomBytes(16).toString('base64url') };
   const subscribe = (endpoint, auth) => host.ok('POST', '/v1/push/subscriptions', { endpoint, keys }, auth);
-  const ownerSubscription = await subscribe(oldEndpoint);
+  const ownerRegistrationId = 'push_abcdef1234567890abcdef1234567890';
+  const ownerSubscription = await host.ok('POST', '/v1/push/subscriptions', {
+    endpoint: oldEndpoint, keys, registration_id: ownerRegistrationId,
+  });
   const owner = host.env.CORTEX_HOST_TOKEN;
 
   // Seed notification state from the owner app, then run the installed app and worker
@@ -529,13 +532,14 @@ test('paired push uses the device token for worker approvals and stops at revoca
       getSubscription: async () => current,
       subscribe: async () => {
         assert.equal(current, undefined);
-        return (current = { toJSON: () => ({ endpoint, keys }) });
+        return (current = { endpoint, toJSON: () => ({ endpoint, keys }) });
       },
     },
   };
   const settings = {
     window: { isSecureContext: true, PushManager: {}, Notification: {}, indexedDB: true },
-    navigator: { serviceWorker: { ready: Promise.resolve(registration), register: async () => registration, getRegistration: async () => registration } },
+    navigator: { serviceWorker: { ready: Promise.resolve(registration), register: async () => registration, getRegistration: async () => registration },
+      locks: { request: (_name, action) => action() } },
   };
   const indexedDB = {
     open() {
@@ -591,6 +595,10 @@ test('paired push uses the device token for worker approvals and stops at revoca
   assert.equal(workerState, undefined);
   await toggle.handlers.change();
   assert.equal(toggle.checked, true);
+  const direct = await view.waitFor((node) => node.tag === 'label' &&
+    node.children.some((child) => child.text === 'Allow from notifications without reviewing the action'));
+  direct.children[0].checked = true;
+  await direct.children[0].handlers.change();
   assert.equal(workerState?.token, token);
   const pairedSub = workerState.id;
   const paired = { token };
@@ -599,12 +607,23 @@ test('paired push uses the device token for worker approvals and stops at revoca
   assert.deepEqual((await host.ok('GET', '/v1/push/subscriptions', undefined, paired)).subscriptions.map(({ id }) => id), [pairedSub]);
   assert.deepEqual(await host.ok('DELETE', `/v1/push/subscriptions/${ownerSubscription.id}`, undefined, paired), { removed: false });
   assert.equal((await host.call('POST', '/v1/push/subscriptions', { endpoint: oldEndpoint, keys }, paired)).data.error.code, 'push_subscription_in_use');
+  const collision = await host.call('POST', '/v1/push/subscriptions', {
+    endpoint, keys, registration_id: ownerRegistrationId,
+  }, paired);
+  assert.equal(collision.status, 409);
+  assert.equal(collision.data.error.code, 'push_registration_id_in_use');
   assert.deepEqual(await host.ok('POST', '/v1/push/test', {}, paired), { sent: 1, removed: 0, failed: 0 });
   assert.deepEqual(deliveries, ['/paired']);
 
   const session = await host.ok('POST', '/v1/sessions', { agent: 'mock', cwd: host.project, prompt: 'edit one file' });
   assert.equal((await host.ok('GET', `/v1/sessions/${session.id}/wait?timeout_s=5`)).reason, 'permission_requested');
   const [permission] = (await host.ok('GET', '/v1/permissions')).permissions;
+  const route = `/#/approval/${session.id}/${permission.id}`;
+  const review = await browser(host, host.base + route, token, settings);
+  await review.waitFor((node) => node.tag === 'div' && node.attrs.get('data-perm') === permission.id);
+  assert.equal(review.requests.some(({ path }) => path === `/v1/permissions/${permission.id}`), false);
+  const unrelated = await browser(host, host.base + route.replace(session.id, 'ses_000000000000'), token, settings);
+  await unrelated.waitFor((node) => node.text === 'This approval is no longer waiting.');
   const readOnly = { token: (await host.device(['read'])).token };
   for (const [path, body] of [[`/v1/permissions/${permission.id}`, { decision: 'allow' }], ['/v1/push/subscriptions', { endpoint, keys }]]) {
     const refused = await host.call('POST', path, body, readOnly);
@@ -623,7 +642,8 @@ test('paired push uses the device token for worker approvals and stops at revoca
   let answered;
   events.get('notificationclick')({
     action: 'allow',
-    notification: { data: { type: 'approval_waiting', session_id: session.id, permission_id: permission.id }, close() {} },
+    notification: { data: { type: 'approval_waiting', session_id: session.id, permission_id: permission.id,
+      subscription: pairedSub, directAllow: true }, close() {} },
     waitUntil: (promise) => { answered = promise; },
   });
   await answered;

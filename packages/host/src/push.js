@@ -1,5 +1,6 @@
 import { ECDH } from 'node:crypto';
-import { chmodSync, linkSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fchmodSync, fstatSync, linkSync, mkdirSync, openSync,
+  readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ApiError, newId } from './util.js';
 import { encryptPush, generateVapidKey, loadVapidKey, vapidAuthorization } from './web-push.js';
@@ -51,20 +52,29 @@ function subscriptionKeys(keys) {
 }
 
 function readPrivate(file, fallback) {
-  try {
-    chmodSync(file, 0o600);
-    return JSON.parse(readFileSync(file, 'utf8'));
-  } catch (err) {
+  if (!constants.O_NOFOLLOW || !constants.O_NONBLOCK) throw new Error('Safe push state file opens are unavailable');
+  let fd;
+  try { fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
+  catch (err) {
     if (err.code === 'ENOENT') return fallback;
     throw err;
   }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error('Expected a regular push state file');
+    if ((stat.mode & 0o7777) !== 0o600) fchmodSync(fd, 0o600);
+    return JSON.parse(readFileSync(fd, 'utf8'));
+  } finally { closeSync(fd); }
 }
 
 function writePrivate(file, value, publish = renameSync) {
   const tmp = `${file}.${newId('tmp')}`;
+  const fd = openSync(tmp, 'wx', 0o600);
   try {
-    writeFileSync(tmp, JSON.stringify(value) + '\n', { mode: 0o600, flag: 'wx' });
-    chmodSync(tmp, 0o600);
+    try {
+      fchmodSync(fd, 0o600);
+      writeFileSync(fd, JSON.stringify(value) + '\n');
+    } finally { closeSync(fd); }
     publish(tmp, file);
   } finally { rmSync(tmp, { force: true }); }
 }
@@ -82,20 +92,35 @@ export function createPush({ home, config = {}, hub, deviceActive }) {
   const subject = config?.subject ?? 'https://cortex.onl';
   const file = join(home, 'push-subscriptions.json');
   const keyFile = join(home, 'vapid.json');
+  const lock = join(home, 'push-subscriptions.lock');
   const shutdown = new AbortController();
-  let subscriptions;
   let vapid;
 
   function all() {
-    try {
-      subscriptions ??= new Map(readPrivate(file, []).map((sub) => [sub.id, sub]));
-      return subscriptions;
-    } catch { throw storageError(); }
+    try { return new Map(readPrivate(file, []).map((sub) => [sub.id, sub])); }
+    catch { throw storageError(); }
   }
 
-  function save(next) {
-    try { writePrivate(file, [...next.values()]); } catch { throw storageError(); }
-    subscriptions = next;
+  // Reads use the last published snapshot. Only writers need to hold the directory lock.
+  function update(change) {
+    try { mkdirSync(lock, { mode: 0o700 }); }
+    catch (err) {
+      if (err.code === 'EEXIST') {
+        throw new ApiError(503, 'push_storage_busy', 'The push subscription store is locked.',
+          'Retry the request. If the lock persists after stopping every host using this folder, remove the empty push-subscriptions.lock directory.');
+      }
+      throw storageError();
+    }
+    try {
+      const next = all();
+      const result = change(next);
+      if (result) writePrivate(file, [...next.values()]);
+      return result;
+    } catch (err) {
+      throw err instanceof ApiError ? err : storageError();
+    } finally {
+      try { rmdirSync(lock); } catch { throw storageError(); }
+    }
   }
 
   function key() {
@@ -119,38 +144,47 @@ export function createPush({ home, config = {}, hub, deviceActive }) {
   const ownedBy = (sub, deviceId) => deviceId === undefined || sub.device_id === deviceId;
   const active = (sub) => sub.device_id === undefined || deviceActive(sub.device_id);
 
-  function subscribe({ endpoint, keys, name }, deviceId) {
+  function subscribe({ endpoint, keys, name, registration_id }, deviceId) {
     const url = endpointUrl(endpoint, extras);
     if (!url) {
       throw badField('endpoint', 'The push endpoint is not allowed.',
         'Use an HTTPS browser push service endpoint or an endpoint explicitly allowed in the host config.');
     }
     const checkedKeys = subscriptionKeys(keys);
-    const next = new Map(all());
-    const existing = [...next.values()].find((sub) => sub.endpoint === url.href);
-    if (existing && active(existing) && existing.device_id !== deviceId) {
-      throw new ApiError(409, 'push_subscription_in_use', 'This subscription is registered to another credential.',
-        'Turn browser notifications off and back on to create a new subscription.');
+    if (registration_id !== undefined && !/^push_[a-f0-9]{32}$/.test(registration_id)) {
+      throw badField('registration_id', 'The push registration ID is invalid.', 'Use push_ followed by 32 lowercase hexadecimal digits.');
     }
-    const id = existing?.id || newId('push');
-    const sub = { id, endpoint: url.href, keys: checkedKeys, name: name ?? null };
-    if (deviceId !== undefined) sub.device_id = deviceId;
-    next.set(id, sub);
-    key();
-    save(next);
-    return view(sub);
+    contact();
+    return update((next) => {
+      const existing = [...next.values()].find((sub) => sub.endpoint === url.href);
+      if (existing && active(existing) && existing.device_id !== deviceId) {
+        throw new ApiError(409, 'push_subscription_in_use', 'This subscription is registered to another credential.',
+          'Turn browser notifications off and back on to create a new subscription.');
+      }
+      const id = registration_id ?? existing?.id ?? newId('push');
+      if (next.has(id) && id !== existing?.id) {
+        throw new ApiError(409, 'push_registration_id_in_use', 'The push registration ID is already in use.',
+          'Generate a new registration ID and retry.', 'registration_id');
+      }
+      const sub = { id, endpoint: url.href, keys: checkedKeys, name: name ?? null, revision: newId('rev') };
+      if (deviceId !== undefined) sub.device_id = deviceId;
+      key();
+      if (existing && id !== existing.id) next.delete(existing.id);
+      next.set(id, sub);
+      return view(sub);
+    });
   }
 
   function view({ id, endpoint, name }) {
     return { id, origin: new URL(endpoint).origin, name };
   }
 
-  function remove(id, expected = all().get(id)) {
-    if (!expected || all().get(id) !== expected) return false;
-    const next = new Map(all());
-    next.delete(id);
-    save(next);
-    return true;
+  function remove(id, matches) {
+    return update((next) => {
+      const current = next.get(id);
+      if (!current || !matches(current)) return false;
+      return next.delete(id);
+    });
   }
 
   async function send(sub, url, payload, vapidKey, vapidSubject) {
@@ -169,7 +203,9 @@ export function createPush({ home, config = {}, hub, deviceActive }) {
       await res.body?.cancel().catch(() => {});
     } catch { return 'failed'; }
     if (status === 404 || status === 410) {
-      return remove(sub.id, sub) ? 'removed' : 'failed';
+      // A response to an older registration must not delete a refresh by another host.
+      try { return remove(sub.id, (current) => current.revision === sub.revision) ? 'removed' : 'failed'; }
+      catch { return 'failed'; }
     }
     return status >= 200 && status < 300 ? 'sent' : 'failed';
   }
@@ -208,13 +244,13 @@ export function createPush({ home, config = {}, hub, deviceActive }) {
   }
   hub.on('event', notify);
   return {
-    key: () => ({ public_key: key().publicKey }),
+    key: () => {
+      contact();
+      return { public_key: key().publicKey };
+    },
     subscribe,
     list: (deviceId) => ({ subscriptions: visible(deviceId).map(view) }),
-    unsubscribe: (id, deviceId) => {
-      const sub = all().get(id);
-      return { removed: Boolean(sub && ownedBy(sub, deviceId) && remove(id, sub)) };
-    },
+    unsubscribe: (id, deviceId) => ({ removed: remove(id, (sub) => ownedBy(sub, deviceId)) }),
     test: (deviceId) => deliver({ type: 'test' }, deviceId),
     close: () => { hub.off('event', notify); shutdown.abort(); },
   };

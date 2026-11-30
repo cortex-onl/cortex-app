@@ -81,7 +81,7 @@
       <tr><th scope="row" data-claim="C13">Thirteen more adapters from the public Agent Client Protocol registry</th><td data-claim="C13"><b class="part">Untested</b> Listed when the command passes detection</td></tr>
       <tr><th scope="row" data-claim="C14">An agent driving the host over HTTP, MCP or the command line</th><td data-claim="C14"><b class="yes">Works</b></td></tr>
       <tr><th scope="row" data-claim="C15">iPhone app</th><td data-claim="C15"><b class="part">Source</b> SwiftUI app and tests included</td></tr>
-      <tr><th scope="row" data-claim="C16">Notifications while the phone sleeps</th><td data-claim="C16"><b class="no">Not yet</b></td></tr>
+      <tr><th scope="row" data-claim="C16">Notifications while the native iPhone app sleeps</th><td data-claim="C16"><b class="no">Not yet</b></td></tr>
       <tr><th scope="row" data-claim="C150">Android</th><td data-claim="C150">Installable web app. <span data-claim="C151">Native app source and tests included.</span></td></tr>
       <tr><th scope="row" data-claim="C17">Public package or desktop app</th><td data-claim="C17"><b class="no">Not yet</b></td></tr>
     </tbody>
@@ -126,7 +126,7 @@ curl -s "http://127.0.0.1:7717/v1/sessions/$ID/wait?timeout_s=120" \
     <li data-claim="C24">The host listens on 127.0.0.1 unless you start it on another address.</li>
     <li data-claim="C25">The claim call <code>POST /v1/pair</code> accepts a one-time code in the JSON body. The other <code>/v1</code> calls require a token. The owner token file is mode 0600 and the host stores only SHA-256 hashes of device tokens.</li>
     <li data-claim="C26">The host has no telemetry, analytics or update check. The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected server.</li>
-    <li data-claim="C170">If you turn on notifications in the installed web app, the host sends an encrypted message with only the message type, session ID and approval ID to your browser’s push service when an approval is waiting.</li>
+    <li data-claim="C170">When an approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription.</li>
     <li data-claim="C27">Agent programs handle their own login. Cortex does not read, store or forward the login or start a sign-in. It starts the program with the host environment, plus any configured overrides. The program may send work to its vendor under your account.</li>
     <li data-claim="C28">For a model server you add, <code>api_key_env</code> names an environment variable the host reads and sends as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.</li>
     <li data-claim="C29">By default, sessions are plain text files under <code>~/.cortex/host/sessions</code>. <code>CORTEX_HOST_HOME</code> changes the host folder.</li>

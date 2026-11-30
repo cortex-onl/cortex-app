@@ -1317,7 +1317,7 @@
   "/v1/push/key": {
    "get": {
     "operationId": "push.key",
-    "summary": "Get the base64url VAPID public key for browser push.",
+    "summary": "Validate the VAPID contact and get the base64url public key for browser push.",
     "parameters": [],
     "security": [
      {
@@ -1412,6 +1412,10 @@
          "name": {
           "type": "string",
           "description": "An optional name for the device."
+         },
+         "registration_id": {
+          "type": "string",
+          "description": "Optional browser enrollment ID, push_ followed by 32 lowercase hexadecimal digits. It becomes the subscription ID."
          }
         },
         "required": [
@@ -1505,7 +1509,7 @@
   "/v1/push/test": {
    "post": {
     "operationId": "push.test",
-    "summary": "Send a test notification to this device, or to all active subscriptions with the owner token, and count delivery outcomes.",
+    "summary": "Attempt a test notification to this device, or to all active subscriptions with the owner token, and count push-service responses and request failures. The sent count records HTTP 2xx responses from the service.",
     "parameters": [],
     "security": [
      {
