@@ -23,11 +23,11 @@ const seaMain = at('../../../scripts/sea-main.cjs');
 const readme = at('../../../README.md');
 const manifest = JSON.parse(readFileSync(join(host, 'package.json'), 'utf8'));
 const tarball = 'cortex-onl-host-' + manifest.version + '.tgz';
-const seaSupported = process.config.variables.single_executable_application !== false && /^\s*--build-sea(?:[=\s]|$)/m.test(execFileSync(process.execPath, ['--help'], { encoding: 'utf8' }));
-const seaSkip = seaSupported ? false : process.version + ' does not support node --build-sea';
+let packagerModule;
+const seaSkip = (await packaging()).seaUnavailableReason() || false;
+const seaSupported = !seaSkip;
 const standIn = '#!/bin/sh\nprintf "stand-in\\n"\n';
 const digest = createHash('sha256').update(standIn).digest('hex');
-let packagerModule;
 
 async function packaging() {
   if (!packagerModule) {
@@ -199,6 +199,28 @@ test('the SEA checkpoint module loads and selects the embedded restore entry', a
     ['--cortex-terminal-worker']);
 });
 
+test('the SEA bootstrap dispatches both workers and passes their arguments', () => {
+  // Replace only the SEA asset reader. Run the actual bootstrap with Node's SEA argv layout.
+  const preload = `
+    import { createRequire } from 'node:module';
+    createRequire(process.cwd() + '/fixture.cjs')('node:sea').getAsset = (key) =>
+      'console.log(JSON.stringify({key:' + JSON.stringify(key) + ', args:process.argv.slice(2)}))';
+  `;
+  for (const [flag, worker, args] of [
+    ['--cortex-checkpoint-restore', 'checkpoint-restore', ['/work', 'workspace-key', '/stage']],
+    ['--cortex-terminal-worker', 'terminal-worker', ['config-payload']],
+    ['--version', 'cli', []],
+  ]) {
+    const argv = [flag, ...args];
+    const result = execFileSync(process.execPath, [
+      '--import', 'data:text/javascript,' + encodeURIComponent(preload), seaMain, ...argv,
+    ], { encoding: 'utf8', timeout: 10000 });
+    assert.deepEqual(JSON.parse(result), {
+      key: 'src/' + worker + '.js', args: worker === 'cli' ? argv : args,
+    });
+  }
+});
+
 test('static source assets stay inside the web root and hide filesystem errors', (t) => {
   const root = temporary(t);
   const web = join(root, 'web');
@@ -291,6 +313,35 @@ test('the packager explains when this Node.js build has single executable applic
   assert.equal(existsSync(output), false);
 });
 
+test('the packager explains when the Node executable lacks the SEA fuse', (t) => {
+  const output = join(temporary(t), 'dist');
+  const noFuse = String.raw`
+    import { createRequire, syncBuiltinESMExports } from 'node:module';
+    const require = createRequire(process.cwd() + '/fixture.cjs');
+    const childProcess = require('node:child_process');
+    const fs = require('node:fs');
+    const { spawnSync } = childProcess;
+    const { readFileSync } = fs;
+    Object.defineProperty(process, 'config', { value: { ...process.config, variables: {
+      ...process.config.variables, single_executable_application: true,
+    } } });
+    childProcess.spawnSync = (bin, args, options) =>
+      bin === process.execPath && args[0] === '--help' ? { status: 0, stdout: '  --build-sea=...\n' }
+        : bin === process.execPath && args[0] === '--build-sea' ? { status: 1 }
+        : spawnSync(bin, args, options);
+    fs.readFileSync = (file, ...args) =>
+      file === process.execPath ? Buffer.from('Node executable without an embedded fuse') : readFileSync(file, ...args);
+    syncBuiltinESMExports();
+  `;
+  const refused = spawnSync(process.execPath, [
+    '--import', 'data:text/javascript,' + encodeURIComponent(noFuse), packager, '--out-dir', output,
+  ], { encoding: 'utf8', timeout: 10000 });
+  assert.equal(refused.status, 1, refused.stderr);
+  assert.match(refused.stderr, /lacks --build-sea support: the Node executable does not contain the SEA fuse/);
+  assert.match(refused.stderr, /Node\.js 26 or later/);
+  assert.equal(existsSync(output), false);
+});
+
 test('the single executable serves the host and its embedded client and docs', { skip: seaSkip, timeout: 120000 }, async (t) => {
   const root = temporary(t);
   const output = join(root, 'dist');
@@ -304,7 +355,7 @@ test('the single executable serves the host and its embedded client and docs', {
   const run = (args, options) => execFileSync(binary, args, { cwd: root, env, encoding: 'utf8', timeout: 10000, ...options });
   assert.equal(run(['--version']).trim(), manifest.version);
 
-  mkdirSync(home);
+  mkdirSync(home, { mode: 0o700 });
   const agents = Object.fromEntries(['claude', 'codex', 'codex-local', ...ACP_AGENTS.map((a) => a.id), ...ACP_REGISTRY_AGENTS.map((a) => a.id)]
     .map((id) => [id, { command: join(root, 'absent-agent') }]));
   const providers = ['ollama', 'lmstudio'].map((id) => ({ id, base_url: 'invalid-for-test' }));

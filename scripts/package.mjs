@@ -81,14 +81,22 @@ export function publishOutput(stage, output) {
   renameSync(stage, output);
 }
 
-function build(output) {
+export function seaUnavailableReason() {
   const help = run(process.execPath, ['--help'], { encoding: 'utf8' });
-  const turnedOff = process.config.variables?.single_executable_application === false;
-  if (turnedOff || !/^\s*--build-sea(?:[=\s]|$)/m.test(help)) {
-    throw new Error(turnedOff
-      ? `Node.js ${process.version} lacks --build-sea support: this build of Node.js has single executable applications turned off. Run this script with a Node.js 26 or later build that has them, such as the one from nodejs.org.`
-      : `Node.js ${process.version} lacks --build-sea. Run this script with Node.js 26 or later that supports node --build-sea.`);
+  const guidance = 'Run this script with Node.js 26 or later that supports node --build-sea.';
+  if (process.config.variables?.single_executable_application === false) {
+    return `Node.js ${process.version} lacks --build-sea support: this build of Node.js has single executable applications turned off. Run this script with a Node.js 26 or later build that has them, such as the one from nodejs.org.`;
   }
+  if (!/^\s*--build-sea(?:[=\s]|$)/m.test(help)) return `Node.js ${process.version} lacks --build-sea. ${guidance}`;
+  if (!readFileSync(process.execPath).includes('NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2:0')) {
+    return `Node.js ${process.version} lacks --build-sea support: the Node executable does not contain the SEA fuse. ${guidance}`;
+  }
+  return null;
+}
+
+function build(output) {
+  const unavailable = seaUnavailableReason();
+  if (unavailable) throw new Error(unavailable);
 
   const { version } = JSON.parse(readFileSync(join(host, 'package.json'), 'utf8'));
   const binary = binaryName();

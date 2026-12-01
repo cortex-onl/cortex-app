@@ -20,7 +20,7 @@ From a source checkout with Node.js 22 or later, start the host directly. <!-- c
 node packages/host/src/cli.js serve
 ```
 
-To build the packaged host locally, use Node.js 26 or later with `node --build-sea` and npm. <!-- claim:C160 --> The build publishes a single executable for the build machine’s platform and architecture and an npm tarball together into a new `dist/` directory. <!-- claim:C160 --> It refuses to replace an existing output directory. <!-- claim:C160 --> Windows output has an `.exe` extension, and macOS output is ad hoc signed with `codesign`. <!-- claim:C160 --> The executable includes the browser client, host guide and OpenAPI document. <!-- claim:C160 --> Some Node.js builds have single executable applications turned off; the build stops and says so. <!-- claim:C162 -->
+To build the packaged host locally, use npm and a Node.js 26 or later executable with `node --build-sea` support and an embedded SEA fuse. <!-- claim:C160 --> The build publishes a single executable for the build machine’s platform and architecture and an npm tarball together into a new `dist/` directory. <!-- claim:C160 --> It refuses to replace an existing output directory. <!-- claim:C160 --> Windows output has an `.exe` extension, and macOS output is ad hoc signed with `codesign`. <!-- claim:C160 --> The executable includes the browser client, host guide and OpenAPI document. <!-- claim:C160 --> The packager explains when Node.js lacks SEA support, including when the executable lacks the embedded fuse. <!-- claim:C162 -->
 
 ```sh
 node scripts/package.mjs

@@ -19,12 +19,13 @@ registerHooks({
   },
 });
 
-const entry = process.argv[1] === '--cortex-checkpoint-restore'
-  ? 'cortex-sea:/src/checkpoint-restore.js'
-  : process.argv[1] === '--cortex-terminal-worker'
-    ? 'cortex-sea:/src/terminal-worker.js'
-    : 'cortex-sea:/src/cli.js';
-import(entry).catch((err) => {
+const workers = new Map([
+  ['--cortex-checkpoint-restore', 'cortex-sea:/src/checkpoint-restore.js'],
+  ['--cortex-terminal-worker', 'cortex-sea:/src/terminal-worker.js'],
+]);
+const worker = workers.get(process.argv[2]);
+if (worker) process.argv.splice(2, 1);
+import(worker || 'cortex-sea:/src/cli.js').catch((err) => {
   console.error(err);
   process.exitCode = 1;
 });
