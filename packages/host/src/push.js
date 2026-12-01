@@ -163,15 +163,19 @@ export function createPush({ home, config = {}, hub, deviceActive }) {
       }
       const sub = { id, endpoint: url.href, keys: checkedKeys, name: name ?? null, revision: newId('rev') };
       if (deviceId !== undefined) sub.device_id = deviceId;
-      if (!existing || existing.device_id !== deviceId) {
-        const count = [...next.values()].filter((row) => row.device_id === deviceId && eligible(row)).length;
-        if (!existing && next.size >= HOST_SUBSCRIPTIONS) {
-          for (const row of next.values()) if (!eligible(row)) next.delete(row.id);
-        }
-        if (count >= CREDENTIAL_SUBSCRIPTIONS || (!existing && next.size >= HOST_SUBSCRIPTIONS)) {
-          throw new ApiError(409, 'push_subscription_limit', 'The push subscription limit has been reached.',
-            'Remove an unused subscription before registering a new one.');
-        }
+      const addsRow = !existing || existing.device_id !== deviceId;
+      // Every stored row for this credential counts, eligible under the current config or not.
+      const storedForCredential = [...next.values()].filter((row) => row.device_id === deviceId).length;
+      if (addsRow && storedForCredential >= CREDENTIAL_SUBSCRIPTIONS) {
+        throw new ApiError(409, 'push_subscription_limit', 'The push subscription limit has been reached.',
+          'Remove an unused subscription before registering a new one.');
+      }
+      if (!existing && next.size >= HOST_SUBSCRIPTIONS) {
+        for (const row of next.values()) if (!eligible(row)) next.delete(row.id);
+      }
+      if (!existing && next.size >= HOST_SUBSCRIPTIONS) {
+        throw new ApiError(409, 'push_subscription_limit', 'The push subscription limit has been reached.',
+          'Remove an unused subscription before registering a new one.');
       }
       key(true);
       if (existing && id !== existing.id) next.delete(existing.id);

@@ -1026,6 +1026,40 @@ test('push works in a private host directory beneath an owner-primary-group pare
   assert.throws(() => push.key(), { code: 'push_storage_error' });
 });
 
+test('a credential cap counts every stored subscription and refuses the ninth', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'cortex-push-cap-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const urls = Array.from({ length: 10 }, (_, i) => `http://127.0.0.1:9/push-${i}`);
+  const { keys } = device();
+  const opened = [];
+  const open = (extra_endpoints) => {
+    const push = createPush({ home, config: { extra_endpoints }, hub: new EventEmitter(), deviceActive: () => true });
+    opened.push(push);
+    return push;
+  };
+  t.after(() => { for (const push of opened) push.close(); });
+  const stored = () => JSON.parse(readFileSync(join(home, 'push-subscriptions.json'), 'utf8'))
+    .filter((row) => row.device_id === 'cred');
+  const first = open(urls.slice(0, 8));
+  for (let i = 0; i < 8; i++) first.subscribe({ endpoint: urls[i], keys }, 'cred');
+  assert.equal(stored().length, 8);
+  assert.throws(() => first.subscribe({ endpoint: urls[8], keys }, 'cred'), { code: 'bad_field', field: 'endpoint' });
+  const hidden = open([]);
+  assert.deepEqual(hidden.list('cred').subscriptions, []);
+  assert.equal(stored().length, 8);
+  const partial = open(urls.slice(8));
+  let ninth = 'accepted';
+  try { partial.subscribe({ endpoint: urls[8], keys }, 'cred'); }
+  catch (err) { ninth = err.code; }
+  try { partial.subscribe({ endpoint: urls[9], keys }, 'cred'); }
+  catch { /* Both late enrollments are over the stored cap. */ }
+  const restored = open(urls);
+  assert.equal(ninth, 'push_subscription_limit');
+  assert.notEqual(ninth, 'bad_field');
+  assert.equal(stored().length, 8);
+  assert.equal(restored.list('cred').subscriptions.length, 8);
+});
+
 test('subscription limits reserve space across credentials and let existing registrations refresh', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'cortex-push-limits-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
