@@ -5,7 +5,9 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { changes } from '../src/changes.js';
+import { OPS } from '../src/ops.js';
 import { which } from '../src/util.js';
 const changesHref = new URL('../src/changes.js', import.meta.url).href;
 
@@ -301,4 +303,32 @@ test('a fifo Git entry is refused by name', async (t) => {
   assert.deepEqual(result.files, []);
   assert.match(result.summary, /fifo/);
   assert.doesNotMatch(result.summary, /not a git repository/);
+});
+
+test('untracked files are included and a rename is a deletion and an addition', async (t) => {
+  const root = rootDir(t);
+  const repo = join(root, 'repo');
+  repoWithCommit(repo, 'note.txt', 'kept\n');
+  git(repo, ['mv', 'note.txt', 'renamed.txt']);
+  writeFileSync(join(repo, 'extra.txt'), 'fresh\n');
+  const result = await changes(realpathSync(repo));
+  assert.equal(result.git, true, result.summary);
+  assert.equal(result.truncated, false, result.summary);
+  const byPath = new Map(result.files.map((file) => [file.path, file.change]));
+  assert.equal(byPath.get('note.txt'), 'deleted');
+  assert.equal(byPath.get('renamed.txt'), 'added');
+  assert.equal(byPath.get('extra.txt'), 'new');
+  assert.match(result.patch, /\n\+fresh\n/);
+});
+
+test('the published cone sparse sentence describes the session folder', () => {
+  const summary = OPS.find((op) => op.name === 'sessions.changes').summary;
+  const root = fileURLToPath(new URL('../../..', import.meta.url));
+  const texts = [summary, ...['docs/CLAIMS.md', 'README.md', 'site/index.md', 'site/index.html'].map((rel) => readFileSync(join(root, rel), 'utf8'))];
+  for (const text of texts) {
+    assert.match(text, /keeps skip-worktree entries out of the review and lists changes inside the session folder/);
+    assert.match(text, /Untracked files are included/);
+    assert.match(text, /A rename is shown as a deletion and an addition/);
+    assert.doesNotMatch(text, /lists the same paths as/);
+  }
 });
