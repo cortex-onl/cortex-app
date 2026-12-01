@@ -3296,7 +3296,7 @@
   "/v1/peers/{name}/call": {
    "post": {
     "operationId": "peers.call",
-    "summary": "Forward a non-streaming Cortex operation on a safe /v1 route advertised with recognized scope metadata by the peer. Peer, device, terminal, event, chained delegation and delegated-memory operations are excluded. The peer status and body pass through; non-JSON bodies use application/octet-stream.",
+    "summary": "Forward a non-streaming Cortex operation on a safe /v1 route advertised with recognized scope metadata by the peer. Peer, device, terminal, event, chained delegation and delegated-memory operations are excluded. Complete replies retain the peer status and body, and non-JSON bodies use application/octet-stream. A lost reply to a forwarded Git write, session create, spawn, close, restore or memory capture can leave its outcome unknown.",
     "parameters": [
      {
       "name": "name",

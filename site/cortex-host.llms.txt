@@ -447,7 +447,7 @@ Required scope: `admin`.
 
 ### peers.call
 
-`POST /v1/peers/{name}/call` Forward a non-streaming Cortex operation on a safe /v1 route advertised with recognized scope metadata by the peer. Peer, device, terminal, event, chained delegation and delegated-memory operations are excluded. The peer status and body pass through; non-JSON bodies use application/octet-stream.
+`POST /v1/peers/{name}/call` Forward a non-streaming Cortex operation on a safe /v1 route advertised with recognized scope metadata by the peer. Peer, device, terminal, event, chained delegation and delegated-memory operations are excluded. Complete replies retain the peer status and body, and non-JSON bodies use application/octet-stream. A lost reply to a forwarded Git write, session create, spawn, close, restore or memory capture can leave its outcome unknown.
 Required scope: `control`.
 - `name` (string, required, in the path): The configured peer name.
 - `op` (string, required): An eligible operation ID from the peer’s OpenAPI document.

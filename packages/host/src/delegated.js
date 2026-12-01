@@ -105,7 +105,7 @@ export class DelegatedSessions {
   }
 
   settleGitActions(pointer) {
-    const pending = this.peers.actions.filter((action) => action.session === pointer.id);
+    const pending = this.peers.unresolvedActions(pointer.id);
     if (!pending.length) return;
     const seen = new Set(this.localOutcomes(pointer.id).map((item) => item.data?.action));
     for (const action of pending) {

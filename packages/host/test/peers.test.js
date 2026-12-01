@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
 import { callOp } from '../src/client.js';
@@ -49,7 +50,7 @@ async function listen(t, server, stopped) {
 }
 
 async function start(t, home, extraConfig = {}) {
-  mkdirSync(home, { recursive: true });
+  mkdirSync(home, { recursive: true, mode: 0o700 });
   const ids = ['claude', 'codex', 'codex-local', ...[...ACP_AGENTS, ...ACP_REGISTRY_AGENTS].map(({ id }) => id)];
   writeFileSync(join(home, 'config.json'), JSON.stringify({
     agents: Object.fromEntries(ids.map((id) => [id, { command: join(home, 'no-program') }])),
@@ -159,6 +160,11 @@ test('delegated spawn records and returns an addressable local child pointer', a
   assert.equal(child.parent.session, parent.id);
   assert.equal((await a.ok('GET', `/v1/sessions/${child.id}`)).id, child.id);
   assert.equal((await b.ok('GET', `/v1/sessions/${child.remote_id}`)).parent.session, parent.remote_id);
+  const again = await a.ok('POST', `/v1/sessions/${parent.id}/children`, { prompt: 'child task' });
+  assert.notEqual(again.id, child.id);
+  assert.notEqual(again.remote_id, child.remote_id);
+  const claims = readFileSync(new URL('../../../docs/CLAIMS.md', import.meta.url), 'utf8');
+  assert.match(claims, /^\| C189 \| Delegated creation is idempotent when the caller reuses its request_id\. Each successful delegated spawn gets a new local child pointer\./m);
 });
 
 test('revoking the peer device returns the peer 401 and body verbatim', async (t) => {
@@ -841,8 +847,11 @@ test('a dropped delegated Git write remains in the session log after the next st
     body: '{}',
     signal: controller.signal,
   });
-  for (let i = 0; i < 100 && !hang; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+  for (const deadline = Date.now() + 5000; !hang && Date.now() < deadline;) await delay(20);
   assert.ok(hang, 'the peer accepted the push');
+  assert.equal((await a.ok('GET', `/v1/sessions/${session.id}/git`)).branch, 'main');
+  const journal = join(a.home, 'peer-actions.json');
+  assert.equal(JSON.parse(readFileSync(journal, 'utf8')).length, 1, 'status must keep the in-flight write');
   controller.abort();
   await pending.catch(() => {});
   hang.destroy();
@@ -860,4 +869,125 @@ test('a dropped delegated Git write remains in the session log after the next st
   assert.match(unknown[0].data.fix, /Inspect the branch/);
   const again = await a.ok('GET', `/v1/sessions/${session.id}/events`);
   assert.equal(again.events.filter((event) => event.type === 'git.outcome_unknown').length, 1);
+});
+
+test('forwarded Git writes keep prior journal entries across a host restart', async (t) => {
+  const { root } = workspace(t);
+  const home = join(root, 'a');
+  mkdirSync(home, { mode: 0o700 });
+  const file = join(home, 'peer-actions.json');
+  const prior = { id: 'action_0123456789ab', peer: 'b', session: null, operation: 'git.push',
+    started_at: '2026-01-01T00:00:00.000Z' };
+  writeFileSync(file, JSON.stringify([prior]), { mode: 0o600 });
+  const a = await start(t, home);
+  const peer = await listen(t, createServer((req, res) => {
+    if (req.url === '/openapi.json') return res.end(JSON.stringify({ paths: {
+      '/v1/sessions/{id}/git/commits': { post: { operationId: 'git.commit', 'x-cortex-scope': 'git' } },
+    } }));
+    res.setHeader('content-type', 'application/json');
+    res.end('{"sha":"fixture"}');
+  }));
+  await a.ok('PUT', '/v1/peers/b', { url: peer, token: 'x'.repeat(43) });
+  assert.deepEqual(await a.ok('POST', '/v1/peers/b/call', { op: 'git.commit', input: { id: 'ses_fixture' } }), { sha: 'fixture' });
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), [prior]);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+});
+
+test('an unsafe peer-action journal blocks a Git write and preserves the journal', async (t) => {
+  const { root } = workspace(t);
+  const home = join(root, 'a');
+  mkdirSync(home, { mode: 0o700 });
+  const target = join(root, 'target.json');
+  writeFileSync(target, '[{"fixture":true}]', { mode: 0o600 });
+  const file = join(home, 'peer-actions.json');
+  symlinkSync(target, file);
+  const a = await start(t, home);
+  let invoked = false;
+  const peer = await listen(t, createServer((req, res) => {
+    if (req.url === '/openapi.json') return res.end(JSON.stringify({ paths: {
+      '/v1/sessions/{id}/git/commits': { post: { operationId: 'git.commit', 'x-cortex-scope': 'git' } },
+    } }));
+    invoked = true;
+    res.end('{}');
+  }));
+  await a.ok('PUT', '/v1/peers/b', { url: peer, token: 'x'.repeat(43) });
+  await refusal(await a.request('POST', '/v1/peers/b/call', { op: 'git.commit', input: { id: 'ses_fixture' } }),
+    503, 'peer_action_journal_unavailable');
+  assert.equal(invoked, false);
+  assert.equal(readFileSync(file, 'utf8'), '[{"fixture":true}]');
+});
+
+test('partial or oversized peer Git replies retain the journal until a complete reply', async (t) => {
+  const { root } = workspace(t);
+  const a = await start(t, join(root, 'a'));
+  const file = join(a.home, 'peer-actions.json');
+  const partial = Promise.withResolvers();
+  let oversize = false;
+  const peer = await listen(t, createServer((req, res) => {
+    if (req.url === '/openapi.json') return res.writeHead(202).end(JSON.stringify({ paths: {
+      '/v1/sessions/{id}/git/commits': { post: { operationId: 'git.commit', 'x-cortex-scope': 'git' } },
+    } }));
+    res.writeHead(200, { 'content-type': 'application/json' });
+    if (oversize) return res.end('x'.repeat(2_100_000));
+    res.write('{"sha":"');
+    partial.resolve(res);
+  }));
+  await a.ok('PUT', '/v1/peers/b', { url: peer, token: 'x'.repeat(43) });
+  const commit = () => a.request('POST', '/v1/peers/b/call', { op: 'git.commit', input: { id: 'ses_fixture' } });
+  const pending = commit();
+  const res = await partial.promise;
+  const deadline = Date.now() + 5000;
+  let reach;
+  try {
+    do {
+      reach = (await a.ok('GET', '/v1/peers')).peers[0].last_reach;
+      if (reach?.status === 200) break;
+      await delay(20);
+    } while (Date.now() < deadline);
+    assert.equal(reach.status, 200);
+  } finally {
+    res.destroy();
+  }
+  const response = await pending;
+  assert.equal(response.status, 409);
+  const { error } = await response.json();
+  const [saved] = JSON.parse(readFileSync(file, 'utf8'));
+  assert.ok(saved, 'the uncertain action is still in the journal');
+  assert.equal(error.code, 'peer_outcome_unknown');
+  assert.ok(error.fix.includes(saved.id));
+  oversize = true;
+  await refusal(await commit(), 502, 'peer_bad_response');
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).length, 2);
+});
+
+test('slow forwarded session writes can finish after three seconds and report interrupted outcomes', async (t) => {
+  const { root } = workspace(t);
+  const a = await start(t, join(root, 'a'));
+  const operations = { create: 'post', close: 'delete', spawn: 'post', restore: 'post' };
+  const held = Promise.withResolvers();
+  let wait = false;
+  const peer = await listen(t, createServer((req, res) => {
+    if (req.url === '/openapi.json') return res.end(JSON.stringify({ paths: Object.fromEntries(
+      Object.entries(operations).map(([name, method]) => [
+        '/v1/sessions/' + name, { [method]: { operationId: 'sessions.' + name, 'x-cortex-scope': 'control' } },
+      ]),
+    ) }));
+    if (wait) return held.resolve();
+    setTimeout(() => {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ operation: req.url.split('/').at(-1) }));
+    }, 3200).unref();
+  }));
+  await a.ok('PUT', '/v1/peers/b', { url: peer, token: 'x'.repeat(43) });
+  const forward = (name, input = {}) => a.request('POST', '/v1/peers/b/call', { op: 'sessions.' + name, input });
+  await Promise.all(Object.keys(operations).map(async (name) => {
+    const response = await forward(name);
+    assert.equal(response.status, 200, name);
+    assert.deepEqual(await response.json(), { operation: name });
+  }));
+  wait = true;
+  const pending = forward('spawn');
+  await held.promise;
+  await a.ok('DELETE', '/v1/peers/b');
+  await refusal(await pending, 409, 'peer_outcome_unknown');
 });

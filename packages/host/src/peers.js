@@ -39,6 +39,17 @@ const blockedPath = /^\/v1\/(peers|devices|terminals|pair|events)(\/|$)/;
 const methods = ['get', 'post', 'put', 'patch', 'delete'];
 const MAX_REPLY_BYTES = 2_000_000;
 const MAX_CALLS_PER_PEER = 8;
+const GIT_WRITE_DEADLINES = new Map([
+  ['git.commit', 90_000], ['git.push', 100_000], ['git.pr', 130_000],
+]);
+// Leave time for Git, agent shutdown, and checkpoint Git operations plus the restore worker.
+const SESSION_WRITE_DEADLINES = new Map([
+  ['sessions.create', 120_000], ['sessions.spawn', 120_000],
+  ['sessions.close', 180_000], ['sessions.restore', 180_000],
+]);
+const unavailableJournal = () => new ApiError(503, 'peer_action_journal_unavailable',
+  'The host could not safely read or save its peer Git action journal.',
+  'Check peer-actions.json in the host home and inspect the peer for earlier Git actions before retrying.');
 const fileIdentity = (stat) => `${stat.dev}:${stat.ino}`;
 
 function privateDirectory(path) {
@@ -208,9 +219,9 @@ export class Peers {
     this.scopes = new Map(ops.map(({ name, scope }) => [name, scope]));
     this.active = new Map();
     withStoreLock(this.home, () => {
-      const prefix = basename(this.file) + '.';
+      const prefixes = [this.file, this.actionFile].map((file) => basename(file) + '.');
       for (const name of readdirSync(this.home)) {
-        if (!name.startsWith(prefix) || !name.endsWith('.tmp')) continue;
+        if (!prefixes.some((prefix) => name.startsWith(prefix)) || !name.endsWith('.tmp')) continue;
         const path = join(this.home, name);
         const stat = lstatSync(path, { bigint: true });
         if (stat.isFile() && stat.nlink === 1n && stat.uid === BigInt(process.geteuid?.() ?? stat.uid)) rmSync(path);
@@ -224,48 +235,65 @@ export class Peers {
     }
     this.entries = new Map(entries.map((entry) => [entry.name, { ...entry, last_reach: null }]));
     this.connections = new Map(entries.map(({ name }) => [name, new AbortController()]));
-    try { this.actions = JSON.parse(readFileSync(this.actionFile, 'utf8')); }
-    catch { this.actions = []; }
-  }
-
-  saveActions() {
-    const tmp = this.actionFile + '.' + randomUUID() + '.tmp';
-    writeFileSync(tmp, JSON.stringify(this.actions, null, 2), { flag: 'wx', mode: 0o600 });
-    renameSync(tmp, this.actionFile);
-  }
-
-  resolveActions(session) {
-    if (!session) return;
-    const next = this.actions.filter((action) => action.session !== session);
-    if (next.length !== this.actions.length) {
-      this.actions = next;
-      this.saveActions();
+    this.actions = [];
+    this.inFlightActions = new Set();
+    this.actionsAvailable = true;
+    try {
+      const actions = readCredentials(this.actionFile);
+      if (!Array.isArray(actions) || actions.some((action) => !action ||
+          typeof action.id !== 'string' || !GIT_WRITE_DEADLINES.has(action.operation))) throw unavailableJournal();
+      this.actions = actions;
+    } catch (err) {
+      if (err.code !== 'ENOENT') this.actionsAvailable = false;
     }
   }
 
-  save(entries) {
+  saveActions(next) {
+    if (!this.actionsAvailable) throw unavailableJournal();
+    try {
+      const json = JSON.stringify(next, null, 2);
+      if (Buffer.byteLength(json) > MAX_REPLY_BYTES) throw unavailableJournal();
+      this.writeStore(this.actionFile, json);
+    } catch { throw unavailableJournal(); }
+    this.actions = next;
+  }
+
+  unresolvedActions(session) {
+    return this.actions.filter((action) => action.session === session && !this.inFlightActions.has(action.id));
+  }
+
+  resolveActions(session) {
+    const resolved = new Set(this.unresolvedActions(session).map(({ id }) => id));
+    if (resolved.size) this.saveActions(this.actions.filter(({ id }) => !resolved.has(id)));
+  }
+
+  writeStore(file, json) {
     if (privateDirectory(this.home) !== this.homeIdentity) throw new Error('The peer credential directory was replaced.');
-    return withStoreLock(this.home, () => {
-      const tmp = this.file + '.' + randomUUID() + '.tmp';
+    withStoreLock(this.home, () => {
+      const tmp = file + '.' + randomUUID() + '.tmp';
       try {
-        const credentials = [...entries.values()].map(({ name, url, id, token }) => ({ name, url, id, token }));
-        writeFileSync(tmp, JSON.stringify(credentials, null, 2), { flag: 'wx', mode: 0o600 });
+        writeFileSync(tmp, json, { flag: 'wx', mode: 0o600 });
         const fd = openSync(tmp, constants.O_RDONLY | constants.O_NOFOLLOW);
         try {
           const stat = fstatSync(fd, { bigint: true });
-          if (!stat.isFile() || stat.nlink !== 1n) throw new Error('The temporary peer credential file is unsafe.');
+          if (!stat.isFile() || stat.nlink !== 1n) throw new Error('The temporary peer store file is unsafe.');
           fchmodSync(fd, 0o600);
           fsyncSync(fd);
         } finally { closeSync(fd); }
         if (privateDirectory(this.home) !== this.homeIdentity) throw new Error('The peer credential directory was replaced.');
-        renameSync(tmp, this.file);
+        renameSync(tmp, file);
         const directory = openSync(this.home, constants.O_RDONLY);
         try { fsyncSync(directory); } finally { closeSync(directory); }
       } finally {
         rmSync(tmp, { force: true });
       }
-      this.entries = entries;
     });
+  }
+
+  save(entries) {
+    const credentials = [...entries.values()].map(({ name, url, id, token }) => ({ name, url, id, token }));
+    this.writeStore(this.file, JSON.stringify(credentials, null, 2));
+    this.entries = entries;
   }
 
   add({ name, url, token }) {
@@ -356,25 +384,22 @@ export class Peers {
       if (this.must(peer.name, peer.id) !== peer) throw unreachable();
       recheck?.();
 
-      const write = ['git.commit', 'git.push', 'git.pr'].includes(name);
-      // Capture has a 60-second budget after the transcript export.
-      const time = name === 'memory.propose' ? 90_000 : name === 'sessions.wait' ? 3000 + 1000 * Math.max(1, Math.min(Number(input.timeout_s ?? 60) || 60, 600))
-        : name === 'git.commit' ? 90_000
-          : name === 'git.push' ? 100_000
-            : name === 'git.pr' ? 130_000 : 3000;
+      const writeDeadline = GIT_WRITE_DEADLINES.get(name) ?? SESSION_WRITE_DEADLINES.get(name) ??
+        (name === 'memory.propose' ? 90_000 : undefined); // Capture can take 60 seconds after export.
+      const time = name === 'sessions.wait'
+        ? 3000 + 1000 * Math.max(1, Math.min(Number(input.timeout_s ?? 60) || 60, 600))
+        : writeDeadline ?? 3000;
       const controller = new AbortController();
       const requestSignal = AbortSignal.any([...signals, controller.signal]);
       timer = setTimeout(() => controller.abort(), time);
-      action = write ? {
-        id: newId('action'), peer: peer.name, session: delegatedSession || null,
-        operation: name, started_at: now(),
-      } : null;
-      if (action) {
-        this.actions.push(action);
-        this.saveActions();
+      requestSignal.throwIfAborted();
+      if (GIT_WRITE_DEADLINES.has(name)) {
+        const entry = { id: newId('action'), peer: peer.name, session: delegatedSession || null, operation: name, started_at: now() };
+        this.saveActions([...this.actions, entry]);
+        action = entry;
+        this.inFlightActions.add(action.id);
       }
       const planReceiptOnly = (name === 'plans.run' || name === 'plans.cancel') && !identity.scopes.includes('read');
-      requestSignal.throwIfAborted();
       dispatched = true;
       result = await fetch(url, {
         method: route.method.toUpperCase(), body, redirect: 'manual', signal: requestSignal,
@@ -384,10 +409,6 @@ export class Peers {
           accept: stream ? 'text/event-stream' : 'application/json',
         },
       });
-      if (action) {
-        this.actions = this.actions.filter(({ id }) => id !== action.id);
-        this.saveActions();
-      }
       this.record(peer, result.status);
       if (stream && result.ok && result.headers.get('content-type')?.startsWith('text/event-stream')) {
         transferLease = true;
@@ -396,6 +417,7 @@ export class Peers {
       }
       const type = result.headers.get('content-type')?.split(';')[0].trim();
       const reply = await readLimited(result.body);
+      if (action) this.saveActions(this.actions.filter(({ id }) => id !== action.id));
       if (planReceiptOnly && result.ok) {
         let data = null;
         try { if (type === 'application/json') data = JSON.parse(reply.toString('utf8')); } catch { /* checked below */ }
@@ -405,19 +427,25 @@ export class Peers {
       return new PeerReply(result.status, reply,
         type === 'application/json' ? 'application/json; charset=utf-8' : 'application/octet-stream');
     } catch (error) {
-      this.record(peer, result?.status ?? null);
+      const outcomeUnknown = dispatched && (action || SESSION_WRITE_DEADLINES.has(name) || name === 'memory.propose');
+      this.record(peer, result?.status ?? (outcomeUnknown ? spec?.status : null) ?? null);
+      if (error instanceof ApiError) throw error;
+      recheck?.();
       if (action) {
         throw new ApiError(409, 'peer_outcome_unknown', 'The peer connection ended before the Git action’s outcome was known.',
           `Inspect session ${delegatedSession || input.id} on peer ${peer.name} before retrying. The uncertain action is ${action.id}.`);
       }
-      if (error instanceof ApiError) throw error;
-      recheck?.();
-      if (dispatched && name === 'memory.propose') {
-        throw new ApiError(409, 'peer_outcome_unknown', 'The peer connection ended before the memory capture’s outcome was known.',
-          'Check the peer’s memory review queue before retrying.');
+      if (outcomeUnknown) {
+        const subject = name === 'memory.propose' ? 'memory capture' : name;
+        const fix = name === 'memory.propose' ? 'Check the peer’s memory review queue before retrying.'
+          : name === 'sessions.create' && input._delegation_id
+            ? 'Retry delegated sessions.create with the same peer and request_id to reconcile it. If no request_id was sent, inspect the peer before retrying.'
+            : 'Inspect the session, its children and its files on the peer before retrying.';
+        throw new ApiError(409, 'peer_outcome_unknown', `The peer reply ended before the outcome of ${subject} was known.`, fix);
       }
       throw unreachable();
     } finally {
+      if (action) this.inFlightActions.delete(action.id);
       if (timer) clearTimeout(timer);
       if (!transferLease) release();
     }
