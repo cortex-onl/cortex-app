@@ -1026,6 +1026,14 @@ test('push works in a private host directory beneath an owner-primary-group pare
   assert.throws(() => push.key(), { code: 'push_storage_error' });
 });
 
+test('the notifications section states when a push directory parent may be group-writable', () => {
+  const readme = readFileSync(new URL('../../../README.md', import.meta.url), 'utf8');
+  const notifications = readme.split('## Notifications')[1].split('\n## ')[0];
+  const sentence = 'The host folder\u2019s parent may be group-writable when its group is the host account\u2019s primary group.';
+  assert.equal(notifications.includes(sentence), true);
+  assert.equal(notifications.includes('protected from writes by untrusted local accounts'), false);
+});
+
 test('a credential cap counts every stored subscription and refuses the ninth', (t) => {
   const home = mkdtempSync(join(tmpdir(), 'cortex-push-cap-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
