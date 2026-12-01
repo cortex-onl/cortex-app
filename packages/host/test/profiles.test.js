@@ -444,7 +444,7 @@ test('the browser manages profiles and can select two accounts for the same race
   (await page.find(labeled('CLAUDE_CONFIG_DIR', 'input'))).children[1].value = h.folders.office;
   await (await page.find((node) => node.tag === 'form')).handlers.submit(submit);
   await page.find((node) => node.tag === '#text' && node.text === h.folders.office);
-  await page.find((node) => node.text.includes('A name or folder value is refused when it contains AKIA, ghp_, github_pat_ or -----BEGIN, when sk- starts a token, when a base64 run of 32 or more characters contains + or =, or when a token of 32 or more characters is not a hyphenated lowercase name.'));
+  await page.find((node) => node.text.includes('Profiles store configuration folder paths and reject known credential shapes.'));
   await h.put('personal', h.folders.personal);
   await h.put('other-agent', h.folders.personal, 'codex');
 
@@ -495,6 +495,14 @@ test('the browser manages profiles and can select two accounts for the same race
   for (const racer of race.sessions) await h.call('sessions.close', { id: racer.id });
   await (await page.find((node) => node.attrs['aria-label'] === 'Delete profile office')).handlers.click();
   assert.equal((await h.call('profiles.list')).profiles.some(({ name }) => name === 'office'), false);
+});
+
+test('the profile page keeps the short credential note and states the longer rule', async (t) => {
+  const h = await setup(t);
+  const page = await visit(h, '#/profiles');
+  await page.booted();
+  await page.find((node) => node.text.includes('Profiles store configuration folder paths and reject known credential shapes.'));
+  await page.find((node) => node.text.includes('Slashes count inside a base64 run.'));
 });
 
 test('an explicitly invalid profile never falls back to the default', async (t) => {
