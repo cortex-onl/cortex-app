@@ -485,3 +485,18 @@ test('the claims check refuses a non-regular test file', (t) => {
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /packages\/host\/test\/directory\.test\.js: could not read a verified regular test file/);
 });
+
+test('the claims check refuses a dated URL inside double-backtick code', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+    (line) => cell(line, 3, '``Read 2026-12-01: ' + t3Blob + 'main/README.md ``')));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /row 8: T3 Code source URLs must be bare/);
+});
+
+test('the claims check refuses test text hidden in link markup', (t) => {
+  const name = 'a session runs a turn; an agent can wait for the end and read the answer';
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+    (line) => cell(line, 4, '[check](README.md "' + name + '")')));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /row 8's check must use prose and balanced single-backtick code spans/);
+});

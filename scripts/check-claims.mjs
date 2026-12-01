@@ -67,6 +67,7 @@ function checkMarkdown(markdown, reference, missing) {
 
 // Let the filesystem resolve links before parent segments, and return the canonical in-tree path.
 function repositoryPath(root, path) {
+  if (path.startsWith('~')) return undefined;
   try {
     const base = root.endsWith(sep) ? root : root + sep;
     const real = realpathSync.native(isAbsolute(path) ? path : base + path);
@@ -209,6 +210,7 @@ function scorecardRows(markdown, errors) {
       if (!line.startsWith('|') || !line.endsWith('|') || line.endsWith('\\|')) {
         return fail(index, 'a table body row must have both outer pipes and five cells');
       }
+      if (/\\\\\|/.test(line)) return fail(index, 'escape a pipe with a single backslash');
       const cells = line.slice(1, -1).split(cellSeparator).map((cell) => cell.trim().replace(/\\\|/g, '|'));
       if (cells.length !== 5) return fail(index, 'a table body row must have five cells');
       const id = cells[0];
@@ -219,7 +221,7 @@ function scorecardRows(markdown, errors) {
       continue;
     }
     if (cellSeparator.test(line.replace(/`[^`]*`/g, ''))) return fail(index, `table header must be exactly "${tableHeader}"`);
-    if (/^(?:[-+*][ \t]|[0-9]{1,9}[.)][ \t]|\[[^\]]+\]:|(?:[-*_][ \t]*){3,}$)/.test(line)) {
+    if (/^(?:[-+*](?:[ \t]|$)|[0-9]{1,9}[.)](?:[ \t]|$)|\[[^\]]+\]:|(?:[-*_][ \t]*){3,}$)/.test(line)) {
       return fail(index, 'use a plain paragraph outside a scorecard table');
     }
   }
@@ -253,16 +255,23 @@ function t3LinkProblem(url, row) {
 }
 
 function realDate(text) {
-  const [y, m, d] = text.split('-').map(Number);
-  const date = new Date(Date.UTC(y, m - 1, d));
-  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d && date.getTime() <= Date.now();
+  const date = new Date(`${text}T00:00:00.000Z`);
+  return date.getTime() <= Date.now() && date.toISOString().startsWith(text);
+}
+
+// The evidence grammar supports single-backtick spans. Keep positions for matching prose and code.
+function citationProse(cell) {
+  if (/``|\\`/.test(cell)) return null;
+  const prose = cell.replace(/`[^`]*`/g, (code) => ' '.repeat(code.length));
+  if (/[\[\]`]/.test(prose)) return null;
+  return prose;
 }
 
 function sourceProblems(evidence, section, row, location) {
-  const prose = evidence.replace(/`[^`]*`/g, (code) => ' '.repeat(code.length));
+  const prose = citationProse(evidence);
   const urls = [...evidence.matchAll(/\b(?:[a-z][a-z0-9+.-]*:\/\/|www\.|mailto:)\S+/gi)];
-  if (/[\[\]]/.test(prose) || urls.some(({ 0: url, index }) => prose.slice(index, index + url.length) !== url)) {
-    return [`${location}: T3 Code source URLs must be bare. Markdown links and URLs in code spans are forbidden`];
+  if (prose === null || urls.some(({ 0: url, index }) => prose.slice(index, index + url.length) !== url)) {
+    return [`${location}: T3 Code source URLs must be bare. Use single-backtick code spans for other literals and omit Markdown links`];
   }
 
   const scored = section === 'Ahead today' || section === 'Level';
@@ -286,8 +295,8 @@ function sourceProblems(evidence, section, row, location) {
 // repository; and the cell must name at least one test, path or claim this script can find.
 function checkCellProblems(root, cell, names, claims) {
   const problems = [];
-  // Blank code spans to spaces of the same length so positions in prose match positions in the cell.
-  const prose = cell.replace(/`[^`]*`/g, (code) => ' '.repeat(code.length));
+  const prose = citationProse(cell);
+  if (prose === null) return ['must use prose and balanced single-backtick code spans without Markdown links'];
   const quoted = [...prose.matchAll(/"([^"]+)"/g)];
   const tests = quoted.map((match) => match[1]);
   // A sentence end outside quotes, or any "in `path`", closes the run of test names before it. A run closed by
@@ -326,7 +335,7 @@ function checkCellProblems(root, cell, names, claims) {
   const refs = [...prose.matchAll(/\bclaim (C\d+)\b/g)].map((match) => match[1]);
   for (const test of tests) if (!names.has(test)) problems.push(`names a test that does not exist: "${test}"`);
   for (const path of paths) {
-    if (path.startsWith('~') || !repositoryPath(root, path)) problems.push(`names a path that does not exist in this repository: ${path}`);
+    if (!repositoryPath(root, path)) problems.push(`names a path that does not exist in this repository: ${path}`);
   }
   for (const id of refs) if (!claims.has(id)) problems.push(`names a claim that does not exist: ${id}`);
   if (!tests.length && !paths.length && !refs.length) problems.push('names no test, repository path or claim');
