@@ -36,10 +36,14 @@ export function start(bin, args, { cwd, env } = {}) {
 export function stopChild(child, { graceful = false } = {}) {
   if (!child?.pid) return;
   const grouped = child.cortexProcessGroup && process.platform !== 'win32';
+  const exited = () => child.exitCode !== null || child.signalCode !== null;
+  // macOS answers EPERM, not ESRCH, for a group whose members have all exited but are not yet reaped. Once
+  // the direct child has exited, such a group holds nothing that can still run.
+  const gone = (error) => error.code === 'ESRCH' || (error.code === 'EPERM' && exited());
   const alive = () => {
-    if (!grouped) return child.exitCode === null && child.signalCode === null;
+    if (!grouped) return !exited();
     try { process.kill(-child.pid, 0); return true; }
-    catch (error) { if (error.code === 'ESRCH') return false; throw error; }
+    catch (error) { if (gone(error)) return false; throw error; }
   };
   if (!alive()) return;
   const signal = (name) => {
@@ -47,7 +51,7 @@ export function stopChild(child, { graceful = false } = {}) {
       if (grouped) process.kill(-child.pid, name);
       else child.kill(name);
     } catch (error) {
-      if (error.code !== 'ESRCH') throw error;
+      if (!gone(error)) throw error;
     }
   };
   return new Promise((resolve, reject) => {
@@ -58,18 +62,18 @@ export function stopChild(child, { graceful = false } = {}) {
       clearTimeout(kill);
       clearTimeout(deadline);
       clearInterval(check);
-      child.off('exit', exited);
+      child.off('exit', onExit);
       error ? reject(error) : resolve();
     };
     const stopped = () => {
       try { return !alive(); }
       catch (error) { finish(error); return false; }
     };
-    const exited = () => { if (stopped()) finish(); };
+    const onExit = () => { if (stopped()) finish(); };
     const check = setInterval(() => { if (stopped()) finish(); }, 40);
     const kill = setTimeout(() => { try { signal('SIGKILL'); } catch (error) { finish(error); } }, 1500);
     const deadline = setTimeout(() => finish(new Error('The agent process group did not exit.')), 5000);
-    child.once('exit', exited);
+    child.once('exit', onExit);
     if (graceful) child.stdin.end();
     else {
       try { signal('SIGTERM'); } catch (error) { finish(error); }
