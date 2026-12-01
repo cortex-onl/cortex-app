@@ -40,6 +40,9 @@ test('denying a replay stops at the simulated refusal without contacting an agen
   const reader = live.body.getReader();
   try {
     assert.equal((await window.fetch(`/v1/permissions/${pending.id}`, { method: 'POST', body: '{"decision":"deny"}' })).status, 200);
+    const duplicate = await window.fetch(`/v1/permissions/${pending.id}`, { method: 'POST', body: '{"decision":"deny"}' });
+    assert.equal(duplicate.status, 409);
+    assert.equal((await duplicate.json()).error.code, 'not_pending');
     let text = '';
     while (!text.includes('event: turn.failed')) text += Buffer.from((await reader.read()).value).toString('utf8');
     assert.match(text, /The recorded session allowed this, so the recording stops here\. Nothing was sent to an agent\./);
@@ -52,13 +55,13 @@ test('denying a replay stops at the simulated refusal without contacting an agen
   }
 });
 
-function replay() {
+function replay(schedule = (fn) => queueMicrotask(fn)) {
   const window = { fetch: () => assert.fail('the replay contacted the network') };
   const context = {
     window, localStorage: { getItem() {}, setItem() {} },
     location: { href: 'https://example.invalid/demo/' },
     addEventListener() {}, TextEncoder, ReadableStream, Response, URL, Headers,
-    setTimeout: (fn) => queueMicrotask(fn),
+    setTimeout: schedule,
   };
   runInNewContext(source('site/demo/recording.js'), context);
   runInNewContext(source('site/demo/demo.js'), context);
@@ -78,7 +81,8 @@ test('replay refuses fetches outside its recorded API without using the network'
 });
 
 test('replay offers Allow and Deny and scopes the recorded patch to the edit session', async () => {
-  const window = replay();
+  const timers = [];
+  const window = replay((fn) => timers.push(fn));
   const R = window.CORTEX_RECORDING;
   const app = source('site/demo/app.js');
   const buttons = runInNewContext(
@@ -96,9 +100,44 @@ test('replay offers Allow and Deny and scopes the recorded patch to the edit ses
   const before = await get(editChanges);
   assert.equal(before.patch, '');
   assert.match(before.summary, /reconstructed/i);
-  assert.equal((await decide('allow')).status, 200);
-  const expected = R.events[R.edit].find((ev) => ev.type === 'tool.completed').seq;
-  for (let step = 0; step < 50 && (await get(`/v1/sessions/${R.edit}`)).seq < expected; step++) await Promise.resolve();
+  const recording = R.events[R.edit];
+  const gate = recording.find((ev) => ev.type === 'permission.requested' && ev.data.id === pending.id);
+  const started = recording.findLast((ev) => ev.seq < gate.seq && ev.type === 'tool.started' && ev.data.name === pending.tool);
+  const completion = recording.find((ev) => ev.seq > gate.seq && ev.type === 'tool.completed' && ev.data.id === started.data.id);
+  const nextGate = recording.find((ev) => ev.seq > gate.seq && ev.type === 'permission.requested');
+  const playThrough = recording.filter((ev) => ev.seq > gate.seq && ev.seq <= (nextGate?.seq ?? recording.at(-1).seq));
+  const stream = await window.fetch(`/v1/sessions/${R.edit}/events?after=${gate.seq}`, { headers: { accept: 'text/event-stream' } });
+  const reader = stream.body.getReader();
+  const nextFrame = async () => Buffer.from((await reader.read()).value).toString('utf8');
+  try {
+    assert.equal(await nextFrame(), ': ready\n\n');
+    assert.equal((await decide('allow')).status, 200);
+    for (const decision of ['allow', 'deny']) {
+      const duplicate = await decide(decision);
+      assert.equal(duplicate.status, 409);
+      assert.equal((await duplicate.json()).error.code, 'not_pending');
+    }
+    assert.deepEqual((await get('/v1/permissions')).permissions, []);
+    const events = [];
+    for (const expected of playThrough) {
+      assert.equal(timers.length, 1, 'exactly one playback timer is queued');
+      timers.shift()();
+      const frame = await nextFrame();
+      const event = JSON.parse(/^data: (.+)$/m.exec(frame)[1]);
+      events.push(event);
+      assert.equal(event.seq, expected.seq);
+      if (expected === completion) {
+        assert.equal((await get(`/v1/sessions/${R.edit}`)).seq, completion.seq);
+        assert.equal((await get(editChanges)).patch, R.changes.patch);
+      }
+    }
+    assert.equal(timers.length, 0);
+    assert.equal(events.filter((ev) => ev.type === 'permission.resolved' && ev.data.id === pending.id && ev.data.decision === 'allow').length, 1);
+    assert.equal(events.filter((ev) => ev.seq === completion.seq).length, 1);
+    if (nextGate) assert.deepEqual((await get('/v1/permissions')).permissions.map((p) => p.id), [nextGate.data.id]);
+  } finally {
+    await reader.cancel();
+  }
   assert.equal((await get(editChanges)).patch, R.changes.patch);
   assert.equal((await get(raceChanges)).patch, '');
   assert.match((await get(raceChanges)).summary, /no changes snapshot was recorded/i);

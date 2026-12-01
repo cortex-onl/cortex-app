@@ -186,8 +186,9 @@ function operation(paths, name) {
 }
 
 function requestFor(peer, { path, method, entry }, input) {
-  if (!routePattern.test(path) || blockedPath.test(path) ||
-      Object.hasOwn(entry.responses?.['200']?.content || {}, 'text/event-stream')) throw forbidden();
+  const content = entry.responses?.['200']?.content || {};
+  const streamOnly = Object.hasOwn(content, 'text/event-stream') && !Object.hasOwn(content, 'application/json');
+  if (!routePattern.test(path) || blockedPath.test(path) || streamOnly) throw forbidden();
   const fields = Object.fromEntries(Object.entries(input));
   const endpoint = path.replace(/\{(\w+)\}/g, (_, key) => {
     const value = Object.hasOwn(fields, key) ? fields[key] : undefined;

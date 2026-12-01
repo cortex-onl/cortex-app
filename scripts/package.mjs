@@ -114,7 +114,7 @@ function build(output) {
     const guide = join(stage, 'llms.txt');
     const api = join(stage, 'openapi.json');
     writeFileSync(guide, llmsTxt(GUIDE_BASE));
-    writeFileSync(api, JSON.stringify(openapi()));
+    writeFileSync(api, JSON.stringify(openapi({ live: true })));
     const embedded = {
       ...collectAssets(join(releaseHost, 'src'), 'src'),
       ...collectAssets(join(releaseHost, 'web'), 'web'),

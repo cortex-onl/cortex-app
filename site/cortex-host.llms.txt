@@ -7,10 +7,24 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 ## Connect
 
 - Base URL: `http://127.0.0.1:7717` (the person may give you another).
-- Send the token in the `Authorization` header for `/v1` calls. The `Bearer ` prefix is accepted. A header that is only `Bearer` is empty and is refused. For `devices.claim`, omit that header and send the pairing code in a JSON body. The owner token, printed by `node packages/host/src/cli.js token` from a checkout, grants every scope. Device tokens grant the scopes returned at claim. An empty or whitespace owner token file is replaced at start. The warning does not include the new token.
+- Send the token in the `Authorization` header for `/v1` calls. The `Bearer ` prefix is accepted. A header that is only `Bearer` is empty and is refused. For `devices.claim`, omit that header and send the pairing code in a JSON body. The owner token, printed by `node packages/host/src/cli.js token` from a checkout, grants every scope. Device tokens grant the scopes returned at claim. At startup the host requires an existing owner token entry to be a regular file. An empty or whitespace token file is replaced, and the warning omits the new token.
 - Device pairing defaults to read and approve. Request git explicitly for Git writes and terminal explicitly for interactive shells and their live output.
 - Refusals produced by this host are JSON with error.code, error.message and error.fix. A field error can also name the field. A relayed peer response can be non-JSON. JSON request bodies over 2 MB get a 413 refusal.
 - From a checkout on the host machine, use `node packages/host/src/cli.js call <operation> --field value` or `node packages/host/src/cli.js mcp` for request-and-reply operations. When the package bin is on PATH, those commands are `cortex-host call` and `cortex-host mcp`. Live event feeds are HTTP only.
+
+## Install and Android
+
+Run the host from a source checkout with Node.js 22 or later. <!-- claim:C33 -->
+
+Use npm and a Node.js 26 or later executable with `--build-sea` and an embedded SEA fuse to build a single host executable and an npm tarball into a new local directory. <!-- claim:C160 -->
+
+The shell installer, `sh scripts/install.sh`, accepts a local file or an HTTP or HTTPS URL and uses curl for URLs. <!-- claim:C161 -->
+
+Plain HTTP requires an independent `CORTEX_SHA256`. Local files and HTTPS URLs can also supply it for verification. <!-- claim:C161 -->
+
+Chrome on Android can install the host page as a standalone web app over HTTPS. <!-- claim:C150 -->
+
+The repository includes native Android source and its pairing and event decoding tests. <!-- claim:C151 -->
 
 ## The loop
 
@@ -29,9 +43,13 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 - Do not point a session at a folder the person did not mention.
 - Tell the person which model server or vendor CLI you will use. Check the configured model server address before treating it as local.
 
+For an ACP agent with a configured asking mode, the host requests that mode when the agent advertises it. The clients show a valid diff from a usable approval request when it fits the preview limit. A larger diff is replaced by a size notice. The host refuses unusable permission requests before building a preview.
+
+When an ACP agent reports a completed edit or command in `ask`, or a completed command in `edits`, without authorization through Cortex, the host records `permission.skipped`. This includes completions reported after a denial or cancellation. The browser and iPhone show that audit warning. The warning relies on the agent’s reports.
+
 ## Reach a host on a private network
 
-The host listens on 127.0.0.1 unless `--listen` names another address. Bind it to an address on a Tailscale or WireGuard network you already run, and allow the Host name the phone will send. `ADDR` is that address. `NAME` is the same address, or a different name such as a MagicDNS name.
+The host listens on 127.0.0.1 unless `--listen` names another address. The examples below use an IPv4 address on a Tailscale or WireGuard network you already run. `ADDR` is that IPv4 address. `NAME` is the Host name the phone will send, such as the address itself or a MagicDNS name.
 
 ```sh
 node packages/host/src/cli.js serve --listen ADDR --port 7717 --allow-host NAME
@@ -39,7 +57,7 @@ CORTEX_HOST_URL=http://ADDR:7717 node packages/host/src/cli.js url
 CORTEX_HOST_URL=http://ADDR:7717 node packages/host/src/cli.js pair --scopes read,approve --name "Phone"
 ```
 
-`url` prints the owner-token address. `pair` prints the one-time phone link, the browser link and a QR for the phone link. `CORTEX_HOST_URL` wins over `CORTEX_HOST_PORT` for those client commands. `serve` uses `--port` or `CORTEX_HOST_PORT`, otherwise 7717. The host speaks plain HTTP. Do not pass a public address, `0.0.0.0`, or a router port forward. See docs/REACH.md.
+`url` prints the owner-token address. `pair` prints the one-time phone link, the browser link and a QR for the phone link. Client commands use `CORTEX_HOST_URL`, or loopback with `CORTEX_HOST_PORT` or port 7717. When starting with `serve --port N`, give the client the matching `CORTEX_HOST_URL` or, for loopback, set `CORTEX_HOST_PORT=N`. The host speaks plain HTTP. Do not pass a public address, `0.0.0.0`, or a router port forward. See docs/REACH.md.
 
 ## Operations
 
@@ -202,13 +220,13 @@ Required scope: `control`.
 
 ### sessions.interrupt
 
-`POST /v1/sessions/{id}/interrupt` Stop the turn in progress and cancel its pending approvals. On macOS and Linux, a running built-in model command is killed with its process group. A process that left the group can keep running.
+`POST /v1/sessions/{id}/interrupt` Request interruption of the current turn and cancel its pending approvals. On macOS and Linux, send one SIGTERM to the current built-in model command’s process group and return immediately.
 Required scope: `control`.
 - `id` (string, required, in the path): The session id.
 
 ### sessions.close
 
-`DELETE /v1/sessions/{id}` Close the session and wait for the agent to stop before reporting success. On macOS and Linux, a running built-in model command is stopped with its process group. A process that left the group can keep running. The log stays on disk.
+`DELETE /v1/sessions/{id}` Close the session and wait for the agent to stop before reporting success. On macOS and Linux, wait for a built-in model command’s process group and send SIGKILL if it is still running. A process that left the group can keep running. The log stays on disk.
 Required scope: `control`.
 - `id` (string, required, in the path): The session id.
 - `worktree` (string, optional, one of keep | remove, default keep): Keep the session worktree, or remove it when unused, unlocked and on a branch.
@@ -478,7 +496,7 @@ By default, sessions are plain text files under `~/.cortex/host/sessions/<id>/`,
 
 The host has no telemetry, analytics or update check. The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected model server.
 
-Peer operations contact other Cortex hosts only after a person adds a peer. The calling host stores the peer device token in mode 0600 `peers.json` and sends it with operation arguments, which can include folder paths, prompts and approval notes. Delegated summaries copied back can retain observed prompt and message snippets. Plain HTTP does not encrypt this connection; use HTTPS or an encrypted private network for a nonloopback peer. Pair with the narrowest required scopes.
+Peer operations contact other Cortex hosts only after a person adds a peer. The calling host stores the peer’s full device token in mode 0600 `peers.json`. The host sends that token with operation arguments, which can include folder paths, prompts and approval notes. Delegated summaries copied back can retain observed prompt and message snippets. Plain HTTP does not encrypt this connection. Use HTTPS or an encrypted private network for a nonloopback peer. Pair with the narrowest required scopes.
 
 When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription.
 
@@ -486,4 +504,6 @@ Agent programs handle their own login. If an ACP session fails to open, the host
 
 For a model server you add, `api_key_env` names an environment variable. If that variable is set and nonempty, the host sends its value as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.
 
-For built-in file tools, the host checks the resolved path at the time of the call and refuses a path that resolves outside the session folder. Directory listing reports a link’s own name and does not follow it. The shell has no sandbox. On macOS and Linux, stopping a turn or closing a session kills a running built-in command’s process group. A process that leaves the group can keep running.
+The built-in file tools resolve paths at the time of the call and refuse paths that resolve outside the session folder. The host rechecks the recorded folder’s identity before file I/O. The path checks assume that directory entries and links stay in place between the check and I/O. Directory listings show link names as entries and mark directories with a slash.
+
+The built-in shell runs without a sandbox. On macOS and Linux, interrupt sends one SIGTERM to a running built-in command’s process group. Closing the session waits for the group and sends SIGKILL if it is still running. A process that leaves the group can keep running.

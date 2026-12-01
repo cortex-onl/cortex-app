@@ -6,7 +6,7 @@ The host speaks plain HTTP. Do not bind it to a public address, do not pass `0.0
 
 ## Bind the host
 
-`ADDR` is the private-network address of this machine, such as its Tailscale address. `NAME` is the Host name the phone will send. Use `ADDR` when the phone opens `http://ADDR:7717`. Add a second `--allow-host` when the phone uses a different name, such as a MagicDNS name. The listen address is already accepted as a Host name. The same names can be listed in `allow_hosts` in the host `config.json`.
+These examples use IPv4. `ADDR` is the private-network IPv4 address of this machine, such as its Tailscale address. `NAME` is the Host name the phone will send. Use `ADDR` when the phone opens `http://ADDR:7717`. Pass `--allow-host NAME` when the phone uses a different name, such as a MagicDNS name. The listen address is already accepted as a Host name. The same names can be listed in `allow_hosts` in the host `config.json`.
 
 From a checkout:
 
@@ -24,7 +24,7 @@ node packages/host/src/cli.js serve
 
 ## Address for the phone
 
-`url` prints the browser address with the owner token. It uses `CORTEX_HOST_URL` when that is set. Otherwise it uses `http://127.0.0.1` and the same port as `serve` (`CORTEX_HOST_PORT`, or 7717). Set `CORTEX_HOST_URL` to the private-network address before you print a link for the phone. `CORTEX_HOST_URL` wins over `CORTEX_HOST_PORT` for `url` and `pair`.
+`url` prints the browser address with the owner token. It uses `CORTEX_HOST_URL` when set, or `http://127.0.0.1` with `CORTEX_HOST_PORT` or port 7717. When starting the host with `serve --port N`, give the client the matching `CORTEX_HOST_URL` or, for loopback, set `CORTEX_HOST_PORT=N`. Set `CORTEX_HOST_URL` to the private-network URL before you print a link for the phone.
 
 ```sh
 CORTEX_HOST_URL=http://ADDR:7717 node packages/host/src/cli.js url

@@ -436,10 +436,18 @@ test('delegated approvals and live events retain the local session ID and bind t
   const [approval] = result.pending_permissions;
   assert.equal(result.reason, 'permission_requested');
   assert.equal(approval.session_id, second.id);
-  const response = await a.request('GET', `/v1/sessions/${second.id}/events`, undefined, {
+  const eventsPath = `/v1/sessions/${second.id}/events`;
+  const json = await a.request('GET', eventsPath + '?after=1');
+  assert.equal(json.status, 200);
+  assert.match(json.headers.get('content-type'), /application\/json/);
+  const { events, next_after } = await json.json();
+  assert.equal(events.find((event) => event.type === 'permission.requested').data.id, approval.id);
+  assert.equal(next_after, events.at(-1).seq);
+  const response = await a.request('GET', eventsPath, undefined, {
     headers: { accept: 'text/event-stream', 'last-event-id': '1' },
   });
   assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /text\/event-stream/);
   const reader = response.body.getReader();
   try {
     let text = '';
@@ -447,6 +455,8 @@ test('delegated approvals and live events retain the local session ID and bind t
     assert.doesNotMatch(text, /event: session.created/);
     assert.ok(text.includes(approval.id), text);
     assert.ok(!text.includes(second.remote_id), text);
+    const frames = [...text.matchAll(/^data: (.+)$/gm)].map((match) => JSON.parse(match[1]));
+    assert.deepEqual(frames, events);
   } finally { await reader.cancel(); }
 
   const wrong = approval.id.replace(second.id, first.id);
@@ -501,6 +511,32 @@ test('delegated approval IDs reject path injection and SSE data without a space 
   const text = await stream.text();
   assert.match(text, new RegExp(`${made.id}:${permissionId}`));
   assert.doesNotMatch(text, new RegExp(`data:\\{.*"id":"${permissionId}"`));
+});
+
+test('peer forwarding accepts a dual-media operation and refuses an SSE-only operation', async (t) => {
+  const { root } = workspace(t);
+  const a = await start(t, join(root, 'a'));
+  const entry = (operationId, content) => ({
+    get: { operationId, 'x-cortex-scope': 'read', responses: { 200: { content } } },
+  });
+  const seen = [];
+  const peer = await listen(t, createServer((req, res) => {
+    if (req.url === '/openapi.json') return res.end(JSON.stringify({
+      paths: {
+        '/v1/both': entry('extra.both', { 'text/event-stream': {}, 'application/json': {} }),
+        '/v1/stream': entry('extra.stream', { 'text/event-stream': {} }),
+      },
+    }));
+    seen.push({ path: req.url, accept: req.headers.accept });
+    res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+  }));
+  await a.ok('PUT', '/v1/peers/fixture', { url: peer, token: 'x'.repeat(43) });
+  const forward = (op) => a.request('POST', '/v1/peers/fixture/call', { op, input: {} });
+  await refusal(await forward('extra.stream'), 403, 'op_not_forwardable');
+  const reply = await forward('extra.both');
+  assert.equal(reply.status, 200);
+  assert.deepEqual(await reply.json(), { ok: true });
+  assert.deepEqual(seen, [{ path: '/v1/both', accept: 'application/json' }]);
 });
 
 test('peer discovery stays at the configured origin and accepts only safe advertised routes', async (t) => {

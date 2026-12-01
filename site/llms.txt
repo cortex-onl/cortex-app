@@ -6,7 +6,13 @@
 
 Cortex is unreleased. There is no public install or clone command. If you already have the source, start with its README.
 
-From that checkout, Node can build a single host executable and an npm tarball into a new local directory. The shell installer checks a local file or a URL. There is no public download.
+Run the host from a source checkout with Node.js 22 or later. <!-- claim:C33 -->
+
+Use npm and a Node.js 26 or later executable with `--build-sea` and an embedded SEA fuse to build a single host executable and an npm tarball into a new local directory. <!-- claim:C160 -->
+
+The shell installer, `sh scripts/install.sh`, accepts a local file or an HTTP or HTTPS URL and uses curl for URLs. <!-- claim:C161 -->
+
+Plain HTTP requires an independent `CORTEX_SHA256`. Local files and HTTPS URLs can also supply it for verification. <!-- claim:C161 -->
 
 [Open the replay](/demo/). Allow plays the recorded decision. Deny simulates a refusal and stops the playback. Before the recorded edit, the Changes view is reconstructed. After the edit, the saved patch is shown for that session only. No agent runs or receives input from the replay.
 
@@ -16,11 +22,15 @@ Use HTTP for live event feeds. From a checkout, `node packages/host/src/cli.js m
 
 Cortex uses the Codex app server when its protocol passes discovery. Ask starts read-only. Edits allows sandboxed workspace writes. In ask, Codex asks once for each in-folder patch with a complete preview. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex declines explicit patch requests in edits. Cortex shows supported Codex app-server command approvals and human checkpoints. Full runs without an approval wait. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it.
 
-For an ACP agent with a configured asking mode, the host requests that mode when the agent advertises it. The clients show an approval diff when the agent supplies one.
+For an ACP agent with a configured asking mode, the host requests that mode when the agent advertises it. The clients show a valid diff from a usable approval request when it fits the preview limit. A larger diff is replaced by a size notice. The host refuses unusable permission requests before building a preview.
 
-If an ACP agent finishes an edit or command in ask, or a command in edits, without a usable approval request, the host records permission.skipped. The browser and iPhone show that warning. The host does not stop the agent process.
+When an ACP agent reports a completed edit or command in `ask`, or a completed command in `edits`, without authorization through Cortex, the host records `permission.skipped`. This includes completions reported after a denial or cancellation. The browser and iPhone show that audit warning. The warning relies on the agent’s reports.
 
 The built-in model loop needs streaming chat completions that accept tool definitions and return streamed tool calls. Detection also needs model discovery. The tool loop is recorded on Ollama. An LM Studio adapter is included.
+
+The built-in file tools resolve paths at the time of the call and refuse paths that resolve outside the session folder. The host rechecks the recorded folder’s identity before file I/O. The path checks assume that directory entries and links stay in place between the check and I/O. Directory listings show link names as entries and mark directories with a slash.
+
+On macOS and Linux, interrupt sends one SIGTERM to a running built-in command’s process group. Closing the session waits for the group and sends SIGKILL if it is still running. A process that leaves the group can keep running.
 
 A session can create a Git worktree from HEAD when Git identifies the primary checkout and the destination is outside every checkout and Git metadata.
 
@@ -48,12 +58,18 @@ The browser and iPhone can open a terminal on the host. The browser draws a VT10
 
 If cleanup cannot be confirmed, the terminal stays listed for retry. On macOS, a background job can outlive a supervisor that died first or survive after its ancestry can no longer be verified. A job that creates its own session can outlive that close.
 
-Chrome on Android can install the host page as a web app over HTTPS. Native Android source and tests are in the repository. A native build was not run here.
+Chrome on Android can install the host page as a standalone web app over HTTPS. <!-- claim:C150 -->
+
+The repository includes native Android source and its pairing and event decoding tests. <!-- claim:C151 -->
 
 The host listens on 127.0.0.1 unless you set --listen. docs/REACH.md is the guide for a Tailscale or WireGuard address you already run. The host speaks plain HTTP. Do not bind a public address or forward a router port.
 
 Pair a phone from Devices, or with the CLI. Each invitation expires and works once. The default scopes are read and approve.
 
 When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription.
+
+The owner token file is mode 0600. The host stores only SHA-256 hashes of tokens it issues to paired devices in `devices.json`, also mode 0600.
+
+The calling host stores the peer’s full device token in mode 0600 `peers.json`.
 
 [Main page](/) · [Markdown](/index.md)

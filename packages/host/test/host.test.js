@@ -2,7 +2,7 @@
 //   node --test packages/host/test
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, statSync, readFileSync, existsSync, chmodSync, symlinkSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, statSync, readFileSync, existsSync, chmodSync, symlinkSync, realpathSync, closeSync, openSync, lstatSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
@@ -145,6 +145,56 @@ test('starting the host replaces empty and whitespace tokens and refuses empty c
   }
 });
 
+test('owner token startup refuses links and directories without modifying their targets', async (t) => {
+  for (const kind of ['link', 'dangling link', 'directory']) {
+    await t.test(kind, () => {
+      const tokenHome = mkdtempSync(join(root, 'unsafe-token-'));
+      const file = join(tokenHome, 'token');
+      const target = tokenHome + '-target';
+      writeFileSync(join(tokenHome, 'config.json'), JSON.stringify(isolatedConfig));
+      if (kind === 'directory') mkdirSync(file, { mode: 0o755 });
+      else symlinkSync(target, file);
+      if (kind === 'link') writeFileSync(target, ' \n', { mode: 0o644 });
+      const before = lstatSync(file);
+      const targetMode = kind === 'link' ? statSync(target).mode : null;
+      t.mock.method(console, 'error', () => {});
+      assert.throws(() => {
+        const instance = createHost({ home: tokenHome });
+        instance.hub.shutdown();
+      }, { code: 'unsafe_owner_token' });
+      assert.equal(lstatSync(file).mode, before.mode);
+      assert.equal(lstatSync(file).ino, before.ino);
+      if (kind === 'link') {
+        assert.equal(statSync(target).mode, targetMode);
+        assert.equal(readFileSync(target, 'utf8'), ' \n');
+      } else {
+        assert.equal(existsSync(target), false);
+      }
+    });
+  }
+});
+
+test('regenerating a blank owner token replaces the file without truncating its original inode', async (t) => {
+  const tokenHome = mkdtempSync(join(root, 'regenerate-token-'));
+  const file = join(tokenHome, 'token');
+  writeFileSync(join(tokenHome, 'config.json'), JSON.stringify(isolatedConfig));
+  writeFileSync(file, ' \n');
+  const original = openSync(file, 'r');
+  const before = statSync(file).ino;
+  t.mock.method(console, 'error', () => {});
+  let instance;
+  try {
+    instance = createHost({ home: tokenHome });
+    assert.notEqual(statSync(file).ino, before, 'regeneration should publish a new file');
+    assert.equal(readFileSync(original, 'utf8'), ' \n');
+    assert.equal(readFileSync(file, 'utf8').trim(), instance.token);
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+  } finally {
+    closeSync(original);
+    if (instance) await instance.hub.shutdown();
+  }
+});
+
 test('a Bearer header without credentials is refused even if the stored token spells Bearer', async (t) => {
   const tokenHome = join(root, 'bearer-token');
   mkdirSync(tokenHome);
@@ -226,15 +276,26 @@ test('llms.txt, openapi.json and MCP are generated from the one operations list'
   assert.ok(!llms.text.includes(token), 'the public instructions never contain the token');
 });
 
+test('live OpenAPI uses the address it was fetched from and published OpenAPI keeps the default', async () => {
+  const { status, json: api } = await call('GET', '/openapi.json', undefined, { auth: null });
+  assert.equal(status, 200);
+  assert.equal(api.servers[0].url, '/');
+  assert.equal(new URL(api.servers[0].url, base + '/openapi.json').href, base + '/');
+  const published = JSON.parse(readFileSync(new URL('../../../site/openapi.json', import.meta.url), 'utf8'));
+  assert.equal(published.servers[0].url, 'http://127.0.0.1:7717');
+  assert.match(published.servers[0].description, /your own host/i);
+});
+
 test('OpenAPI points at the host and documents JSON and SSE event responses', async () => {
   const { json: api } = await call('GET', '/openapi.json', undefined, { auth: null });
-  assert.equal(api.servers[0].url, 'http://127.0.0.1:7717');
-  assert.match(api.servers[0].description, /your own host/i);
   const events = api.paths['/v1/sessions/{id}/events'].get;
   const json = events.responses[200].content['application/json'].schema;
-  assert.deepEqual(Object.keys(events.responses[200].content), ['application/json']);
+  assert.deepEqual(Object.keys(events.responses[200].content), ['application/json', 'text/event-stream']);
   assert.equal(json.type, 'object');
   assert.deepEqual(json.required, ['events', 'next_after']);
+  const stream = events.responses[200].content['text/event-stream'].schema;
+  assert.equal(stream.type, 'string');
+  assert.match(stream.description, /id:.*event:.*data:.*blank line/);
   assert.match(events.responses[200].description, /application\/json/);
   assert.match(events.responses[200].description, /text\/event-stream/);
   assert.match(events.responses[200].description, /id:.*event:.*data:.*blank line/);
@@ -357,6 +418,12 @@ test('the event stream replays from a sequence number and then stays open', asyn
   const ids = [...text.matchAll(/^id: (\d+)$/gm)].map((m) => Number(m[1]));
   assert.ok(ids.length > 0 && ids.every((n) => n > 2), `only events after 2 are replayed, got ${ids}`);
   assert.deepEqual(ids, [...ids].sort((a, b) => a - b));
+  const json = await fetch(`${base}/v1/sessions/${s.id}/events?after=2`, { headers: { authorization: `Bearer ${token}` } });
+  assert.match(json.headers.get('content-type'), /application\/json/);
+  const { events, next_after } = await json.json();
+  const frames = [...text.matchAll(/^data: (.+)$/gm)].map((match) => JSON.parse(match[1]));
+  assert.deepEqual(frames, events);
+  assert.equal(next_after, ids.at(-1));
 });
 
 test('a closed session refuses new messages and keeps its log', async () => {

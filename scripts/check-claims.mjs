@@ -85,7 +85,7 @@ function sourceLines(root, dir, suffix = '') {
 function sectionRows(markdown, heading) {
   const part = markdown.split(`## ${heading}\n`)[1];
   if (!part) return null;
-  return (part.split('\n## ')[0].match(/^\| \d+ \|/gm) || []).length;
+  return (part.split('\n## ')[0].match(/^[ \t]*\|[ \t]*\d+[ \t]*\|/gm) || []).length;
 }
 
 export async function checkClaims(directory = repo) {
@@ -106,13 +106,15 @@ export async function checkClaims(directory = repo) {
   const webLines = sourceLines(root, 'packages/host/web');
   const count = new Intl.NumberFormat('en-US');
   const lineClaim = `The host source is ${count.format(hostLines)} lines and browser assets are ${count.format(webLines)} lines by \`wc -l\`.`;
-  const weight = scorecard.split('\n').find((line) => /^\|\s*7\s*\|\s*Weight\s*\|/.test(line));
+  const weight = scorecard.split('\n').find((line) => /^\s*\|\s*7\s*\|\s*Weight\s*\|/.test(line));
   if (!weight?.includes(lineClaim)) errors.push(`docs/SUPERIORITY.md: stale source line counts. Expected: ${lineClaim}`);
   const ahead = sectionRows(scorecard, 'Ahead today');
   const level = sectionRows(scorecard, 'Level');
   const behind = sectionRows(scorecard, 'Behind today');
-  const tally = `ahead on ${ahead} rows, level on ${level} and behind on ${behind}`;
-  if (ahead === null || level === null || behind === null || !scorecard.includes(tally)) {
+  const tally = `Cortex is ahead on ${ahead} rows, level on ${level} and behind on ${behind}.`;
+  const [intro] = scorecard.split(/^## /m, 1);
+  const summaries = intro.split(/(?<=[.!?])\s+/).filter((sentence) => sentence.startsWith('Cortex is ahead on '));
+  if (ahead === null || level === null || behind === null || summaries.length !== 1 || summaries[0] !== tally) {
     errors.push(`docs/SUPERIORITY.md: stale scorecard tally. Expected: ${tally}`);
   }
 

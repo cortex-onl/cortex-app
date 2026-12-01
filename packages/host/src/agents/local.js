@@ -5,7 +5,7 @@ import { closeSync, constants, fstatSync, openSync, readSync, readFileSync, writ
 import { resolve, relative, isAbsolute, dirname, basename, join, sep } from 'node:path';
 import { spawn } from 'node:child_process';
 import { stopChild } from './proc.js';
-import { requireSessionWorkspace } from '../session-workspace.js';
+import { requireSessionWorkspace, requireWorkspace } from '../session-workspace.js';
 import { APPROVAL_INPUT_LIMIT, clip } from '../util.js';
 
 export const LOCAL_PROVIDERS = [
@@ -83,7 +83,7 @@ class LocalRun {
   // Where a path really leads, with every link on the way followed, the last part included.
   // A link whose target does not exist yet is refused: a write would create that target.
   inside(p) {
-    const root = realpathSync(this.session.cwd);
+    const root = this.session.cwd;
     const abs = resolve(this.session.cwd, String(p || '.'));
     let probe = abs;
     const rest = [];
@@ -98,6 +98,12 @@ class LocalRun {
     const rel = relative(root, join(real, ...rest));
     if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error('That path is outside the project folder.');
     return abs;
+  }
+
+  // Use the recorded identity for ordinary sessions as well as planned and spawned sessions.
+  // Node's pathname APIs require a separate identity check just before each I/O call.
+  checkFileWorkspace() {
+    requireWorkspace(this.session.cwd, this.session.checkpoint_workspace);
   }
 
   async prompt(text) {
@@ -195,6 +201,7 @@ class LocalRun {
             if (name !== 'write_file' || typeof args.content !== 'string') return args;
             const path = String(args.path || '.');
             const file = run.inside(path);
+            run.checkFileWorkspace();
             let diff;
             try { diff = replacementDiff(path, fileBefore(file), args.content); }
             catch { diff = 'The existing file could not be read for preview.'; }
@@ -216,22 +223,29 @@ class LocalRun {
   }
 
   read_file({ path, offset = 1, limit = 400 }) {
-    const all = readFileSync(this.inside(path), 'utf8').split('\n');
+    const file = this.inside(path);
+    this.checkFileWorkspace();
+    const all = readFileSync(file, 'utf8').split('\n');
     const start = Math.max(1, offset);
     return all.slice(start - 1, start - 1 + limit).map((l, i) => `${start + i}\t${l}`).join('\n') + (all.length > start - 1 + limit ? `\n[${all.length} lines in total]` : '');
   }
   list_dir({ path = '.' }) {
     const dir = this.inside(path);
-    return readdirSync(dir).filter((n) => n !== '.git' && n !== 'node_modules').slice(0, 300)
-      .map((n) => (lstatSync(join(dir, n)).isDirectory() ? `${n}/` : n)).join('\n') || '(empty folder)';
+    this.checkFileWorkspace();
+    return readdirSync(dir, { withFileTypes: true }).filter(({ name }) => name !== '.git' && name !== 'node_modules').slice(0, 300)
+      .map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name)).join('\n') || '(empty folder)';
   }
   search({ pattern, path = '.' }) {
-    return this.exec('grep', ['-rnIE', '--exclude-dir=.git', '--exclude-dir=node_modules', '-e', pattern, relative(this.session.cwd, this.inside(path)) || '.'], 20000)
+    const target = relative(this.session.cwd, this.inside(path)) || '.';
+    this.checkFileWorkspace();
+    return this.exec('grep', ['-rnIE', '--exclude-dir=.git', '--exclude-dir=node_modules', '-e', pattern, target], 20000)
       .then((out) => out.split('\n').slice(0, 200).join('\n') || 'No matches.');
   }
   write_file({ path, content }) {
     const abs = this.inside(path);
+    this.checkFileWorkspace();
     mkdirSync(dirname(abs), { recursive: true });
+    this.checkFileWorkspace();
     writeFileSync(abs, content);
     return `Wrote ${relative(this.session.cwd, abs)} (${content.split('\n').length} lines).`;
   }

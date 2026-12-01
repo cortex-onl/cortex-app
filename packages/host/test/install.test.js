@@ -342,6 +342,40 @@ test('the packager explains when the Node executable lacks the SEA fuse', (t) =>
   assert.equal(existsSync(output), false);
 });
 
+test('the packager embeds the relative live OpenAPI document', (t) => {
+  const output = join(temporary(t), 'dist');
+  const capture = String.raw`
+    import { createRequire, syncBuiltinESMExports } from 'node:module';
+    const require = createRequire(process.cwd() + '/fixture.cjs');
+    const childProcess = require('node:child_process');
+    const fs = require('node:fs');
+    const { spawnSync } = childProcess;
+    const { readFileSync } = fs;
+    Object.defineProperty(process, 'config', { value: { ...process.config, variables: {
+      ...process.config.variables, single_executable_application: true,
+    } } });
+    fs.readFileSync = (file, ...args) => file === process.execPath
+      ? Buffer.from('NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2:0') : readFileSync(file, ...args);
+    childProcess.spawnSync = (bin, args, options) => {
+      if (bin === process.execPath && args[0] === '--help') return { status: 0, stdout: '  --build-sea=...\n' };
+      if (bin === process.execPath && args[0] === '--build-sea') {
+        const { assets } = JSON.parse(readFileSync(args[1], 'utf8'));
+        console.log(readFileSync(assets['docs/openapi.json'], 'utf8'));
+        return { status: 1 }; // Stop after capturing the actual build input.
+      }
+      return spawnSync(bin, args, options);
+    };
+    syncBuiltinESMExports();
+  `;
+  const result = spawnSync(process.execPath, [
+    '--import', 'data:text/javascript,' + encodeURIComponent(capture), packager, '--out-dir', output,
+  ], { encoding: 'utf8', timeout: 10000 });
+  assert.match(result.stderr, /--build-sea failed/);
+  const document = JSON.parse(result.stdout);
+  assert.equal(document.servers[0].url, '/');
+  assert.deepEqual(document, openapi({ live: true }));
+});
+
 test('the single executable serves the host and its embedded client and docs', { skip: seaSkip, timeout: 120000 }, async (t) => {
   const root = temporary(t);
   const output = join(root, 'dist');
@@ -399,7 +433,10 @@ test('the single executable serves the host and its embedded client and docs', {
     assert.equal(await guide.text(), llmsTxt(base));
     const api = await request('/openapi.json');
     assert.equal(api.status, 200);
-    assert.deepEqual(await api.json(), openapi());
+    const document = await api.json();
+    assert.equal(document.servers[0].url, '/');
+    assert.equal(new URL(document.servers[0].url, base + '/openapi.json').href, base + '/');
+    assert.deepEqual(document, openapi({ live: true }));
     const mcp = JSON.parse(run(['mcp'], { input: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n' }));
     assert.deepEqual(mcp.result.tools.map(({ name }) => name),
       OPS.filter((op) => !op.streamOnly).map((op) => 'cortex_' + op.name.replace('.', '_')));

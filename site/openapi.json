@@ -518,7 +518,7 @@
    },
    "delete": {
     "operationId": "sessions.close",
-    "summary": "Close the session and wait for the agent to stop before reporting success. On macOS and Linux, a running built-in model command is stopped with its process group. A process that left the group can keep running. The log stays on disk.",
+    "summary": "Close the session and wait for the agent to stop before reporting success. On macOS and Linux, wait for a built-in model command’s process group and send SIGKILL if it is still running. A process that left the group can keep running. The log stays on disk.",
     "parameters": [
      {
       "name": "id",
@@ -786,6 +786,12 @@
            "description": "Pass this sequence as after on the next JSON request."
           }
          }
+        }
+       },
+       "text/event-stream": {
+        "schema": {
+         "type": "string",
+         "description": "Each stored event has an id: line with its sequence number. SSE frames have an event: line with the event type and a data: line with a JSON event object, followed by a blank line. Live ephemeral events omit id: and have ephemeral: true in data. Lines beginning with a colon are stream comments."
         }
        }
       }
@@ -1359,7 +1365,7 @@
   "/v1/sessions/{id}/interrupt": {
    "post": {
     "operationId": "sessions.interrupt",
-    "summary": "Stop the turn in progress and cancel its pending approvals. On macOS and Linux, a running built-in model command is killed with its process group. A process that left the group can keep running.",
+    "summary": "Request interruption of the current turn and cancel its pending approvals. On macOS and Linux, send one SIGTERM to the current built-in model command’s process group and return immediately.",
     "parameters": [
      {
       "name": "id",

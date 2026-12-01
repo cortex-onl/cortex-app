@@ -38,5 +38,5 @@ export function hostGuide(base) {
 }
 
 export function hostOpenapi() {
-  return SEA ? JSON.parse(sea.getAsset('docs/openapi.json', 'utf8')) : openapi();
+  return SEA ? JSON.parse(sea.getAsset('docs/openapi.json', 'utf8')) : openapi({ live: true });
 }

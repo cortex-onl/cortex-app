@@ -1,10 +1,10 @@
 // The HTTP server: JSON for calls, text/event-stream for live events, and the static web client.
 import { createServer } from 'node:http';
-import { readFileSync, existsSync, chmodSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join, extname, normalize } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { randomBytes } from 'node:crypto';
 import { claimHostHome } from './host-home.js';
+import { loadToken } from './owner-token.js';
 import { Store } from './store.js';
 import { Hub } from './hub.js';
 import { Peers, PeerReply, forbidden, httpOrigin } from './peers.js';
@@ -23,19 +23,6 @@ const SECURITY = {
   'content-security-policy': "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'",
 };
 
-function loadToken(home) {
-  const file = join(home, 'token');
-  const replacing = existsSync(file);
-  if (replacing) {
-    chmodSync(file, 0o600);
-    const stored = readFileSync(file, 'utf8').trim();
-    if (stored) return stored;
-  }
-  const token = randomBytes(24).toString('base64url');
-  writeFileSync(file, token + '\n', { mode: 0o600 });
-  if (replacing) console.error('cortex-host replaced an empty owner token. Open the host with the new token.');
-  return token;
-}
 function loadConfig(home) { try { return JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')); } catch { return {}; } }
 
 /** Build a host: storage, agents, the hub and an HTTP server that is not listening yet. */

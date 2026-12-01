@@ -13,13 +13,14 @@
   const editDone = all.find((e) => e.type === 'tool.completed' && e.seq > gates[0])?.seq ?? last;
   let shown = gates[0];      // the last event the page has been given: the replay opens on the first approval
   let refusal = null;
+  const answered = new Set();
   const streams = new Set();
   const enc = new TextEncoder();
 
   const wire = (ev) => `id: ${ev.seq}\nevent: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`;
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const refuse = () => json({ error: { code: 'recording', message: 'This is a recording, so nothing can be started or sent here.', fix: 'Run Cortex on your own machine to do that.' } }, 409);
-  const pending = () => (refusal ? [] : all.filter((e) => e.type === 'permission.requested' && e.seq === shown).map((e) => e.data));
+  const pending = () => (refusal ? [] : all.filter((e) => e.type === 'permission.requested' && e.seq === shown && !answered.has(e.data.id)).map((e) => e.data));
   const visible = (id) => id === R.edit
     ? [...all.filter((e) => e.seq <= (refusal?.at ?? shown)), ...(refusal?.events || [])]
     : R.events[id] || [];
@@ -49,6 +50,7 @@
     if (decision !== 'allow' && decision !== 'deny') {
       return json({ error: { code: 'recording', message: 'This recording only played Allow. Deny is simulated.', fix: 'Choose Allow or Deny.' } }, 409);
     }
+    answered.add(id);
     if (decision === 'deny') {
       // The recorded person allowed this, so the recording has nothing after a refusal. Say so and stop.
       const at = shown;

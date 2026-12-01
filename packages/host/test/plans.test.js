@@ -13,6 +13,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
 import { localAdapter } from '../src/agents/local.js';
+import { bindWorkspace } from '../src/checkpoint-workspace.js';
 import { serveMcp } from '../src/mcp.js';
 import { createHost } from '../src/server.js';
 
@@ -590,6 +591,60 @@ test('a plan refuses a local tool after the model or edit approval waits', async
       assert.equal(attempt.state, 'failed');
       assert.equal(attempt.error.code, 'workspace_changed');
       assert.equal(existsSync(join(host.project, 'marker.txt')), false);
+    });
+  }
+});
+
+test('built-in file tools refuse a workspace replaced between path resolution and I/O', async (t) => {
+  for (const [name, args, preview] of [
+    ['read_file', { path: 'notes.txt' }],
+    ['list_dir', { path: '.' }],
+    ['search', { path: '.', pattern: 'fixture' }],
+    ['write_file', { path: 'new/notes.txt', content: 'updated fixture' }],
+    ['write_file', { path: 'notes.txt', content: 'updated fixture' }, true],
+  ]) {
+    await t.test(preview ? 'write preview' : name, async () => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'cortex-local-workspace-')));
+      try {
+        const cwd = join(root, 'project');
+        const next = join(root, 'replacement');
+        mkdirSync(cwd);
+        mkdirSync(next);
+        writeFileSync(join(cwd, 'notes.txt'), 'original fixture');
+        writeFileSync(join(next, 'notes.txt'), 'replacement fixture');
+        const parent = ['list_dir', 'search'].includes(name) ? undefined : { plan: 'fixture-plan' };
+        let previewObserved = false;
+        const run = localAdapter({}).create({ cwd, parent, checkpoint_workspace: bindWorkspace({ cwd }) }, {
+          store: { readJson: () => null },
+          emit() {},
+          permission(request) {
+            if (preview) {
+              void request.input;
+              previewObserved = true;
+            }
+            return { decision: 'allow' };
+          },
+        });
+        const inside = run.inside.bind(run);
+        let swapped = false;
+        run.inside = (path) => {
+          const resolved = inside(path);
+          if (!swapped) {
+            renameSync(cwd, join(root, 'original'));
+            renameSync(next, cwd);
+            swapped = true;
+          }
+          return resolved;
+        };
+        await assert.rejects(run.tool({ id: 'file-fixture', function: { name, arguments: JSON.stringify(args) } }),
+          { code: 'workspace_changed' });
+        assert.ok(swapped);
+        assert.equal(previewObserved, false, 'the replacement folder should not supply the preview');
+        assert.equal(readFileSync(join(cwd, 'notes.txt'), 'utf8'), 'replacement fixture');
+        assert.equal(existsSync(join(cwd, 'new')), false);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
     });
   }
 });

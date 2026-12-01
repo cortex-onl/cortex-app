@@ -44,6 +44,18 @@ test('the claims check refuses a stale scorecard tally', (t) => {
   assert.match(result.stderr, /docs\/SUPERIORITY.md: stale scorecard tally/);
 });
 
+test('the claims check refuses a trailing digit in the last scorecard count', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace('behind on 8.', 'behind on 80.'));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /docs\/SUPERIORITY.md: stale scorecard tally/);
+});
+
+test('the claims check counts scorecard rows regardless of cell spacing', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(/^\| 1 \|.+$/m,
+    (line) => line.split('|').map((cell) => cell.trim()).join('|')));
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test('the claims check refuses a row with a test name that does not exist', (t) => {
   const result = changedCopy(t, 'docs/CLAIMS.md', (md) => md.replace(
     'test: "an approval for a local file replacement shows removals and additions"', 'test: "nonexistent fixture test"',
