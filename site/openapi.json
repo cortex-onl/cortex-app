@@ -3131,7 +3131,7 @@
   "/v1/devices": {
    "get": {
     "operationId": "devices.list",
-    "summary": "List paired devices and their scopes, activity and revocation dates.",
+    "summary": "List paired devices and their scopes and activity. A readable revocation includes its date. An unreadable revocation marker is revocation_unavailable and has no date.",
     "parameters": [],
     "security": [
      {

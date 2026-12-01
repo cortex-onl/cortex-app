@@ -1225,11 +1225,15 @@ function renderDevices(adminOnly = false) {
           try { await api('DELETE', `/v1/devices/${encodeURIComponent(device.id)}`); await load(); }
           catch (err) { toast(err); revoke.disabled = false; }
         } }, 'Revoke');
-        const activity = device.revoked_at
-          ? `Revoked ${new Date(device.revoked_at).toLocaleString()}`
-          : `Last seen ${new Date(device.last_seen_at).toLocaleString()}`;
+        const unavailable = device.revocation_unavailable === true;
+        const activity = unavailable
+          ? 'Revocation unavailable'
+          : device.revoked_at
+            ? `Revoked ${new Date(device.revoked_at).toLocaleString()}`
+            : `Last seen ${new Date(device.last_seen_at).toLocaleString()}`;
         return h('div', { class: 'card' }, h('h3', null, device.name),
-          h('p', null, device.scopes.join(', ') || 'No scopes'), h('p', null, activity), device.revoked_at ? null : revoke);
+          h('p', null, device.scopes.join(', ') || 'No scopes'), h('p', null, activity),
+          unavailable || !device.revoked_at ? revoke : null);
       });
       items.replaceChildren(...(cards.length ? cards : [h('p', { class: 'note' }, 'No paired devices yet.')]));
     } catch (err) {

@@ -248,14 +248,84 @@ test('one unreadable revocation file marks that device only', (t) => {
   assert.equal(devices.authenticate(first.token), null);
   assert.equal(devices.authenticate(second.token)?.id, second.id);
   const listed = devices.list();
+  const again = devices.list();
+  assert.deepEqual(listed, again);
   assert.equal(listed.devices.length, 2);
   const bad = listed.devices.find((device) => device.id === first.id);
   const good = listed.devices.find((device) => device.id === second.id);
-  assert.equal(Number.isFinite(Date.parse(bad.revoked_at)), true);
+  assert.equal(bad.revoked_at, null);
+  assert.equal(bad.revocation_unavailable, true);
   assert.equal(bad.token, undefined);
   assert.equal(bad.token_sha256, undefined);
   assert.equal(good.revoked_at, null);
+  assert.equal(good.revocation_unavailable, undefined);
   assert.equal(good.token_sha256, undefined);
+});
+
+function privateRevocationHome(t, prefix) {
+  const home = mkdtempSync(join(tmpdir(), prefix));
+  chmodSync(home, 0o700);
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const devices = new Devices(home, 'owner-token', () => {});
+  const identity = { id: 'owner', scopes: ['read', 'approve', 'control', 'admin', 'git', 'terminal'] };
+  const claim = () => devices.claim({ code: devices.pair({ scopes: ['read'], ttl_s: 60 }, { base: 'http://127.0.0.1:9', identity }).code });
+  return { home, devices, claim };
+}
+
+test('a fifo revocation marker lists as unavailable within the deadline', { timeout: 5000 }, (t) => {
+  const { home, devices, claim } = privateRevocationHome(t, 'cortex-revoke-fifo-');
+  const paired = claim();
+  const record = join(home, `devices.revoked.${paired.id}.json`);
+  const made = spawnSync('mkfifo', [record], { encoding: 'utf8' });
+  if (made.error || made.status !== 0) {
+    t.skip('mkfifo is not available');
+    return;
+  }
+  assert.equal(statSync(record).isFIFO(), true);
+  const started = Date.now();
+  const listed = devices.list();
+  const again = devices.list();
+  assert.ok(Date.now() - started < 2000, 'listing a FIFO revocation marker stalled');
+  assert.deepEqual(listed, again);
+  const row = listed.devices.find((device) => device.id === paired.id);
+  assert.equal(row.revocation_unavailable, true);
+  assert.equal(row.revoked_at, null);
+  assert.equal(devices.authenticate(paired.token), null);
+});
+
+test('a directory revocation marker lists as unavailable without opening it', (t) => {
+  const { home, devices, claim } = privateRevocationHome(t, 'cortex-revoke-dir-');
+  const paired = claim();
+  const record = join(home, `devices.revoked.${paired.id}.json`);
+  mkdirSync(record);
+  const started = Date.now();
+  const listed = devices.list();
+  assert.ok(Date.now() - started < 2000, 'listing a directory revocation marker stalled');
+  const row = listed.devices.find((device) => device.id === paired.id);
+  assert.equal(row.revocation_unavailable, true);
+  assert.equal(row.revoked_at, null);
+  assert.equal(devices.authenticate(paired.token), null);
+  assert.equal(statSync(record).isDirectory(), true);
+});
+
+test('revoking a corrupt revocation marker writes a valid revocation and keeps the device refused', (t) => {
+  const { home, devices, claim } = privateRevocationHome(t, 'cortex-revoke-repair-');
+  const paired = claim();
+  const record = join(home, `devices.revoked.${paired.id}.json`);
+  writeFileSync(record, 'not-json', { mode: 0o600 });
+  assert.equal(devices.authenticate(paired.token), null);
+  const revoked = devices.revoke(paired.id);
+  assert.equal(Number.isFinite(Date.parse(revoked.revoked_at)), true);
+  assert.equal(revoked.revocation_unavailable, undefined);
+  assert.equal(JSON.parse(readFileSync(record, 'utf8')), revoked.revoked_at);
+  assert.equal(devices.authenticate(paired.token), null);
+  assert.equal(devices.active(paired.id), false);
+  const restarted = new Devices(home, 'owner-token', () => {});
+  assert.equal(restarted.authenticate(paired.token), null);
+  assert.equal(restarted.active(paired.id), false);
+  const row = restarted.list().devices.find((device) => device.id === paired.id);
+  assert.equal(row.revocation_unavailable, undefined);
+  assert.equal(row.revoked_at, revoked.revoked_at);
 });
 
 test('working tree review uses a raw diff with a read token', async (t) => {
@@ -840,6 +910,20 @@ test('Codex approval copy identifies the app server, fallback and full mode', as
     assert.match(copy, /The exec JSON fallback runs without Cortex approval prompts/);
     assert.match(copy, /Full runs without an approval wait/);
   }
+});
+
+test('the browser shows an unreadable revocation as unavailable and still offers revoke', async (t) => {
+  const host = await setup(t);
+  const device = await host.claim((await host.pair({ name: 'Unreadable device' })).code);
+  writeFileSync(join(host.home, `devices.revoked.${device.id}.json`), 'not-json', { mode: 0o600 });
+  const view = await browser(host, `${host.base}/#/devices`, host.env.CORTEX_HOST_TOKEN);
+  await view.waitFor((node) => node.text === 'Revocation unavailable');
+  const revoke = await view.waitFor((node) => node.tag === 'button' && node.children.some((child) => child.text === 'Revoke'));
+  await revoke.handlers.click();
+  const listed = (await host.ok('GET', '/v1/devices')).devices.find(({ id }) => id === device.id);
+  assert.equal(listed.revocation_unavailable, undefined);
+  assert.equal(Number.isFinite(Date.parse(listed.revoked_at)), true);
+  assert.equal((await host.call('GET', '/v1/sessions', undefined, { token: device.token })).status, 401);
 });
 
 test('the browser Devices view lists, displays the pairing QR and revokes', async (t) => {

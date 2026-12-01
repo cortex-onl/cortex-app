@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { qrMatrix, qrSvg } from './qr.js';
 import { ApiError, newId, now } from './util.js';
@@ -60,7 +60,10 @@ export class Devices {
     let found = null;
     for (const device of this.#list) {
       if (timingSafeEqual(given, Buffer.from(device.token_sha256, 'hex'))) {
-        try { if (!this.#revocation(device)) found = device; }
+        try {
+          const revocation = this.#revocationState(device);
+          if (!revocation.at && !revocation.unavailable) found = device;
+        }
         catch { /* Device authorization fails closed if revocation cannot be checked. */ }
       }
     }
@@ -143,14 +146,24 @@ export class Devices {
     return join(this.#home, `devices.revoked.${id}.json`);
   }
 
-  #revocation(device) {
-    if (device.revoked_at) return device.revoked_at;
+  #revocationState(device) {
+    if (device.revoked_at) return { at: device.revoked_at };
+    const file = this.#revocationFile(device.id);
+    let stat;
+    try { stat = lstatSync(file); }
+    catch (err) {
+      if (err.code === 'ENOENT') return { at: null };
+      return { unavailable: true };
+    }
+    // A FIFO or directory must not be opened. A blocking read would stall devices.list.
+    if (!stat.isFile()) return { unavailable: true };
     try {
-      const stamp = JSON.parse(readFileSync(this.#revocationFile(device.id), 'utf8'));
-      if (typeof stamp === 'string' && Number.isFinite(Date.parse(stamp))) return stamp;
-    } catch (err) { if (err.code === 'ENOENT') return null; }
-    throw new ApiError(500, 'device_storage_error', 'The host could not read the device revocation.',
-      'Check the private device files and restart the host.');
+      const stamp = JSON.parse(readFileSync(file, 'utf8'));
+      if (typeof stamp === 'string' && Number.isFinite(Date.parse(stamp))) return { at: stamp };
+    } catch (err) {
+      if (err.code === 'ENOENT') return { at: null };
+    }
+    return { unavailable: true };
   }
 
   active(id) {
@@ -158,20 +171,19 @@ export class Devices {
     try {
       const list = JSON.parse(readFileSync(this.#file, 'utf8'));
       const device = list.find((entry) => entry.id === id);
-      return Boolean(device && !this.#revocation(device));
+      if (!device) return false;
+      const revocation = this.#revocationState(device);
+      return !revocation.at && !revocation.unavailable;
     } catch { return false; }
   }
 
   list() {
     return {
       devices: this.#list.map((device) => {
-        let revoked_at = null;
-        try { revoked_at = this.#revocation(device) || null; }
-        catch {
-          // One unreadable revocation file fails closed for that device only.
-          revoked_at = device.revoked_at || now();
-        }
-        return publicDevice({ ...device, revoked_at });
+        const revocation = this.#revocationState(device);
+        const row = publicDevice({ ...device, revoked_at: revocation.at ?? null });
+        if (revocation.unavailable) row.revocation_unavailable = true;
+        return row;
       }),
     };
   }
@@ -180,7 +192,8 @@ export class Devices {
     const device = this.#list.find((entry) => entry.id === id);
     if (!device) throw new ApiError(404, 'device_not_found', 'That device does not exist.', 'Call devices.list and use its id.', 'id');
     if (!device.revoked_at) {
-      const revokedAt = this.#revocation(device) || now();
+      const revocation = this.#revocationState(device);
+      const revokedAt = revocation.unavailable ? now() : (revocation.at || now());
       const record = this.#revocationFile(id);
       // Only a revocation file this call creates may be removed if the device list cannot be saved.
       // A file already on disk is a durable revocation and must keep the token refused.

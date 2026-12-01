@@ -427,7 +427,7 @@ Authentication: pairing code in the JSON body.
 
 ### devices.list
 
-`GET /v1/devices` List paired devices and their scopes, activity and revocation dates.
+`GET /v1/devices` List paired devices and their scopes and activity. A readable revocation includes its date. An unreadable revocation marker is revocation_unavailable and has no date.
 Required scope: `admin`.
 
 ### devices.revoke
