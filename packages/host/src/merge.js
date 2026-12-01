@@ -295,8 +295,13 @@ export class RaceMerges {
         let recovered = { ...merge };
         let applied;
         if (merge.intent?.kind === 'build') {
-          if (merge.intent.worktree) await worktrees.remove(merge.intent.worktree, true, merge.branch);
+          const tree = merge.intent.worktree;
+          if (tree) {
+            if (await worktrees.branchCheckedOut(source, merge.branch, tree.path)) continue;
+            await worktrees.remove(tree, true, merge.branch);
+          }
           const tip = await branchTip(source.git, merge.branch);
+          if (await worktrees.branchCheckedOut(source, merge.branch)) continue;
           if (tip && tip !== merge.base) await source.git(['update-ref', `refs/heads/${merge.branch}`, merge.base, tip]);
           recovered = { branch: merge.branch, base: merge.base };
         } else if (merge.intent?.kind === 'apply') {

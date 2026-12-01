@@ -631,6 +631,49 @@ test('a race write retries startup reconciliation after a Git ref lock clears', 
   assert.ok(f.logs(race.id).some(({ type, data }) => type === 'permission.resolved' && data.decision === 'cancelled'));
 });
 
+test('restart preserves a checked-out race branch until build recovery is safe', async (t) => {
+  for (const linked of [false, true]) {
+    await t.test(linked ? 'linked worktree' : 'main checkout', async (subtest) => {
+      const f = await setup(subtest);
+      const race = await f.race('full', oneFile(f));
+      const pick = [{ racer: race.ids[0] }];
+      const merged = await f.ok('POST', race.url + '/merge', { pick, message: 'Winner' });
+      const cwd = linked ? join(dirname(f.repo), 'linked worktree') : f.repo;
+      if (linked) f.git('worktree', 'add', cwd, race.branch);
+      else f.git('checkout', '-q', race.branch);
+      f.write(cwd, 'notes.txt', 'keep these notes\n');
+      const state = () => [
+        f.at(cwd, 'symbolic-ref', 'HEAD'), f.at(cwd, 'rev-parse', 'HEAD'),
+        readFileSync(resolve(cwd, f.at(cwd, 'rev-parse', '--git-path', 'index'))),
+        f.at(cwd, '--no-optional-locks', 'status', '--porcelain'),
+      ];
+      const before = state();
+      const primary = f.state();
+      const saved = join(f.home, 'races.json');
+      const stored = JSON.parse(readFileSync(saved, 'utf8'));
+      stored[race.id].merge.intent = { kind: 'build' };
+      writeFileSync(saved, JSON.stringify(stored));
+      await f.restart();
+      const recovered = (await f.ok('GET', race.url)).merge;
+      assert.equal(f.git('rev-parse', race.branch), merged.sha, 'startup recovery must preserve the checked-out branch tip');
+      assert.equal(recovered.intent?.kind, 'build');
+      refusal(await f.call('POST', race.url + '/merge', { pick, message: 'Try again' }), 409, 'race_merge_busy');
+      refusal(await f.call('POST', race.url + '/apply'), 409, 'race_merge_busy');
+      assert.deepEqual(state(), before);
+      assert.deepEqual(f.state(), primary);
+      assert.equal(readFileSync(join(cwd, 'a.txt'), 'utf8'), 'from racer\n');
+      assert.equal(readFileSync(join(cwd, 'notes.txt'), 'utf8'), 'keep these notes\n');
+
+      f.at(cwd, 'checkout', '-q', '--detach');
+      refusal(await f.call('POST', race.url + '/apply'), 409, 'race_not_merged');
+      assert.equal(f.git('rev-parse', race.branch), stored[race.id].merge.base);
+      assert.equal(f.at(cwd, 'rev-parse', 'HEAD'), merged.sha);
+      assert.equal(f.at(cwd, '--no-optional-locks', 'status', '--porcelain'), '?? notes.txt');
+      assert.equal((await f.ok('GET', race.url)).merge.intent, undefined);
+    });
+  }
+});
+
 test('race approval preserves ignored checkout files when a selected file would overwrite them', async (t) => {
   const f = await setup(t);
   const race = await f.race('edits', [(cwd) => f.write(cwd, 'private.txt', 'selected\n'), () => {}]);

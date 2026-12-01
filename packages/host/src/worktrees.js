@@ -255,6 +255,10 @@ async function registration(tree) {
   return (await registrations(tree)).find((entry) => entry.path === tree.path);
 }
 
+export async function branchCheckedOut(tree, branch, except) {
+  return (await registrations(tree)).some((entry) => entry.branch === branch && entry.path !== except);
+}
+
 async function checkout(tree) {
   try {
     await checkParent(tree);
