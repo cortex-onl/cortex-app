@@ -602,6 +602,37 @@ test('restart aborts a recorded conflicted race application and preserves the ap
   }
 });
 
+test('restart aborts a recorded conflicted race application whatever line ending Git accepts in MERGE_HEAD', async (t) => {
+  // HARDEN-A grok r1 F1: recovery compared MERGE_HEAD's bytes with "<sha>\n", so another ending Git still reads
+  // as the same commit dropped the intent and left the conflict in the checkout.
+  for (const [label, ending] of [['no newline', ''], ['CRLF', '\r\n'], ['two newlines', '\n\n']]) {
+    await t.test(label, async (subtest) => {
+      const f = await setup(subtest);
+      const race = await f.race('full', oneFile(f));
+      const merged = await f.ok('POST', race.url + '/merge', { pick: [{ racer: race.ids[0] }], message: 'Winner' });
+      f.write(f.repo, 'a.txt', 'from checkout\n');
+      f.git('commit', '-qam', 'Diverge');
+      const tip = f.git('rev-parse', 'HEAD');
+      await f.ok('POST', race.url + '/apply');
+      assert.throws(() => f.git('merge', '--no-ff', '--no-edit', merged.sha), { status: 1 });
+      const saved = join(f.home, 'races.json');
+      const stored = JSON.parse(readFileSync(saved, 'utf8'));
+      stored[race.id].merge.intent = { kind: 'apply', target: { cwd: f.repo, branch: 'main', sha: tip }, merge_sha: merged.sha };
+      writeFileSync(saved, JSON.stringify(stored));
+      const mergeHead = resolve(f.repo, f.git('rev-parse', '--git-path', 'MERGE_HEAD'));
+      writeFileSync(mergeHead, merged.sha + ending);
+      assert.equal(f.git('rev-parse', '-q', '--verify', 'MERGE_HEAD'), merged.sha);
+      assert.equal(f.git('status', '--porcelain'), 'UU a.txt');
+      await f.restart();
+      assert.equal((await f.ok('GET', race.url)).merge.intent, undefined);
+      assert.equal(f.git('status', '--porcelain'), '');
+      assert.equal(f.git('rev-parse', 'HEAD'), tip);
+      assert.throws(() => readFileSync(mergeHead), { code: 'ENOENT' });
+      assert.equal(readFileSync(join(f.repo, 'a.txt'), 'utf8'), 'from checkout\n');
+    });
+  }
+});
+
 test('a race write retries startup reconciliation after a Git ref lock clears', async (t) => {
   const f = await setup(t);
   const race = await f.race('full', oneFile(f));

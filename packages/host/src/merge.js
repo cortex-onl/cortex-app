@@ -1,7 +1,7 @@
 // A race build uses a private index for review and a linked worktree for its commit.
 // Only a race permission decision can merge that commit into the original checkout.
 import { execFile } from 'node:child_process';
-import { access, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { access, copyFile, lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { raceChanges } from './changes.js';
@@ -308,11 +308,10 @@ export class RaceMerges {
           const { target, merge_sha: mergeSha } = merge.intent;
           if (!source.working || source.repo !== target.cwd || mergeSha !== merge.sha || !oid.test(mergeSha)) throw stale();
           const tip = await branchTip(source.git, target.branch);
-          const mergeHeadPath = await gitPath(source.git, source.repo, 'MERGE_HEAD');
-          const mergeHead = await readFile(mergeHeadPath, 'utf8').catch((error) => {
-            if (error.code !== 'ENOENT') throw error;
-          });
-          if (mergeHead === `${mergeSha}\n`) {
+          // Read MERGE_HEAD the way Git does (as the live apply path below does), not by its bytes: any ending
+          // Git accepts names the same commit (HARDEN-A grok r1 F1).
+          const inProgress = async () => (await source.git(['rev-parse', '--verify', '-q', 'MERGE_HEAD'], { accepts: [1] })).trim();
+          if (await inProgress() === mergeSha) {
             if (tip !== target.sha) throw stale();
             if ([...this.hub.checkpoints.active.keys()].some((session) => overlaps(target, session))) throw busy();
             const release = this.hub.checkpoints.reserveWorkspace(target);
@@ -329,6 +328,8 @@ export class RaceMerges {
               recovered.applied_sha = tip;
             }
           }
+          // The recorded merge is still in progress: keep the intent so a later race write retries.
+          if (await inProgress() === mergeSha) throw busy();
           delete recovered.intent;
         }
         delete recovered.permission;
