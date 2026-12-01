@@ -411,6 +411,23 @@ test('Git push of a named branch with no upstream publishes to origin', async (t
   assert.equal(git(remote, 'rev-parse', 'refs/heads/feature'), sha);
 });
 
+test('Git push of a named branch with no upstream publishes to origin when the checkout tracks another remote', async (t) => {
+  const { root, repo, remote, ok, session } = await setup(t, { bare: true });
+  const other = join(root, 'other.git');
+  git(root, 'init', '-q', '--bare', '-b', 'main', other);
+  git(repo, 'remote', 'add', 'other', other);
+  git(repo, 'push', '-q', 'origin', 'main');
+  git(repo, 'push', '-u', 'other', 'main');
+  git(repo, 'checkout', '-qb', 'feature');
+  git(repo, 'commit', '--allow-empty', '-qm', 'feature work');
+  const sha = git(repo, 'rev-parse', 'HEAD');
+  git(repo, 'checkout', '-q', 'main');
+  const response = await ok('POST', (await session()) + '/git/push', { branch: 'feature' });
+  assert.deepEqual(response, { sha, branch: 'feature', remote: 'origin' });
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/feature'), sha);
+  assert.equal(headOrNull(other, 'refs/heads/feature'), null);
+});
+
 test('Git push keeps an explicit remote ahead of the named branch upstream', async (t) => {
   const { repo, remote, ok, session } = await setup(t, { bare: true });
   git(repo, 'push', '-u', 'origin', 'main');
