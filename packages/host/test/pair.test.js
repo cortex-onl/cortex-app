@@ -657,7 +657,7 @@ test('the browser claims a fragment without the saved token and stores the new d
   assert.equal((await host.call('GET', '/v1/sessions', undefined, { token })).status, 200);
 });
 
-test('browser pairing keeps the new credential when notification storage fails', async (t) => {
+test('browser pairing keeps the saved credential when notification storage fails', async (t) => {
   const host = await setup(t);
   const invite = await host.pair();
   const owner = host.env.CORTEX_HOST_TOKEN;
@@ -669,11 +669,70 @@ test('browser pairing keeps the new credential when notification storage fails',
       pushSettings: () => null,
     }),
   });
+  await view.waitFor((node) => node.text === 'IndexedDB unavailable' || node.text === 'Pairing saved. Open notification settings to reconnect notifications.');
   const token = view.storage.get('cortex.token');
-  assert.ok(token && token !== owner);
-  assert.equal((await host.call('GET', '/v1/sessions', undefined, { token })).status, 200);
-  assert.ok(view.requests.some(({ path, request }) => path === '/v1' && request.headers.authorization === 'Bearer ' + token));
-  await view.waitFor((node) => node.text === 'Pairing saved. Open notification settings to reconnect notifications.');
+  assert.equal(token, owner);
+  assert.equal((await host.call('GET', '/v1/sessions', undefined, { token: owner })).status, 200);
+  assert.ok(view.requests.some(({ path, request }) => path === '/v1' && request.headers.authorization === 'Bearer ' + owner));
+  await view.waitFor((node) => node.text === 'IndexedDB unavailable');
+});
+
+function quotaExceededDatabase(record) {
+  const state = { value: structuredClone(record) };
+  const db = {
+    close() {},
+    transaction(_name, mode) {
+      const tx = {
+        error: null,
+        abort() {},
+        objectStore() {
+          return {
+            get: () => ({ result: state.value && structuredClone(state.value) }),
+            put: () => {
+              tx.error = new DOMException('QuotaExceededError', 'QuotaExceededError');
+              queueMicrotask(() => tx.onabort?.());
+              return {};
+            },
+            delete: () => {
+              tx.error = new DOMException('QuotaExceededError', 'QuotaExceededError');
+              queueMicrotask(() => tx.onabort?.());
+              return {};
+            },
+          };
+        },
+      };
+      if (mode !== 'readwrite') queueMicrotask(() => tx.oncomplete?.());
+      return tx;
+    },
+  };
+  return { state, open() { const request = { result: db }; queueMicrotask(() => request.onsuccess?.()); return request; } };
+}
+
+test('a failed disarm keeps the old browser token and the armed worker record', async (t) => {
+  const host = await setup(t);
+  const invite = await host.pair();
+  const owner = host.env.CORTEX_HOST_TOKEN;
+  const armed = { id: 'push_fixture', endpoint: 'https://example.invalid/push', token: owner, directAllow: true };
+  const db = quotaExceededDatabase(armed);
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, writable: true, value: { open: () => db.open() } });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'indexedDB', previous);
+    else delete globalThis.indexedDB;
+  });
+  const { pushEnabled } = await import('../web/push-state.js');
+  const view = await browser(host, invite.browser_url, owner, {
+    window: { indexedDB: {} },
+    setTimeout: () => {},
+  });
+  await view.waitFor((node) => node.text === 'QuotaExceededError' || node.text === 'Pairing saved. Open notification settings to reconnect notifications.');
+  assert.equal(view.storage.get('cortex.token'), owner);
+  await view.waitFor((node) => node.text === 'QuotaExceededError');
+  assert.equal(pushEnabled(db.state.value, owner), true);
+  assert.equal(db.state.value.token, owner);
+  assert.equal(db.state.value.phase ?? null, null);
+  const savedHosts = JSON.parse(view.storage.get('cortex.hosts'));
+  assert.deepEqual(savedHosts.map((pairing) => pairing.token), [owner]);
 });
 
 test('public pairing guidance describes HTTPS and the authority of a scoped device', () => {

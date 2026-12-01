@@ -1168,14 +1168,10 @@ async function acceptPairing(pairing) {
     commit();
     return;
   }
-  // Commit the one-time result inside notification cleanup, and keep it if cleanup throws.
-  try {
-    const issue = await cleanNotifications(pairing.token, commit);
-    if (issue) throw issue;
-  } catch (err) {
-    if ((store.get('cortex.token') ?? state.token) !== pairing.token) commit();
-    throw err;
-  }
+  // onClean commits the new token only after the old worker record is disarmed or gone.
+  // A failed disarm write throws before that and leaves the page token unchanged.
+  const issue = await cleanNotifications(pairing.token, commit);
+  if (issue) throw issue;
 }
 
 function renderHosts() {
@@ -1346,7 +1342,8 @@ function askToken(message, retryCleanup = false) {
       await acceptPairing(localPairing(next));
       switchHost(localOrigin);
     } catch (err) {
-      askToken(err.message === 'IndexedDB unavailable' ? 'Pairing saved. Open notification settings to reconnect notifications.' : err.message, err.message !== 'IndexedDB unavailable');
+      const saved = (store.get('cortex.token') ?? '') === next;
+      askToken(saved ? 'Pairing saved. Open notification settings to reconnect notifications.' : err.message, saved);
     }
   } },
     h('div', { class: 'empty' }, h('h2', null, 'Connect to this host'), h('p', null, message || 'Paste the host token. From a checkout on the host machine, run `node packages/host/src/cli.js url` and open the address it prints. When the package bin is on PATH, that command is `cortex-host url`.')),
@@ -1474,7 +1471,12 @@ async function open() {
         : decodeURIComponent(fragment.slice(7));
       if (next) {
         try { await acceptPairing(localPairing(next)); }
-        catch { return boot('Pairing saved. Open notification settings to reconnect notifications.', true); }
+        catch (err) {
+          if ((store.get('cortex.token') ?? '') === next) {
+            return boot('Pairing saved. Open notification settings to reconnect notifications.', true);
+          }
+          return boot(err.message, false);
+        }
         history.replaceState(null, '', location.pathname);
       }
     } else if (onThisHost()) {
