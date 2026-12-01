@@ -230,12 +230,25 @@ test('the VT100 parser counts combining and wide glyphs as terminal columns', as
 });
 
 test('the VT100 parser cancels escape strings and tracks application cursor mode', async () => {
-  const { parseTerminal, terminalGrid } = await import('../web/terminal-grid.js');
+  const { parseTerminal, terminalGrid, terminalReplayState } = await import('../web/terminal-grid.js');
   let grid = parseTerminal(terminalGrid(40, 2), '\x1b]title\x18visible\x1bPignored\x1avisible\x1b[?1h');
   assert.equal(grid.applicationCursor, true);
   assert.match(grid.cells.flat().map((cell) => cell?.text ?? '').join(''), /visiblevisible/);
   grid = parseTerminal(grid, '\x1b[?1l');
   assert.equal(grid.applicationCursor, false);
+  // Private mode 1 is one flag in the list, and alternate screen keeps it.
+  for (const sequence of ['\x1b[?1h\x1b[?1049h', '\x1b[?1;1049h', '\x1b[?1049;1h']) {
+    assert.equal(parseTerminal(terminalGrid(40, 2), sequence).applicationCursor, true, sequence);
+  }
+  grid = parseTerminal(terminalGrid(40, 2), '\x1b[?1049h\x1b[22;0;0t\x1b[?1h\x1b=');
+  assert.equal(grid.applicationCursor, true);
+  grid = parseTerminal(grid, '\x1b[?1049l');
+  assert.equal(grid.applicationCursor, true);
+  grid = parseTerminal(terminalGrid(40, 2), '\x1b[?1h\x1b[?1049h\x1b[?1l\x1b[?1049l');
+  assert.equal(grid.applicationCursor, false);
+  const resumed = terminalReplayState(terminalGrid(40, 2), { mode: 'text', sequence: '', applicationCursor: true });
+  assert.equal(resumed.applicationCursor, true);
+  assert.equal(parseTerminal(resumed, 'x').applicationCursor, true);
 });
 
 test('session-linked terminal input and output stay out of every session log', async (t) => {
@@ -335,6 +348,7 @@ test('terminal resize sets the PTY and records dimensions for future shells with
   const first = await h.open({ cwd: h.project, cols: 81, rows: 25 });
   const out = await h.stream(first.id);
   assert.deepEqual(await h.ok('POST', `${root}/${first.id}/size`, { cols: 100, rows: 40 }), { cols: 100, rows: 40 });
+  assert.deepEqual((await h.ok('GET', root)).terminals.map(({ cols, rows }) => [cols, rows]), [[81, 25]]);
   const check = 'stty size; echo size-$COLUMNS,$LINES\n';
   await h.write(first.id, check);
   const oldText = await out.until(/size-81,25/);
@@ -344,7 +358,8 @@ test('terminal resize sets the PTY and records dimensions for future shells with
   const next = await h.stream(second.id);
   await h.write(second.id, check);
   await next.until(/size-100,40/);
-  assert.deepEqual((await h.ok('GET', root)).terminals.map(({ cols, rows }) => [cols, rows]), [[100, 40], [100, 40]]);
+  assert.deepEqual((await h.ok('GET', root)).terminals.map(({ id, cols, rows }) => [id, cols, rows]),
+    [[first.id, 81, 25], [second.id, 100, 40]]);
   await Promise.all([out.stop(), next.stop()]);
 });
 
@@ -455,8 +470,11 @@ test('the iPhone terminal cancels strings and follows application cursor mode', 
   const client = readFileSync(fileURLToPath(new URL('../../../apps/ios/Cortex/HostClient.swift', import.meta.url)), 'utf8');
   assert.match(swift, /code == 0x18 \|\| code == 0x1a/);
   assert.match(swift, /applicationCursor = code == 0x68/);
+  assert.match(swift, /split\(separator: ";"\)/);
+  assert.match(swift, /contains\("1"\)/);
   assert.match(swift, /applicationCursor \? "O" : "\["/);
   assert.match(client, /Data\(base64Encoded: encoded\)/);
+  assert.match(client, /\["applicationCursor"\]/);
 });
 
 test('terminal close documents its managed-process limit', async () => {
@@ -529,6 +547,83 @@ test('the browser terminal uses its PTY size and application cursor keys', async
   assert.equal(input.children[0].value, '');
   ctl.abort();
   assert.equal(streamSignal.aborted, true);
+});
+
+async function supervisorPid(shellPid) {
+  let pid = shellPid;
+  for (let hop = 0; hop < 8 && pid > 1; hop++) {
+    const { stdout } = await promisify(execFile)('/bin/ps', ['-o', 'ppid=,args=', '-p', String(pid)], { encoding: 'utf8', timeout: 1500 });
+    const match = /^\s*(\d+)\s+([\s\S]*)$/.exec(stdout);
+    assert.ok(match, `ps did not report ${pid}`);
+    if (match[2].includes('terminal-worker.js') || match[2].includes('--cortex-terminal-worker')) return pid;
+    pid = Number(match[1]);
+  }
+  assert.fail('terminal supervisor was not in the shell parent chain');
+}
+
+test('terminal replay keeps application cursor mode set before the retained window', async (t) => {
+  const h = await setup(t);
+  const { id } = await h.open();
+  const live = await h.stream(id);
+  await h.write(id, 'stty -echo; echo quiet-$((1+1))\n');
+  await live.until(/quiet-2/);
+  await h.write(id, "printf '\\033[?1h'; printf '%0270000d' 0; printf 'cursor-end\\n'\n");
+  await live.until(/cursor-end/);
+  const replay = await h.stream(id);
+  assert.equal(replay.replayState.applicationCursor, true);
+  const { parseTerminal, terminalGrid, terminalReplayState } = await import('../web/terminal-grid.js');
+  const grid = parseTerminal(terminalReplayState(terminalGrid(80, 24), replay.replayState), new TextDecoder().decode(replay.replayBytes));
+  assert.equal(grid.applicationCursor, true);
+  assert.doesNotMatch(new TextDecoder().decode(replay.replayBytes), /\x1b\[\?1h/);
+  await Promise.all([live.stop(), replay.stop()]);
+});
+
+const setsidProbe = spawnSync('setsid', ['true']);
+const setsidSkip = setsidProbe.error || setsidProbe.status !== 0 ? 'setsid is not available' : false;
+
+test('closing a terminal leaves a job that created its own session', { skip: setsidSkip }, async (t) => {
+  const h = await setup(t);
+  let child = 0;
+  t.after(() => { if (child) { try { process.kill(child, 'SIGKILL'); } catch { /* already gone */ } } });
+  const { id } = await h.open();
+  const out = await h.stream(id);
+  await h.write(id, "setsid sh -c 'echo own-$$; exec sleep 1000'\n");
+  child = Number(/own-(\d+)/.exec(await out.until(/own-\d+/))[1]);
+  assert.equal(process.kill(child, 0), true);
+  assert.deepEqual(await h.ok('DELETE', `${root}/${id}`), { closed: true });
+  assert.equal(process.kill(child, 0), true);
+  await out.ended().catch(() => {});
+});
+
+test('killing the terminal supervisor still ends a normal background job', async (t) => {
+  const h = await setup(t);
+  let child = 0;
+  t.after(() => { if (child) { try { process.kill(child, 'SIGKILL'); } catch { /* already gone */ } } });
+  const { id, pid } = await h.open();
+  const out = await h.stream(id);
+  await h.write(id, 'sleep 1000 & echo child-$!\n');
+  child = Number(/child-(\d+)/.exec(await out.until(/child-\d+/))[1]);
+  assert.equal(process.kill(child, 0), true);
+  assert.equal(process.kill(await supervisorPid(pid), 'SIGKILL'), true);
+  await Promise.all([out.ended().catch(() => {}), gone(pid), gone(child)]);
+  child = 0;
+  assert.deepEqual(await h.ok('GET', root), { terminals: [] });
+});
+
+test('the terminal supervisor loads through the single-file Node entry', async () => {
+  const { terminalWorkerArgs, supervisorStopMs } = await import('../src/terminals.js');
+  const worker = readFileSync(fileURLToPath(new URL('../src/terminal-worker.js', import.meta.url)), 'utf8');
+  const seaMain = readFileSync(fileURLToPath(new URL('../../../scripts/sea-main.cjs', import.meta.url)), 'utf8');
+  const normal = terminalWorkerArgs({ program: '/bin/script', args: ['-q'] });
+  assert.equal(normal[0].endsWith(`${join('src', 'terminal-worker.js')}`), true);
+  assert.equal(JSON.parse(Buffer.from(normal[1], 'base64url').toString()).program, '/bin/script');
+  const packaged = terminalWorkerArgs({ program: '/usr/bin/script' }, 'cortex-sea:/src/terminals.js');
+  assert.deepEqual(packaged.slice(0, 1), ['--cortex-terminal-worker']);
+  assert.equal(JSON.parse(Buffer.from(packaged[1], 'base64url').toString()).program, '/usr/bin/script');
+  assert.match(seaMain, /--cortex-terminal-worker/);
+  assert.match(seaMain, /cortex-sea:\/src\/terminal-worker\.js/);
+  assert.match(worker, /timeout: 1500/);
+  assert.ok(supervisorStopMs >= 4 * 1500 + 80 + 80 + 250);
 });
 
 test('a killed host leaves its terminal supervisor to reap the PTY', async (t) => {

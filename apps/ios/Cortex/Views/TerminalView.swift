@@ -161,10 +161,12 @@ struct TerminalView: View {
                 guard !Task.isCancelled else { return }
                 switch item {
                 case .ready: status = "Connected."
-                case .output(let data, let mode, let sequence):
-                    if let mode { plain.beginReplay(mode: mode, sequence: sequence ?? "") }
+                case .output(let data, let mode, let sequence, let applicationCursor):
+                    if let mode {
+                        plain.beginReplay(mode: mode, sequence: sequence ?? "", applicationCursor: applicationCursor)
+                    }
                     output += plain.strip(data)
-                    applicationCursor = plain.applicationCursor
+                    self.applicationCursor = plain.applicationCursor
                     let limit = 64 * 1024
                     if output.utf8.count > limit { output = String(decoding: output.utf8.suffix(limit), as: UTF8.self) }
                 }
@@ -186,12 +188,13 @@ private struct PlainTerminalOutput {
     private var pending = Data()
     private(set) var applicationCursor = false
 
-    mutating func beginReplay(mode value: String, sequence: String) {
+    mutating func beginReplay(mode value: String, sequence: String, applicationCursor cursor: Bool? = nil) {
         mode = [
             "text": .text, "escape": .escape, "intermediate": .intermediate, "csi": .csi,
             "osc": .osc, "string": .string, "osc-escape": .oscEnd, "string-escape": .stringEnd
         ][value] ?? .text
         self.sequence = sequence
+        if let cursor { applicationCursor = cursor }
     }
 
     mutating func strip(_ data: Data) -> String {
@@ -235,7 +238,10 @@ private struct PlainTerminalOutput {
                     case .intermediate: if !(0x20...0x2f).contains(code) { mode = .text }
                     case .csi:
                         if (0x40...0x7e).contains(code) {
-                            if sequence == "?1" && (code == 0x68 || code == 0x6c) { applicationCursor = code == 0x68 }
+                            if sequence.hasPrefix("?"), (code == 0x68 || code == 0x6c) {
+                                let flags = sequence.dropFirst().split(separator: ";").map(String.init)
+                                if flags.contains("1") { applicationCursor = code == 0x68 }
+                            }
                             mode = .text
                         } else if code == 0x18 || code == 0x1a {
                             mode = .text

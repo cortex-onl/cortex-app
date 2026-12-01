@@ -171,7 +171,7 @@ enum StreamItem {
 
 enum TerminalStreamItem {
     case ready
-    case output(Data, mode: String?, sequence: String?)
+    case output(Data, mode: String?, sequence: String?, applicationCursor: Bool?)
 }
 
 struct HostClient {
@@ -287,7 +287,8 @@ struct HostClient {
                               let data = Data(base64Encoded: encoded) else { return }
                         let state = object["state"] as? [String: Any]
                         continuation.yield(.output(data, mode: state?["mode"] as? String,
-                                                   sequence: state?["sequence"] as? String))
+                                                   sequence: state?["sequence"] as? String,
+                                                   applicationCursor: state?["applicationCursor"] as? Bool))
                         }
                     continuation.finish()
                 } catch { continuation.finish(throwing: error) }

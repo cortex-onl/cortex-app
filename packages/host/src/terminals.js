@@ -1,15 +1,20 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { accessSync, constants, lstatSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, parse } from 'node:path';
+import * as sea from 'node:sea';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { ApiError, newId } from './util.js';
 
+const exec = promisify(execFile);
 const inputLimit = 64 * 1024;
 const replayLimit = 256 * 1024;
 const linux = process.platform === 'linux';
 const mac = process.platform === 'darwin';
-const worker = fileURLToPath(new URL('./terminal-worker.js', import.meta.url));
+// stop() may run ps four times at 1.5s, then wait 80ms, 80ms and 250ms.
+// SIGKILL inside that window leaves ordinary background jobs in the PTY session.
+export const supervisorStopMs = 8000;
 const quote = (arg) => "'" + arg.replaceAll("'", "'\\''") + "'";
 const macRelay = 'exec 3<&0; /bin/cat <&3 3<&- | { "$0" -q /dev/null /bin/sh -c "$1" 3<&-; s=$?; /usr/bin/pkill -P $$ -x cat 2>/dev/null; exit "$s"; }';
 const unavailable = () => new ApiError(501, 'terminal_unavailable', 'The system script program could not start an interactive terminal.',
@@ -17,6 +22,61 @@ const unavailable = () => new ApiError(501, 'terminal_unavailable', 'The system 
 
 function running(pid) {
   try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
+}
+
+function signal(pid, name) {
+  try { process.kill(pid, name); return true; }
+  catch (error) { return error.code === 'ESRCH'; }
+}
+
+let ownSession = 0;
+async function readSession(pid) {
+  try {
+    const { stdout } = await exec('/bin/ps', ['-o', 'sess=', '-p', String(pid)], { encoding: 'utf8', timeout: 1500 });
+    const session = Number(stdout.trim());
+    return Number.isInteger(session) && session > 1 ? session : null;
+  } catch { return null; }
+}
+
+async function hostSession() {
+  if (!ownSession) ownSession = await readSession(process.pid) || 0;
+  return ownSession;
+}
+
+async function sessionRows(sessionId) {
+  const { stdout } = await exec('/bin/ps', ['-ax', '-o', 'pid=', '-o', 'sess=', '-o', 'pgid=', '-o', 'stat='], {
+    encoding: 'utf8', timeout: 1500, maxBuffer: 4 * 1024 * 1024,
+  });
+  return stdout.trim().split('\n').filter(Boolean).map((line) => {
+    const [pid, session, group, stat] = line.trim().split(/\s+/);
+    return { pid: Number(pid), session: Number(session), group: Number(group), zombie: stat?.startsWith('Z') };
+  }).filter((row) => row.session === sessionId && row.pid > 1 && row.pid !== process.pid && !row.zombie);
+}
+
+// End processes that stayed in the terminal session after the supervisor died.
+// A different session, including one created with setsid, is left alone.
+async function reapSession(sessionId) {
+  const own = await hostSession();
+  if (!sessionId || !own || sessionId === own) return false;
+  for (const name of ['SIGTERM', 'SIGKILL']) {
+    let rows;
+    try { rows = await sessionRows(sessionId); }
+    catch { return false; }
+    if (!rows.length) return true;
+    const groups = new Set(rows.map((row) => row.group).filter((group) => group > 1));
+    if (![...groups].every((group) => signal(-group, name))) return false;
+    if (!rows.every((row) => signal(row.pid, name))) return false;
+    await delay(80);
+  }
+  try { return (await sessionRows(sessionId)).length === 0; }
+  catch { return false; }
+}
+
+export function terminalWorkerArgs(config, moduleUrl = import.meta.url) {
+  const payload = Buffer.from(JSON.stringify(config)).toString('base64url');
+  // Same guard as assets.js: fileURLToPath rejects the single-file loader scheme.
+  if (sea.isSea() || moduleUrl.startsWith('cortex-sea:')) return ['--cortex-terminal-worker', payload];
+  return [fileURLToPath(new URL('./terminal-worker.js', moduleUrl)), payload];
 }
 
 function executable(file) {
@@ -57,17 +117,27 @@ function shellEnv(cols, rows) {
   return { ...env, SHELL: '/bin/sh', TERM: 'xterm-256color', COLUMNS: String(cols), LINES: String(rows) };
 }
 
+function closeFailed(session) {
+  return session
+    ? new ApiError(409, 'terminal_close_failed', 'The terminal stopped but a process in its session is still running.',
+      'Retry terminals.close if it is still listed. A job that created its own session is left alone.', 'id')
+    : new ApiError(409, 'terminal_close_failed', 'The terminal supervisor did not stop.',
+      'Retry terminals.close while the terminal is still listed.', 'id');
+}
+
 async function terminate(terminal) {
   const { child } = terminal;
-  if (!child.pid || terminal.exited) return;
-  child.kill('SIGTERM');
-  await Promise.race([terminal.done, delay(1800)]);
-  if (!terminal.exited) child.kill('SIGKILL');
-  await Promise.race([terminal.done, delay(300)]);
-  if (!terminal.exited) {
-    throw new ApiError(409, 'terminal_close_failed', 'The terminal supervisor did not stop.',
-      'Retry terminals.close while the terminal is still listed.', 'id');
+  if (child.pid && !terminal.exited) {
+    child.kill('SIGTERM');
+    await Promise.race([terminal.done, delay(supervisorStopMs)]);
+    if (!terminal.exited) child.kill('SIGKILL');
+    await Promise.race([terminal.done, delay(500)]);
   }
+  if (!terminal.exited) throw closeFailed(false);
+  const forced = child.signalCode != null || child.exitCode !== 0;
+  if (terminal.sessionId) {
+    if (!await reapSession(terminal.sessionId)) throw closeFailed(true);
+  } else if (forced) throw closeFailed(true);
 }
 
 function consumeControl(state, byte) {
@@ -89,17 +159,25 @@ function consumeControl(state, byte) {
     return;
   }
   if (state.mode === 'csi' || state.mode === 'csi-discard') {
-    if (byte >= 0x40 && byte <= 0x7e || cancel) state.mode = 'text';
-    else if (state.sequence.length >= 128) state.mode = 'csi-discard';
+    if (byte >= 0x40 && byte <= 0x7e || cancel) {
+      if (state.mode === 'csi' && !cancel) noteCursor(state, char);
+      state.mode = 'text';
+    } else if (state.sequence.length >= 128) state.mode = 'csi-discard';
     else if (state.mode === 'csi') state.sequence += char;
   }
+}
+
+function noteCursor(state, command) {
+  if ((command !== 'h' && command !== 'l') || !/^\?(?:\d+;)*\d+$/.test(state.sequence)) return;
+  if (state.sequence.slice(1).split(';').includes('1')) state.applicationCursor = command === 'h';
 }
 
 class Terminal {
   replay = Buffer.allocUnsafe(replayLimit);
   bytes = 0;
   startOffset = 0;
-  replayState = { mode: 'text', sequence: '' };
+  replayState = { mode: 'text', sequence: '', applicationCursor: false };
+  sessionId = null;
   listeners = new Set();
   exited = false;
 
@@ -225,10 +303,9 @@ export class Terminals {
       // pipes are sockets (EOPNOTSUPP). On macOS, cat relays input through a real pipe.
       const [program, args] = linux ? [script, ['-qfec', bootstrap, '/dev/null']]
         : ['/bin/sh', ['-c', macRelay, script, bootstrap]];
-      const config = Buffer.from(JSON.stringify({
+      const child = spawn(process.execPath, terminalWorkerArgs({
         program, args, identity: directoryIdentity(cwd), env: shellEnv(cols, rows),
-      })).toString('base64url');
-      const child = spawn(process.execPath, [worker, config], {
+      }), {
         cwd, detached: true, stdio: ['pipe', 'pipe', 'pipe'], env: shellEnv(cols, rows),
       });
       const id = newId('term');
@@ -237,6 +314,8 @@ export class Terminals {
       child.once('close', () => this.#ended(terminal));
       try {
         await terminal.start();
+        terminal.sessionId = await readSession(terminal.shellPid);
+        if (terminal.sessionId && terminal.sessionId === await hostSession()) terminal.sessionId = null;
         if (this.#stopping) {
           await this.#close(terminal);
           throw new ApiError(503, 'terminal_stopping', 'The host is stopping.', 'Start the host again, then retry.');
@@ -279,7 +358,7 @@ export class Terminals {
   output(id) { return this.#must(id); }
 
   resize({ id, cols, rows }) {
-    Object.assign(this.#must(id).meta, { cols, rows });
+    this.#must(id);
     this.#defaults = { cols, rows };
     return { cols, rows };
   }
@@ -302,8 +381,13 @@ export class Terminals {
 
   #ended(terminal) {
     if (terminal.closing) return;
-    this.#active.delete(terminal.meta.id);
-    terminal.finish();
+    const closing = (async () => {
+      if (terminal.sessionId) await reapSession(terminal.sessionId);
+      this.#active.delete(terminal.meta.id);
+      terminal.finish();
+    })().finally(() => this.#closing.delete(closing));
+    terminal.closing = closing;
+    this.#closing.add(closing);
   }
 
   shutdown() {

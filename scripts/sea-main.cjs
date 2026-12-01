@@ -21,7 +21,9 @@ registerHooks({
 
 const entry = process.argv[1] === '--cortex-checkpoint-restore'
   ? 'cortex-sea:/src/checkpoint-restore.js'
-  : 'cortex-sea:/src/cli.js';
+  : process.argv[1] === '--cortex-terminal-worker'
+    ? 'cortex-sea:/src/terminal-worker.js'
+    : 'cortex-sea:/src/cli.js';
 import(entry).catch((err) => {
   console.error(err);
   process.exitCode = 1;

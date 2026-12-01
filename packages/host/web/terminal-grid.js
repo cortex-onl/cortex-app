@@ -29,12 +29,15 @@ function sgr(grid, args) {
 }
 
 function alternate(grid, on) {
+  const applicationCursor = grid.applicationCursor;
   if (on && !grid.main) {
-    const { x, y, wrap, fg, bg, applicationCursor, cells } = grid;
-    grid.main = { x, y, wrap, fg, bg, applicationCursor, cells };
+    const { x, y, wrap, fg, bg, cells } = grid;
+    grid.main = { x, y, wrap, fg, bg, cells };
     Object.assign(grid, screen(grid.cols, grid.rows));
+    grid.applicationCursor = applicationCursor;
   } else if (!on && grid.main) {
     Object.assign(grid, { ...grid.main, main: null });
+    grid.applicationCursor = applicationCursor;
   }
 }
 
@@ -173,7 +176,9 @@ function consume(grid, char) {
 }
 
 export function terminalReplayState(previous, state) {
-  return { ...previous, mode: state?.mode || 'text', sequence: state?.sequence || '' };
+  const next = { ...previous, mode: state?.mode || 'text', sequence: state?.sequence || '' };
+  if (typeof state?.applicationCursor === 'boolean') next.applicationCursor = state.applicationCursor;
+  return next;
 }
 
 export function parseTerminal(previous, text) {

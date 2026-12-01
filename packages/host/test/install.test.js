@@ -194,6 +194,9 @@ test('the SEA checkpoint module loads and selects the embedded restore entry', a
   assert.deepEqual(checkpoints.restoreWorkerArgs('/work', 'workspace-key', '/stage'),
     ['--cortex-checkpoint-restore', '/work', 'workspace-key', '/stage']);
   assert.match(readFileSync(seaMain, 'utf8'), /--cortex-checkpoint-restore/);
+  const terminals = await import('cortex-sea:/src/terminals.js?install-test');
+  assert.deepEqual(terminals.terminalWorkerArgs({ program: '/bin/script', args: [] }, 'cortex-sea:/src/terminals.js').slice(0, 1),
+    ['--cortex-terminal-worker']);
 });
 
 test('static source assets stay inside the web root and hide filesystem errors', (t) => {
