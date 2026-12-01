@@ -101,7 +101,7 @@ test('the claims check refuses a T3 Code source that is not a file link right af
     assert.match(result.stderr, /row 8 cites T3 Code with a link that is not a T3 Code file, or without one right after the read date/);
   }
   const anchored = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
-    (line) => cell(line, 3, 'Read 2026-12-01: https://github.com/pingdotgg/t3code/blob/89ba000/apps/server/src/a.test.ts#L1-L9')));
+    (line) => cell(line, 3, 'Read 2026-12-01: https://github.com/pingdotgg/t3code/blob/89ba000739860234ab35d78ea70b9084c81d23c7/apps/server/src/a.test.ts#L1-L9')));
   assert.equal(anchored.status, 0, anchored.stderr);
   const license = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
     (line) => cell(line, 3, 'Read 2026-12-01: https://github.com/pingdotgg/t3code/blob/main/LICENSE')));
@@ -388,4 +388,29 @@ test('the claims check refuses a dated URL inside an inline code span', (t) => {
     (line) => cell(line, 3, '`Read 2026-12-01: ' + t3Blob + 'main/README.md`')));
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /row 8: T3 Code source URLs must be bare/);
+});
+
+test('the claims check refuses an all-zero T3 Code ref', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+    (line) => cell(line, 3, 'Read 2026-12-01: ' + t3Blob + '0'.repeat(40) + '/README.md')));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /row 8 cites a T3 Code link with an all-zero ref/);
+});
+
+test('the claims check requires full commit refs for T3 Code application source', (t) => {
+  for (const path of ['apps/server/src/a.ts', 'packages/shared/src/a.ts', '%61pps/server/src/a.ts']) {
+    const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(5),
+      (line) => cell(line, 3, 'Read 2026-12-01: ' + t3Blob + 'main/' + path)));
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /row 5 cites T3 Code application source without a full 40-character hexadecimal commit ref/);
+  }
+});
+
+test('the claims check allows the T3 Code server manifest only in row 7', (t) => {
+  for (const [id, path] of [[6, 'apps/server/package.json'], [14, 'apps/server/%70ackage.json']]) {
+    const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(id),
+      (line) => cell(line, 3, 'Read 2026-12-01: ' + t3Blob + 'main/' + path)));
+    assert.equal(result.status, 1, result.stdout);
+    assert.ok(result.stderr.includes('row ' + id + ' cites the T3 Code server manifest, which is allowed only for row 7'), result.stderr);
+  }
 });

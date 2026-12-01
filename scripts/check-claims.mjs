@@ -235,16 +235,29 @@ function scorecardRows(markdown, errors) {
   return { rows, intro: lines.slice(0, introEnd).join('\n') };
 }
 
-// A T3 Code source link: https://github.com/pingdotgg/t3code/blob/<ref>/<file>[#Lx[-Ly]], with no `.` or `..`
-// path segment (written or percent-encoded), and a last segment that names a file (an extension, or a capitalized
-// name such as LICENSE).
-function t3FileLink(url) {
-  const match = /^https:\/\/github\.com\/pingdotgg\/t3code\/blob\/([^?#\s]+?)(#L\d+(?:-L\d+)?)?$/.exec(url);
-  if (!match) return false;
-  const segments = match[1].split('/');
-  if (segments.length < 2 || segments.some((part) => !part || /^(?:\.|%2e){1,2}$/i.test(part) || /%2f|%5c|\\/i.test(part))) return false;
+// Offline form only. Decode path segments before applying the application and manifest rules.
+function t3LinkProblem(url, row) {
+  const match = /^https:\/\/github\.com\/pingdotgg\/t3code\/blob\/([A-Za-z0-9._-]+)\/([^?#\s]+)(#L\d+(?:-L\d+)?)?$/.exec(url);
+  const invalid = 'cites T3 Code with a link that is not a T3 Code file, or without one right after the read date';
+  if (!match) return invalid;
+  const [, ref, path] = match;
+  let segments;
+  try {
+    segments = path.split('/').map(decodeURIComponent);
+  } catch {
+    return invalid;
+  }
+  if (ref === '.' || ref === '..' || segments.some((part) => !/^[A-Za-z0-9._~-]+$/.test(part) || part === '.' || part === '..')) {
+    return invalid;
+  }
   const file = segments.at(-1);
-  return /\.[A-Za-z0-9]+$/.test(file) || /^[A-Z][A-Z0-9_-]*$/.test(file);
+  if (!/\.[A-Za-z0-9]+$/.test(file) && !/^[A-Z][A-Z0-9_-]*$/.test(file)) return invalid;
+  if (/^0+$/.test(ref)) return 'cites a T3 Code link with an all-zero ref';
+  if (segments.join('/') === 'apps/server/package.json') {
+    if (row !== '7') return 'cites the T3 Code server manifest, which is allowed only for row 7';
+  } else if (['apps', 'packages'].includes(segments[0]) && segments.length > 1 && !/^[0-9a-f]{40}$/i.test(ref)) {
+    return 'cites T3 Code application source without a full 40-character hexadecimal commit ref';
+  }
 }
 
 function realDate(text) {
@@ -253,7 +266,7 @@ function realDate(text) {
   return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d && date.getTime() <= Date.now();
 }
 
-function sourceProblems(evidence, section, location) {
+function sourceProblems(evidence, section, row, location) {
   const prose = evidence.replace(/`[^`]*`/g, (code) => ' '.repeat(code.length));
   const urls = [...evidence.matchAll(/\b(?:[a-z][a-z0-9+.-]*:\/\/|www\.|mailto:)\S+/gi)];
   if (/[\[\]]/.test(prose) || urls.some(({ 0: url, index }) => prose.slice(index, index + url.length) !== url)) {
@@ -266,9 +279,12 @@ function sourceProblems(evidence, section, location) {
   if (scored && (!source || !realDate(source[1]))) {
     problems.push(`${location} is in ${section} without a dated T3 Code source`);
   }
-  if (urls.some(([url]) => !t3FileLink(url.replace(/[.,;)]+$/, '')))
-    || (scored && source && !urls.some(({ index }) => index === source.index + source[0].length))) {
+  if (scored && source && !urls.some(({ index }) => index === source.index + source[0].length)) {
     problems.push(`${location} cites T3 Code with a link that is not a T3 Code file, or without one right after the read date`);
+  }
+  for (const [url] of urls) {
+    const problem = t3LinkProblem(url.replace(/[.,;)]+$/, ''), row);
+    if (problem) problems.push(`${location} ${problem}: ${url}`);
   }
   return problems;
 }
@@ -366,7 +382,7 @@ export async function checkClaims(directory = repo) {
     const claimIds = new Set([...read('docs/CLAIMS.md').matchAll(/^\|\s*(C\d+)\b/gm)].map((match) => match[1]));
     for (const { section, cells: [id, , , evidence, check], line } of rows) {
       const location = `${scorecardFile}:${line}: row ${id}`;
-      errors.push(...sourceProblems(evidence, section, location));
+      errors.push(...sourceProblems(evidence, section, id, location));
       if (section !== 'Ahead today' && section !== 'Level') continue;
       if (!check) { errors.push(`${location} is in ${section} without a check`); continue; }
       for (const problem of checkCellProblems(root, check, names, claimIds)) {
