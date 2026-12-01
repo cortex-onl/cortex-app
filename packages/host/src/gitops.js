@@ -531,6 +531,11 @@ async function branchRef(ctx, branch, field = 'branch') {
   return ref;
 }
 
+async function branchUpstreamRemote(ctx, ref) {
+  const name = await optionalGit(ctx, ['for-each-ref', '--format=%(upstream:remotename)', ref]);
+  return name || undefined;
+}
+
 async function remoteName(ctx, repo, given) {
   const remote = given ?? (repo.remote || 'origin');
   const remotes = (await optionalGit(ctx, ['remote'])).split('\n');
@@ -664,7 +669,9 @@ async function push(ctx, input, home) {
   const repo = await checkout(ctx);
   const branch = input.branch ?? repo.branch;
   const ref = await branchRef(ctx, branch);
-  const remote = await remoteName(ctx, repo, input.remote);
+  // A named branch uses its own upstream. An omitted branch keeps the checked-out upstream.
+  const requested = input.remote ?? (input.branch ? await branchUpstreamRemote(ctx, ref) : undefined);
+  const remote = await remoteName(ctx, repo, requested);
   const sha = await optionalGit(ctx, ['rev-parse', '--verify', `${ref}^{commit}`]);
   if (!sha) throw new ApiError(400, 'bad_field', 'The branch has no local commit to push.', 'Choose an existing local branch with a commit.', 'branch');
   const rejected = (message, fix) => new ApiError(409, 'push_rejected', message, fix);

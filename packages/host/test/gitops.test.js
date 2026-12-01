@@ -359,6 +359,72 @@ test('Git push and pull request refuse a local upstream without publishing to or
   });
 });
 
+test('Git push of a named branch refuses that branch\'s local upstream', async (t) => {
+  const { repo, remote, call, session } = await setup(t, { bare: true });
+  git(repo, 'push', '-u', 'origin', 'main');
+  git(repo, 'checkout', '-qb', 'feature');
+  git(repo, 'commit', '--allow-empty', '-qm', 'feature work');
+  git(repo, 'config', 'branch.feature.remote', '.');
+  git(repo, 'config', 'branch.feature.merge', 'refs/heads/main');
+  git(repo, 'checkout', '-q', 'main');
+  const response = await call('POST', (await session()) + '/git/push', { branch: 'feature' });
+  assert.deepEqual({
+    status: response.status,
+    code: response.data.error?.code,
+    field: response.data.error?.field,
+    published: headOrNull(remote, 'refs/heads/feature') !== null,
+  }, {
+    status: 409,
+    code: 'no_remote',
+    field: 'remote',
+    published: false,
+  });
+});
+
+test('Git push of a named branch publishes to that branch\'s upstream', async (t) => {
+  const { root, repo, remote, ok, session } = await setup(t, { bare: true });
+  const other = join(root, 'other.git');
+  git(root, 'init', '-q', '--bare', '-b', 'main', other);
+  git(repo, 'remote', 'add', 'other', other);
+  git(repo, 'push', '-u', 'origin', 'main');
+  git(repo, 'checkout', '-qb', 'feature');
+  git(repo, 'commit', '--allow-empty', '-qm', 'feature work');
+  git(repo, 'push', '-u', 'other', 'feature');
+  git(repo, 'commit', '--allow-empty', '-qm', 'more feature');
+  const sha = git(repo, 'rev-parse', 'HEAD');
+  git(repo, 'checkout', '-q', 'main');
+  const response = await ok('POST', (await session()) + '/git/push', { branch: 'feature' });
+  assert.deepEqual(response, { sha, branch: 'feature', remote: 'other' });
+  assert.equal(git(other, 'rev-parse', 'refs/heads/feature'), sha);
+  assert.equal(headOrNull(remote, 'refs/heads/feature'), null);
+});
+
+test('Git push of a named branch with no upstream publishes to origin', async (t) => {
+  const { repo, remote, ok, session } = await setup(t, { bare: true });
+  git(repo, 'push', '-u', 'origin', 'main');
+  git(repo, 'checkout', '-qb', 'feature');
+  git(repo, 'commit', '--allow-empty', '-qm', 'feature work');
+  const sha = git(repo, 'rev-parse', 'HEAD');
+  git(repo, 'checkout', '-q', 'main');
+  const response = await ok('POST', (await session()) + '/git/push', { branch: 'feature' });
+  assert.deepEqual(response, { sha, branch: 'feature', remote: 'origin' });
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/feature'), sha);
+});
+
+test('Git push keeps an explicit remote ahead of the named branch upstream', async (t) => {
+  const { repo, remote, ok, session } = await setup(t, { bare: true });
+  git(repo, 'push', '-u', 'origin', 'main');
+  git(repo, 'checkout', '-qb', 'feature');
+  git(repo, 'commit', '--allow-empty', '-qm', 'feature work');
+  const sha = git(repo, 'rev-parse', 'HEAD');
+  git(repo, 'config', 'branch.feature.remote', '.');
+  git(repo, 'config', 'branch.feature.merge', 'refs/heads/main');
+  git(repo, 'checkout', '-q', 'main');
+  const response = await ok('POST', (await session()) + '/git/push', { branch: 'feature', remote: 'origin' });
+  assert.deepEqual(response, { sha, branch: 'feature', remote: 'origin' });
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/feature'), sha);
+});
+
 test('Git status reports divergence, file lists and only five commit subjects', async (t) => {
   const { repo, ok, session } = await setup(t, { bare: true });
   git(repo, 'push', '-u', 'origin', 'main');
