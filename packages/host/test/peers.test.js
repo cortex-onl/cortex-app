@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 import { deflateRawSync, gzipSync } from 'node:zlib';
 import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
+import { NEW_FILE_LIMIT } from '../src/changes.js';
 import { callOp } from '../src/client.js';
 import { serveMcp } from '../src/mcp.js';
 import { OPS } from '../src/ops.js';
@@ -295,7 +296,7 @@ test('forwarded Git status and checkpoint purge can finish after four seconds', 
   }
 });
 
-test('forwarding deadlines cover the bounded work of race, decide, and plan cancel', (t) => {
+test('forwarding deadlines cover the bounded work of each long peer operation', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'cortex-deadlines-'));
   chmodSync(root, 0o700);
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -308,6 +309,7 @@ test('forwarding deadlines cover the bounded work of race, decide, and plan canc
     ['races.apply', 11 + 5 + 1 + 4 + 3 + 1],
     ['permissions.decide', 5 + 4 + 4 + 3 + 1 + 2 + 1 + 1 + 4 + 1],
     ['plans.cancel', 8 + 6 + 2, LAUNCH_STOP_TIMEOUT],
+    ['sessions.changes', 1 + 1 + 1 + 2 + 1 + 1 + 1 + 1 + 1 + NEW_FILE_LIMIT],
   ];
   for (const [op, stages, extra = 0] of cases) {
     const minimum = stages * GIT_COMMAND_TIMEOUT + DEFAULT_DEADLINE + extra;

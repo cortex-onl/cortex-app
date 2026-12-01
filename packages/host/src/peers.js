@@ -63,8 +63,8 @@ const OPERATION_DEADLINES = new Map([
   // Checkout binding takes six stages. Status then runs checkout and gh in parallel
   // before one parallel batch of probes. Review resolves the base before reading its diff.
   ['git.status', gitDeadline(6 + 3 + 1)], ['git.review', gitDeadline(6 + 3 + 5 + 2)],
-  // The working-tree path has six preparation/diff stages and up to 40 serial new-file diffs.
-  ['sessions.changes', gitDeadline(6 + NEW_FILE_LIMIT)],
+  // No HEAD and skip-worktree: config, discovery, metadata, both index reads, init, index-info, skip-worktree, empty tree, diff batch, and new-file diffs.
+  ['sessions.changes', gitDeadline(1 + 1 + 1 + 2 + 1 + 1 + 1 + 1 + 1 + NEW_FILE_LIMIT)],
   ['sessions.purge_checkpoints', SESSION_WORK_DEADLINE],
   // Race allow: race repo, checkout, repository, dirty check, tip, ignored paths, merge, rev-parse, checkout, show.
   ['permissions.decide', gitDeadline(5 + 4 + 4 + 3 + 1 + 2 + 1 + 1 + 4 + 1)],
