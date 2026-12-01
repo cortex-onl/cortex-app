@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
 import { createHost } from '../src/server.js';
-import { shellAlive } from '../src/terminal-processes.js';
+import { darwinShellAlive, shellAlive } from '../src/terminal-processes.js';
 import { removeOnExit } from './temp-cleanup.js';
 
 const homes = new Set();
@@ -644,6 +644,36 @@ test('the shell liveness check treats an unreaped zombie as dead and a running p
   } finally {
     child.kill('SIGKILL');
   }
+});
+
+test('on macOS a shell is alive only when ps confirms it, and a ps that times out twice refuses the shell', async () => {
+  const timedOut = () => Object.assign(new Error('ps timed out'), { killed: true, signal: 'SIGTERM' });
+  const replies = (...steps) => {
+    const calls = [];
+    const run = async (file, args, options) => {
+      calls.push({ file, args, timeout: options.timeout });
+      const step = steps.shift();
+      if (step instanceof Error) throw step;
+      return { stdout: step, stderr: '' };
+    };
+    return { run, calls };
+  };
+  let ps = replies(timedOut(), timedOut());
+  assert.equal(await darwinShellAlive(4321, ps.run), false, 'two timed-out ps runs must not fall back to kill(pid, 0)');
+  assert.equal(ps.calls.length, 2);
+  assert.deepEqual(ps.calls[0], { file: '/bin/ps', args: ['-o', 'stat=', '-p', '4321'], timeout: 1000 });
+  ps = replies(timedOut(), 'Ss\n');
+  assert.equal(await darwinShellAlive(4321, ps.run), true, 'a second ps that answers decides');
+  ps = replies(timedOut(), 'Z+\n');
+  assert.equal(await darwinShellAlive(4321, ps.run), false, 'a second ps that reports a zombie decides');
+  ps = replies('Z\n');
+  assert.equal(await darwinShellAlive(4321, ps.run), false);
+  assert.equal(ps.calls.length, 1);
+  ps = replies('');
+  assert.equal(await darwinShellAlive(4321, ps.run), false, 'a process ps no longer lists is dead');
+  ps = replies(Object.assign(new Error('ps failed'), { code: 1 }));
+  assert.equal(await darwinShellAlive(4321, ps.run), false, 'a ps that fails without a timeout is not retried');
+  assert.equal(ps.calls.length, 1);
 });
 
 // The stand-in is compiled from C at test time; a machine with no C compiler skips this one test with that reason.

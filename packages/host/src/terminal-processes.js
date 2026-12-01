@@ -46,21 +46,25 @@ export async function shellAlive(pid) {
       return false;
     }
   }
-  if (process.platform === 'darwin') {
+  if (process.platform === 'darwin') return darwinShellAlive(pid);
+  return signaled;
+}
+
+// kill(pid, 0) also reaches an unreaped zombie, so on macOS only ps can confirm a live shell. A ps that times out
+// is tried once more; if that one also times out, the shell is not confirmed and the open is refused.
+export async function darwinShellAlive(pid, run = exec) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const { stdout } = await exec('/bin/ps', ['-o', 'stat=', '-p', String(pid)], {
+      const { stdout } = await run('/bin/ps', ['-o', 'stat=', '-p', String(pid)], {
         encoding: 'utf8', timeout: 1000, maxBuffer: 1024, env: { LC_ALL: 'C' },
       });
-      const state = stdout.trim();
-      if (!state) return false;
-      return !/^[ZX]/.test(state);
+      const state = String(stdout).trim();
+      return !!state && !/^[ZX]/.test(state);
     } catch (error) {
-      // A timed-out ps does not prove the process is a zombie. Keep the signal result.
-      if (error.killed) return signaled;
-      return false;
+      if (!error?.killed) return false;
     }
   }
-  return signaled;
+  return false;
 }
 
 export function linuxProcess(pid) {
