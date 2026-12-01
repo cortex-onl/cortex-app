@@ -964,7 +964,7 @@ test('push lists only subscriptions eligible under the current endpoint configur
   config.push.extra_endpoints = [];
   writeFileSync(configFile, JSON.stringify(config));
   await f.restart();
-  assert.deepEqual(await f.list(), { subscriptions: [] });
+  assert.deepEqual(await f.list(), { subscriptions: [{ id, origin: f.origin, name: 'Phone', eligible: false }] });
   assert.deepEqual(await f.ping(), { sent: 0, removed: 0, failed: 0 });
   assert.deepEqual(await f.unsub(id), { removed: true });
   assert.equal(f.requests.length, 0);
@@ -1053,7 +1053,9 @@ test('a credential cap counts every stored subscription and refuses the ninth', 
   assert.equal(stored().length, 8);
   assert.throws(() => first.subscribe({ endpoint: urls[8], keys }, 'cred'), { code: 'bad_field', field: 'endpoint' });
   const hidden = open([]);
-  assert.deepEqual(hidden.list('cred').subscriptions, []);
+  const hiddenRows = hidden.list('cred').subscriptions;
+  assert.equal(hiddenRows.length, 8);
+  assert.deepEqual(hiddenRows.map((row) => row.eligible), Array(8).fill(false));
   assert.equal(stored().length, 8);
   const partial = open(urls.slice(8));
   let ninth = 'accepted';
@@ -1066,6 +1068,52 @@ test('a credential cap counts every stored subscription and refuses the ninth', 
   assert.notEqual(ninth, 'bad_field');
   assert.equal(stored().length, 8);
   assert.equal(restored.list('cred').subscriptions.length, 8);
+});
+
+test('a credential above eight stored rows cannot refresh until it returns to the limit', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'cortex-push-over-'));
+  chmodSync(home, 0o700);
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const { keys } = device();
+  const allowed = Array.from({ length: 8 }, (_, i) => `http://127.0.0.1:9/kept-${i}`);
+  const hiddenEndpoint = 'http://127.0.0.1:9/hidden-row';
+  const otherEndpoint = 'http://127.0.0.1:9/other-credential';
+  const row = (n, endpoint, device_id) => ({
+    id: `push_${n.toString(16).padStart(12, '0')}`, endpoint, keys, name: null, revision: `rev_${n}`, device_id,
+  });
+  const stored = [
+    ...allowed.map((endpoint, i) => row(i + 1, endpoint, 'cred')),
+    row(9, hiddenEndpoint, 'cred'),
+    row(10, otherEndpoint, 'other'),
+  ];
+  const file = join(home, 'push-subscriptions.json');
+  writeFileSync(file, JSON.stringify(stored) + '\n', { mode: 0o600 });
+  const before = readFileSync(file);
+  const push = createPush({
+    home, config: { extra_endpoints: allowed }, hub: new EventEmitter(), deviceActive: () => true,
+  });
+  t.after(() => push.close());
+  assert.throws(() => push.subscribe({ endpoint: allowed[0], keys }, 'cred'), (err) => {
+    assert.equal(err.status, 409);
+    assert.equal(err.code, 'push_subscription_limit');
+    assert.match(err.fix, /push\.list/);
+    assert.match(err.fix, /push\.unsubscribe/);
+    assert.match(err.fix, /not eligible/);
+    return true;
+  });
+  assert.deepEqual(readFileSync(file), before);
+  const listed = push.list('cred').subscriptions;
+  assert.equal(listed.length, 9);
+  assert.equal(listed.some((entry) => entry.id === stored[9].id), false);
+  const hidden = listed.find((entry) => entry.id === stored[8].id);
+  assert.equal(hidden.eligible, false);
+  assert.equal(listed.filter((entry) => entry.eligible === false).length, 1);
+  assert.deepEqual(push.unsubscribe(stored[8].id, 'cred'), { removed: true });
+  const refreshed = push.subscribe({ endpoint: allowed[0], keys }, 'cred');
+  assert.equal(refreshed.id, stored[0].id);
+  const credRows = JSON.parse(readFileSync(file, 'utf8')).filter((entry) => entry.device_id === 'cred');
+  assert.equal(credRows.length, 8);
+  assert.equal(credRows.some((entry) => entry.endpoint === allowed[0]), true);
 });
 
 test('subscription limits reserve space across credentials and let existing registrations refresh', async (t) => {

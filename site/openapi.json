@@ -2555,7 +2555,7 @@
    },
    "get": {
     "operationId": "push.list",
-    "summary": "List eligible subscription IDs, endpoint origins and device names visible to this token.",
+    "summary": "List subscription IDs, endpoint origins and device names for this token. Eligible subscriptions visible to this token are included. This token's own ineligible subscriptions are included with eligible set to false. Another credential's ineligible subscriptions are omitted.",
     "parameters": [],
     "security": [
      {

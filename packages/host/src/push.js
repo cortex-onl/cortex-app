@@ -15,6 +15,7 @@ const BROWSER_PUSH_HOSTS = [
 
 const HOST_SUBSCRIPTIONS = 64;
 const CREDENTIAL_SUBSCRIPTIONS = 8;
+const CREDENTIAL_LIMIT_FIX = 'Call push.list and use push.unsubscribe to remove this credential\'s subscriptions, including rows marked not eligible, until at most eight remain. A refresh of a remaining subscription is then accepted. A new endpoint needs fewer than eight.';
 const CONCURRENT_SENDS = 4;
 const QUEUED_SENDS = 128;
 const TEST_INTERVAL_MS = 5000;
@@ -166,6 +167,10 @@ export function createPush({ home, config = {}, hub, deviceActive }) {
       const addsRow = !existing || existing.device_id !== deviceId;
       // Every stored row for this credential counts, eligible under the current config or not.
       const storedForCredential = [...next.values()].filter((row) => row.device_id === deviceId).length;
+      if (storedForCredential > CREDENTIAL_SUBSCRIPTIONS) {
+        throw new ApiError(409, 'push_subscription_limit', 'The push subscription limit has been reached.',
+          CREDENTIAL_LIMIT_FIX);
+      }
       if (addsRow && storedForCredential >= CREDENTIAL_SUBSCRIPTIONS) {
         throw new ApiError(409, 'push_subscription_limit', 'The push subscription limit has been reached.',
           'Remove an unused subscription before registering a new one.');
@@ -249,6 +254,16 @@ export function createPush({ home, config = {}, hub, deviceActive }) {
     return [...all().values()].filter((sub) => ownedBy(sub, deviceId) && eligible(sub));
   }
 
+  // A credential can see its own ineligible rows. The owner still sees every eligible row,
+  // and does not see another credential's ineligible rows.
+  function listed(deviceId) {
+    return [...all().values()].filter((sub) => {
+      const own = deviceId === undefined ? sub.device_id === undefined : sub.device_id === deviceId;
+      if (own && !eligible(sub)) return true;
+      return eligible(sub) && (deviceId === undefined || own);
+    });
+  }
+
   function drain() {
     while (running < CONCURRENT_SENDS && queue.length) {
       const { run, resolve } = queue.shift();
@@ -314,9 +329,13 @@ export function createPush({ home, config = {}, hub, deviceActive }) {
     },
     subscribe,
     list: (deviceId) => {
-      const subscriptions = visible(deviceId);
+      const subscriptions = listed(deviceId).map((sub) => {
+        const row = view(sub);
+        if (!eligible(sub)) row.eligible = false;
+        return row;
+      });
       if (subscriptions.length) contact();
-      return { subscriptions: subscriptions.map(view) };
+      return { subscriptions };
     },
     unsubscribe: (id, deviceId) => ({ removed: remove(id, (sub) => ownedBy(sub, deviceId)) }),
     test,

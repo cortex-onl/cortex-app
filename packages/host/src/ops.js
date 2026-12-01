@@ -166,7 +166,7 @@ export const OPS = [
     name: { type: 'string', description: 'An optional name of up to 128 characters for the device.' },
     registration_id: { type: 'string', description: 'Optional browser enrollment ID, push_ followed by 32 lowercase hexadecimal digits. It becomes the subscription ID.' },
   } },
-  { name: 'push.list', method: 'GET', scope: 'read', path: '/v1/push/subscriptions', summary: 'List eligible subscription IDs, endpoint origins and device names visible to this token.', input: {} },
+  { name: 'push.list', method: 'GET', scope: 'read', path: '/v1/push/subscriptions', summary: 'List subscription IDs, endpoint origins and device names for this token. Eligible subscriptions visible to this token are included. This token\'s own ineligible subscriptions are included with eligible set to false. Another credential\'s ineligible subscriptions are omitted.', input: {} },
   { name: 'push.unsubscribe', method: 'DELETE', scope: 'approve', path: '/v1/push/subscriptions/{id}', summary: 'Remove a device from push notifications.', input: { id: ID('push subscription') } },
   { name: 'push.test', method: 'POST', scope: 'approve', path: '/v1/push/test', summary: 'Attempt a test notification for the eligible subscriptions of this device or across credentials with the owner token, and count push-service responses and request failures. The sent count records HTTP 2xx responses from the service. A credential can start one delivery batch every five seconds.', input: {} },
   { name: 'terminals.open', method: 'POST', scope: 'terminal', path: '/v1/terminals', summary: 'Open an interactive shell in a session folder or an existing folder. Returns the terminal ID, folder, shell and process ID.',

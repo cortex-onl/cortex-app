@@ -22,7 +22,7 @@ const subscriptionsPath = '/v1/push/subscriptions';
 
 async function registered(api, id) {
   const { subscriptions } = await api('GET', subscriptionsPath);
-  return subscriptions.some((sub) => sub.id === id);
+  return subscriptions.some((sub) => sub.id === id && sub.eligible !== false);
 }
 
 export async function pushActive(token, api) {

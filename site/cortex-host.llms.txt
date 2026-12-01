@@ -355,7 +355,7 @@ Required scope: `approve`.
 
 ### push.list
 
-`GET /v1/push/subscriptions` List eligible subscription IDs, endpoint origins and device names visible to this token.
+`GET /v1/push/subscriptions` List subscription IDs, endpoint origins and device names for this token. Eligible subscriptions visible to this token are included. This token's own ineligible subscriptions are included with eligible set to false. Another credential's ineligible subscriptions are omitted.
 Required scope: `read`.
 
 ### push.unsubscribe
