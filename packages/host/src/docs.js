@@ -4,13 +4,35 @@ import { VERSION } from './util.js';
 
 const fields = (op) => Object.entries(op.input || {});
 
+export const REPLAY_SUMMARY = 'Allow plays the recorded decision. Deny simulates a refusal and stops the playback. Before the recorded edit, the Changes view is reconstructed. After the edit, the saved patch is shown for that session only.';
+
 export const SITE_GUIDE = [
-  ['C1', '> Cortex runs coding agents on the machine where your code lives.'],
+  ['C1', '> Cortex runs supported coding agents on the machine where your code lives.'],
   ['C2', '> A browser tab and an iPhone app can follow the same host.'],
   ['C17', 'Cortex is unreleased. There is no public install or clone command. If you already have the source, start with its README.'],
-  ['C5', 'The [replay](/demo/) plays a recorded session. No agent runs and nothing is sent. If you press Deny the replay stops. That branch is not in the recording.'],
-  ['C18', 'Read the running host’s /llms.txt for its operations. The site publishes a [copy of the host guide](/cortex-host.llms.txt) and [OpenAPI document](/openapi.json) generated from the same operations list.'],
-  ['C14', 'Use HTTP for live event feeds. MCP and cortex-host call expose the request-and-reply operations.'],
+  ['C160', 'From that checkout, Node can build a single host executable and an npm tarball into a new local directory. The shell installer checks a local file or a URL. There is no public download.'],
+  ['C5', `[Open the replay](/demo/). ${REPLAY_SUMMARY} No agent runs or receives input from the replay.`],
+  ['C18', 'Read the running host’s /llms.txt for its operations. The site publishes a [copy of the host guide](/cortex-host.llms.txt) and [OpenAPI document](/openapi.json) generated from the same operations list. Point an OpenAPI client at your own host. The published document names http://127.0.0.1:7717 as that default.'],
+  ['C14', 'Use HTTP for live event feeds. From a checkout, `node packages/host/src/cli.js mcp` and `node packages/host/src/cli.js call` expose the request-and-reply operations. When the package bin is on PATH, those commands are `cortex-host mcp` and `cortex-host call`.'],
+  ['C4', 'Codex uses its app server when the executable advertises it. Ask starts read-only and can wait on a reviewable in-folder patch. Edits uses the workspace sandbox and declines explicit patch approvals. Full runs unrestricted. The exec JSON fallback uses the sandbox for the mode and does not ask Cortex for approval.'],
+  ['C44', 'For an ACP agent with a configured asking mode, the host requests that mode when the agent advertises it. The clients show an approval diff when the agent supplies one.'],
+  ['C45', 'If an ACP agent finishes an edit or command in ask, or a command in edits, without a usable approval request, the host records permission.skipped. The browser and iPhone show that warning. The host does not stop the agent process.'],
+  ['C10', 'The built-in model loop needs streaming chat completions that accept tool definitions and return streamed tool calls. Detection also needs model discovery. The tool loop is recorded on Ollama. An LM Studio adapter is included.'],
+  ['C43', 'A session can create a Git worktree from HEAD when Git identifies the primary checkout and the destination is outside every checkout and Git metadata.'],
+  ['C200', 'The host attempts a checkpoint before a turn and after it completes or fails, and can restore checkpointed files.'],
+  ['C210', 'Named profiles pass configuration folder paths to Claude Code and both Codex transports.'],
+  ['C230', 'A saved plan can start a step after its prerequisites end their first turns with end_turn or stop_sequence. The browser draws the graph.'],
+  ['C233', 'sessions.spawn starts a child session at the parent mode or a stricter one, up to three spawn links from the root.'],
+  ['C220', 'On request, memory.propose can queue Cortex OS proposals from a finished local session.'],
+  ['C221', 'Nothing is stored as memory until the person reviews it in Cortex OS.'],
+  ['C184', 'The browser and iPhone can keep more than one host and switch among them.'],
+  ['C189', 'A host can delegate a session to a configured peer. Host-wide approval inboxes stay on the host that owns the session.'],
+  ['C240', 'After a race, the browser can select bounded worktree changes and the host can build them on a separate branch. Applying that branch waits for approval.'],
+  ['C250', 'The clients can commit named files, push one fixed branch ref, and open a pull request after the published head matches.'],
+  ['C192', 'The browser and iPhone can open a terminal on the host. The browser draws a VT100 subset. Closing the terminal ends its managed PTY process group. A job that creates its own session can outlive that close.'],
+  ['C150', 'Chrome on Android can install the host page as a web app over HTTPS. Native Android source and tests are in the repository. A native build was not run here.'],
+  ['C24', 'The host listens on 127.0.0.1 unless you set --listen. docs/REACH.md is the guide for a Tailscale or WireGuard address you already run. The host speaks plain HTTP. Do not bind a public address or forward a router port.'],
+  ['C181', 'Pair a phone from Devices, or with the CLI. Each invitation expires and works once. The default scopes are read and approve.'],
   ['C170', 'When a session approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription.'],
 ];
 
@@ -30,10 +52,10 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p('## Connect');
   p();
   p(`- Base URL: \`${base}\` (the person may give you another).`);
-  p('- Send `Authorization: Bearer <token>` for `/v1` calls. For `devices.claim`, omit that header and send the pairing code in a JSON body. The owner token, printed by `cortex-host token`, grants every scope. Device tokens grant the scopes returned at claim.');
+  p('- Send the token in the `Authorization` header for `/v1` calls. The `Bearer ` prefix is accepted. A header that is only `Bearer` is empty and is refused. For `devices.claim`, omit that header and send the pairing code in a JSON body. The owner token, printed by `node packages/host/src/cli.js token` from a checkout, grants every scope. Device tokens grant the scopes returned at claim. An empty or whitespace owner token file is replaced at start. The warning does not include the new token.');
   p('- Device pairing defaults to read and approve. Request git explicitly for Git writes and terminal explicitly for interactive shells and their live output.');
   p('- Refusals produced by this host are JSON with error.code, error.message and error.fix. A field error can also name the field. A relayed peer response can be non-JSON. JSON request bodies over 2 MB get a 413 refusal.');
-  p('- On the host machine use `cortex-host call <operation> --field value` or MCP via `cortex-host mcp` for request-and-reply operations. Live event feeds are HTTP only.');
+  p('- From a checkout on the host machine, use `node packages/host/src/cli.js call <operation> --field value` or `node packages/host/src/cli.js mcp` for request-and-reply operations. When the package bin is on PATH, those commands are `cortex-host call` and `cortex-host mcp`. Live event feeds are HTTP only.');
   p();
   p('## The loop');
   p();
@@ -51,6 +73,18 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p('- Use an agent the person named. If they named none, list the available ones and ask.');
   p('- Do not point a session at a folder the person did not mention.');
   p('- Tell the person which model server or vendor CLI you will use. Check the configured model server address before treating it as local.');
+  p();
+  p('## Reach a host on a private network');
+  p();
+  p('The host listens on 127.0.0.1 unless `--listen` names another address. Bind it to an address on a Tailscale or WireGuard network you already run, and allow the Host name the phone will send. `ADDR` is that address. `NAME` is the same address, or a different name such as a MagicDNS name.');
+  p();
+  p('```sh');
+  p('node packages/host/src/cli.js serve --listen ADDR --port 7717 --allow-host NAME');
+  p('CORTEX_HOST_URL=http://ADDR:7717 node packages/host/src/cli.js url');
+  p('CORTEX_HOST_URL=http://ADDR:7717 node packages/host/src/cli.js pair --scopes read,approve --name "Phone"');
+  p('```');
+  p();
+  p('`url` prints the owner-token address. `pair` prints the one-time phone link, the browser link and a QR for the phone link. `CORTEX_HOST_URL` wins over `CORTEX_HOST_PORT` for those client commands. `serve` uses `--port` or `CORTEX_HOST_PORT`, otherwise 7717. The host speaks plain HTTP. Do not pass a public address, `0.0.0.0`, or a router port forward. See docs/REACH.md.');
   p();
   p('## Operations');
   for (const op of OPS) {
@@ -89,7 +123,11 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p();
   p('When a session approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription.');
   p();
-  p('Agent programs handle their own login. Cortex does not read, store or forward the login or start a sign-in. It starts the program with the host environment, configured overrides and any named session profile, in that order. The profile contains configuration folder paths. The program may send work to its vendor under your account. For a model server you add, `api_key_env` names an environment variable the host reads and sends as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.');
+  p('Agent programs handle their own login. Cortex does not read, store or forward that login. If an ACP session fails to open, the host may send `authenticate` with an advertised method whose id contains `cached`, `token` or `key`. That request carries the method id. Interactive sign-in stays in the agent program. The host starts the program with the host environment, configured overrides and any named session profile, in that order. The profile contains configuration folder paths. The program may send work to its vendor under your account.');
+  p();
+  p('For a model server you add, `api_key_env` names an environment variable. If that variable is set and nonempty, the host sends its value as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.');
+  p();
+  p('For built-in file tools, the host checks the resolved path at the time of the call and refuses a path that resolves outside the session folder. Directory listing reports a link’s own name and does not follow it. The shell has no sandbox. On macOS and Linux, stopping a turn or closing a session kills a running built-in command’s process group. A process that leaves the group can keep running.');
   p();
   return lines.join('\n');
 }
@@ -109,13 +147,33 @@ export function openapi() {
       else if (op.method === 'GET' || op.method === 'DELETE') params.push({ name, in: 'query', required: Boolean(rule.required), description: rule.description, schema });
       else { props[name] = { ...schema, description: rule.description }; if (rule.required) required.push(name); }
     }
+    const content = {};
+    const framing = 'Each stored event has an id: line with its sequence number. SSE frames have an event: line with the event type and a data: line with a JSON event object, followed by a blank line. Live ephemeral events omit id: and have ephemeral: true in data. Lines beginning with a colon are stream comments.';
+    if (!op.streamOnly) content['application/json'] = { schema: op.name === 'sessions.events' ? {
+      type: 'object', required: ['events', 'next_after'], properties: {
+        events: { type: 'array', items: { type: 'object' }, description: 'Stored events after the requested sequence.' },
+        next_after: { type: 'integer', description: 'Pass this sequence as after on the next JSON request.' },
+      },
+    } : (op.response || { type: 'object' }) };
+    // A dual media type on this response would mark the operation unforwardable. Session events stay JSON here and describe the stream beside it.
+    if (op.streamOnly) {
+      content['text/event-stream'] = op.name === 'terminals.output'
+        ? { schema: op.response || { type: 'object' } }
+        : { schema: { type: 'string', description: framing } };
+    } else if (op.stream) {
+      params.push({ name: 'Last-Event-ID', in: 'header', description: 'With SSE, resume after this stored event sequence. Takes precedence over after.', schema: { type: 'integer' } });
+    }
+    const described = op.name === 'sessions.events'
+      ? `application/json returns events and next_after. Accept text/event-stream for the live stream. ${framing}`
+      : 'OK';
     const entry = { operationId: op.name, summary: op.summary, parameters: params, security: isPairingClaim(op) ? [] : [{ bearer: [] }], 'x-cortex-scope': op.scope,
-      responses: { 200: { description: 'OK', content: { [op.streamOnly ? 'text/event-stream' : 'application/json']: { schema: op.response || { type: 'object' } } } }, default: { description: 'Error', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } } } };
+      responses: { 200: { description: described, content }, default: { description: 'Error', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } } } };
     if (Object.keys(props).length) entry.requestBody = { required: required.length > 0, content: { 'application/json': { schema: { type: 'object', properties: props, required } } } };
     (paths[op.path] ||= {})[op.method.toLowerCase()] = entry;
   }
   return {
     openapi: '3.1.0', info: { title: 'cortex-host', version: VERSION, license: { name: 'MIT' }, description: 'Run coding agents on one machine and drive them over HTTP. See /llms.txt for the agent guide.' },
+    servers: [{ url: 'http://127.0.0.1:7717', description: 'Default address for your own host. Use the address where your host is running if it differs.' }],
     paths,
     components: {
       securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } },

@@ -1,7 +1,7 @@
 {
   "name": "@cortex-onl/host",
   "version": "0.0.1",
-  "description": "Run any coding agent on your own machine and drive it from a phone, a browser tab, a terminal, or another agent.",
+  "description": "Run supported coding agents on your own machine and drive them from a phone, a browser tab, a terminal, or another agent.",
   "type": "module",
   "license": "MIT",
   "bin": { "cortex-host": "src/cli.js" },

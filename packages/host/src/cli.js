@@ -2,7 +2,7 @@
 // cortex-host: the command line. `serve` runs the host; every other command is a named
 // operation sent to a running host, so a script or an agent can do anything the apps can.
 import { OPS } from './ops.js';
-import { callOp, hostHome, baseUrl, readToken } from './client.js';
+import { callOp, hostHome, hostPort, baseUrl, readToken } from './client.js';
 import { ApiError, VERSION } from './util.js';
 import { qrMatrix, qrTerminal } from './qr.js';
 
@@ -33,7 +33,7 @@ const fail = (err) => {
 const HELP = `cortex-host ${VERSION}: run coding agents on this machine and drive them from anywhere.
 
   cortex-host serve [--port 7717] [--listen 127.0.0.1] [--allow-host <name>]
-  cortex-host url                     print the browser address with the owner token
+  cortex-host url                     print the browser address with the owner token (CORTEX_HOST_URL, or 127.0.0.1 and CORTEX_HOST_PORT)
   cortex-host pair [--scopes read,approve] [--name LABEL]   create pairing links and a terminal QR
   cortex-host token                   print the host token
   cortex-host agents                  show detected agents and model lists
@@ -44,7 +44,8 @@ const HELP = `cortex-host ${VERSION}: run coding agents on this machine and driv
   cortex-host ops                     list the operations
   cortex-host mcp                     serve the operations as MCP tools on stdio
 
-Output is JSON when piped or with --json. The pair command prints links and a QR unless given --json. Agents: read ${baseUrl()}/llms.txt.`;
+From a checkout, use node packages/host/src/cli.js in place of cortex-host. After the package bin is on PATH, the name cortex-host is that file.
+Output is JSON for structured values when piped or with --json. The pair command prints links and a QR unless given --json. Agents: read ${baseUrl()}/llms.txt.`;
 
 async function follow(id, after = 0) {
   for (;;) {
@@ -65,7 +66,7 @@ try {
   switch (cmd) {
     case 'serve': {
       const { createHost } = await import('./server.js');
-      const port = Number(flags.port || process.env.CORTEX_HOST_PORT || 7717);
+      const port = hostPort(flags.port);
       const listen = flags.listen || '127.0.0.1';
       const host = createHost({ home: hostHome(), port, listen, allowHosts: [].concat(flags.allow_host || []) });
       host.server.listen(port, listen, () => {
@@ -99,7 +100,7 @@ try {
       print(process.stdout.isTTY ? qr.split('\n').map((line) => `\x1b[30;47m${line}\x1b[0m`).join('\n') : qr);
       break;
     }
-    case 'url': print(`${baseUrl()}/#token=${readToken()}`); break;
+    case 'url': print(`${baseUrl(hostPort())}/#token=${readToken()}`); break;
     case 'ops': print(asJson ? OPS.map(({ name, method, path, summary }) => ({ name, method, path, summary })) : OPS.map((o) => `${o.name.padEnd(20)} ${o.method.padEnd(6)} ${o.path.padEnd(30)} ${o.summary}`).join('\n')); break;
     case 'call': {
       const op = OPS.find(({ name }) => name === words[0]);

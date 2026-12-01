@@ -6,7 +6,7 @@ Cortex is built and tested. <!-- claim:C35 --> The source is unreleased. <!-- cl
 
 Cortex starts supported coding CLIs and can use a model server you provide. <!-- claim:C1 --> Cortex relays supported Codex app-server approvals with complete previews. <!-- claim:C4 --> In `ask`, the built-in model loop asks about edits and commands until you allow that tool for the session. <!-- claim:C3 --> Claude Code asks about the actions it would prompt for itself. <!-- claim:C3 -->
 
-- [Replay a recorded session](https://www.cortex.onl/demo/). <!-- claim:C5 --> No agent runs and nothing is sent. <!-- claim:C5 --> If you press Deny the replay stops. <!-- claim:C5 --> That branch is not in the recording. <!-- claim:C5 -->
+- [Replay a recorded session](https://www.cortex.onl/demo/). <!-- claim:C5 --> Allow plays the recorded decision. <!-- claim:C5 --> Deny simulates a refusal and stops the playback. <!-- claim:C5 --> Before the recorded edit, the Changes view is reconstructed. <!-- claim:C5 --> After the edit, the saved patch is shown for that session only. <!-- claim:C5 --> No agent runs or receives input from the replay. <!-- claim:C5 -->
 - [Guide for agents](https://www.cortex.onl/llms.txt)
 
 ## What you do with it
@@ -23,7 +23,7 @@ Cortex starts supported coding CLIs and can use a model server you provide. <!--
 | Preview a requested edit or command in the browser or on iPhone | Works <!-- claim:C6 --> |
 | Review changes since the last git commit and see when the patch is incomplete | Works <!-- claim:C7 --> |
 | Race several agents on one task | In `edits` and `full`, each racer gets its own worktree when the git repository has a commit, Git identifies its primary checkout, and the host worktree directory is outside every checkout and Git metadata. <!-- claim:C8 --> In `ask`, racers share the folder and use their usual approval rules. <!-- claim:C8 --> |
-| Built-in tool loop for Ollama, LM Studio and OpenAI-compatible model servers | Recorded on Ollama. <!-- claim:C10 --> |
+| Built-in tool loop for Ollama, LM Studio and OpenAI-compatible model servers | The loop needs streaming chat completions that accept tool definitions and return streamed tool calls. <!-- claim:C10 --> Detection also needs model discovery. <!-- claim:C10 --> Recorded on Ollama. <!-- claim:C10 --> An LM Studio adapter is included. <!-- claim:C10 --> |
 | Claude Code and Codex | Recorded turns completed. <!-- claim:C11 --> |
 | OpenCode, Grok Build, Cursor Agent and Gemini CLI | ACP adapters included. <!-- claim:C12 --> |
 | Thirteen more adapters from the public Agent Client Protocol registry | Listed when the command passes detection. <!-- claim:C13 --> |
@@ -31,11 +31,11 @@ Cortex starts supported coding CLIs and can use a model server you provide. <!--
 | iPhone app | SwiftUI source and tests included. <!-- claim:C15 --> |
 | Notifications while the native iPhone app sleeps | Unavailable <!-- claim:C16 --> |
 | Android | Installable web app <!-- claim:C150 --> Native app source and tests included. <!-- claim:C151 --> |
-| Public package or desktop app | Unavailable <!-- claim:C17 --> |
+| Public package or desktop app | No public download. <!-- claim:C17 --> A single executable and an npm tarball can be built locally. <!-- claim:C160 --> |
 
 ## Built for agents as much as for people
 
-The routes, OpenAPI document, host’s `/llms.txt` and MCP tools use one operations list. <!-- claim:C18 --> MCP and `cortex-host call` expose the request-and-reply operations. <!-- claim:C14 --> Live event feeds use HTTP. <!-- claim:C14 -->
+The routes, OpenAPI document, host’s `/llms.txt` and MCP tools use one operations list. <!-- claim:C18 --> From a checkout, `node packages/host/src/cli.js mcp` and `node packages/host/src/cli.js call` expose the request-and-reply operations. <!-- claim:C14 --> When the package bin is on PATH, those commands are `cortex-host mcp` and `cortex-host call`. <!-- claim:C14 --> Live event feeds use HTTP. <!-- claim:C14 -->
 
 1. `agents.list` shows CLIs that passed their version check and models the servers listed. <!-- claim:C19 --> A CLI turn can still fail if the agent is signed out or the account cannot run it. <!-- claim:C19 -->
 2. `sessions.create` starts a session in a folder. <!-- claim:C20 -->
@@ -60,15 +60,33 @@ API refusals are JSON with `code`, `message` and `fix`. <!-- claim:C23 --> POST 
 
 ## What it does with your data
 
-- The host listens on 127.0.0.1 unless you start it on another address. <!-- claim:C24 -->
-- The claim call `POST /v1/pair` accepts a one-time code in the JSON body. <!-- claim:C25 --> The other `/v1` calls require a token. <!-- claim:C25 --> The owner token file is mode 0600 and the host stores only SHA-256 hashes of device tokens. <!-- claim:C25 -->
+- The host listens on 127.0.0.1 unless you set `--listen`. <!-- claim:C24 --> `docs/REACH.md` is the guide for a Tailscale or WireGuard address you already run. <!-- claim:C24 --> The host speaks plain HTTP. <!-- claim:C24 --> Do not bind a public address or forward a router port. <!-- claim:C24 -->
+- The claim call `POST /v1/pair` accepts a one-time code in the JSON body. <!-- claim:C25 --> The other `/v1` calls require a token. <!-- claim:C25 --> An empty or whitespace owner token file is replaced at start, and the warning does not include the new token. <!-- claim:C25 --> The owner token file is mode 0600 and the host stores only SHA-256 hashes of device tokens. <!-- claim:C25 -->
 - The host has no telemetry, analytics or update check. <!-- claim:C26 --> The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. <!-- claim:C26 --> In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected server. <!-- claim:C26 -->
 - When a session approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription. <!-- claim:C170 -->
 - A host contacts another Cortex host only after a person adds it as a peer. <!-- claim:C191 --> Peer calls can send folder paths, prompts and approval notes, and delegated summaries can retain observed prompt and message snippets on the calling host. <!-- claim:C191 --> Plain HTTP does not encrypt that connection. <!-- claim:C191 -->
-- Agent programs handle their own login. <!-- claim:C27 --> Cortex does not read, store or forward the login or start a sign-in. <!-- claim:C27 --> It starts the program with the host environment, plus any configured overrides. <!-- claim:C27 --> The vendor program may send work to its vendor under your account. <!-- claim:C27 -->
-- For a model server you add, `api_key_env` names an environment variable the host reads and sends as a Bearer header to that server’s configured endpoints. <!-- claim:C28 --> The host does not write the header to session files. <!-- claim:C28 -->
+- Agent programs handle their own login. <!-- claim:C27 --> Cortex does not read, store or forward that login. <!-- claim:C27 --> If an ACP session fails to open, the host may send `authenticate` with an advertised method whose id contains `cached`, `token` or `key`. <!-- claim:C27 --> Interactive sign-in stays in the agent program. <!-- claim:C27 --> The host starts the program with the host environment, configured overrides and any named session profile, in that order. <!-- claim:C27 --> The program may send work to its vendor under your account. <!-- claim:C27 -->
+- For a model server you add, `api_key_env` names an environment variable. <!-- claim:C28 --> If that variable is set and nonempty, the host sends its value as a Bearer header to that server’s configured endpoints. <!-- claim:C28 --> The host does not write the header to session files. <!-- claim:C28 -->
 - By default, sessions are plain text files under `~/.cortex/host/sessions`. <!-- claim:C29 --> `CORTEX_HOST_HOME` changes the host folder. <!-- claim:C29 -->
-- Commands from the built-in model loop run without a sandbox. <!-- claim:C30 --> They ask in `ask` and `edits` unless you allowed that command tool for the session. <!-- claim:C3 --> They go ahead in `full`. <!-- claim:C3 -->
+- For built-in file tools, the host checks the resolved path at the time of the call and refuses a path that resolves outside the session folder. <!-- claim:C41 --> Directory listing reports a link’s own name and does not follow it. <!-- claim:C41 -->
+- Commands from the built-in model loop run without a sandbox. <!-- claim:C30 --> They ask in `ask` and `edits` unless you allowed that command tool for the session. <!-- claim:C3 --> They go ahead in `full`. <!-- claim:C3 --> On macOS and Linux, stopping a turn or closing a session kills a running built-in command and its process group. <!-- claim:C35 --> A process that leaves the group can keep running. <!-- claim:C35 -->
+
+## Also on this host
+
+- A session can create a Git worktree from HEAD when Git identifies the primary checkout and the destination is outside every checkout and Git metadata. <!-- claim:C43 -->
+- The host attempts a checkpoint before a turn and after it completes or fails, and can restore checkpointed files. <!-- claim:C200 -->
+- For an ACP agent with a configured asking mode, the host requests that mode when the agent advertises it. <!-- claim:C44 --> The clients show an approval diff when the agent supplies one. <!-- claim:C44 -->
+- If an ACP agent finishes an edit or command in `ask`, or a command in `edits`, without a usable approval request, the host records `permission.skipped`. <!-- claim:C45 --> The browser and iPhone show that warning. <!-- claim:C45 --> The host does not stop the agent process. <!-- claim:C45 -->
+- Named profiles pass configuration folder paths to Claude Code and both Codex transports. <!-- claim:C210 -->
+- A saved plan can start a step after its prerequisites end their first turns with `end_turn` or `stop_sequence`. <!-- claim:C230 --> The browser draws the graph. <!-- claim:C230 -->
+- `sessions.spawn` starts a child session at the parent mode or a stricter one, up to three spawn links from the root. <!-- claim:C233 -->
+- On request, `memory.propose` can queue Cortex OS proposals from a finished local session. <!-- claim:C220 --> Nothing is stored as memory until the person reviews it in Cortex OS. <!-- claim:C221 -->
+- The browser and iPhone can keep more than one host and switch among them. <!-- claim:C184 -->
+- A host can delegate a session to a configured peer. <!-- claim:C189 --> Host-wide approval inboxes stay on the host that owns the session. <!-- claim:C189 -->
+- After a race, the browser can select bounded worktree changes and the host can build them on a separate branch. <!-- claim:C240 --> Applying that branch waits for approval. <!-- claim:C240 -->
+- The clients can commit named files, push one fixed branch ref, and open a pull request after the published head matches. <!-- claim:C250 -->
+- The browser and iPhone can open a terminal on the host. <!-- claim:C192 --> The browser draws a VT100 subset. <!-- claim:C192 --> Closing the terminal ends its managed PTY process group. <!-- claim:C192 --> A job that creates its own session can outlive that close. <!-- claim:C192 -->
+- Pair a phone from Devices, or with the CLI. <!-- claim:C181 --> Each invitation expires and works once. <!-- claim:C181 --> The default scopes are read and approve. <!-- claim:C181 -->
 
 This site has no analytics and loads resources only from this site. <!-- claim:C31 --> The replay keeps a light or dark choice and a recording marker in your browser. <!-- claim:C31 --> Nothing typed in the replay is sent. <!-- claim:C31 -->
 

@@ -1,7 +1,7 @@
 // A built-in agent for a model server: a tool loop against an OpenAI-compatible endpoint
 // (Ollama, LM Studio, llama.cpp, MLX, or a hosted endpoint named in the config). Because the
 // loop is ours, every edit and every command passes through the host's approval rules.
-import { closeSync, constants, fstatSync, openSync, readSync, readFileSync, writeFileSync, readdirSync, statSync, lstatSync, realpathSync, mkdirSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync, readFileSync, writeFileSync, readdirSync, lstatSync, realpathSync, mkdirSync } from 'node:fs';
 import { resolve, relative, isAbsolute, dirname, basename, join, sep } from 'node:path';
 import { spawn } from 'node:child_process';
 import { stopChild } from './proc.js';
@@ -216,7 +216,7 @@ class LocalRun {
   list_dir({ path = '.' }) {
     const dir = this.inside(path);
     return readdirSync(dir).filter((n) => n !== '.git' && n !== 'node_modules').slice(0, 300)
-      .map((n) => (statSync(join(dir, n)).isDirectory() ? `${n}/` : n)).join('\n') || '(empty folder)';
+      .map((n) => (lstatSync(join(dir, n)).isDirectory() ? `${n}/` : n)).join('\n') || '(empty folder)';
   }
   search({ pattern, path = '.' }) {
     return this.exec('grep', ['-rnIE', '--exclude-dir=.git', '--exclude-dir=node_modules', '-e', pattern, relative(this.session.cwd, this.inside(path)) || '.'], 20000)

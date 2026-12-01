@@ -1,16 +1,56 @@
 # Cortex
 
-> Cortex runs coding agents on the machine where your code lives.
+> Cortex runs supported coding agents on the machine where your code lives.
 
 > A browser tab and an iPhone app can follow the same host.
 
 Cortex is unreleased. There is no public install or clone command. If you already have the source, start with its README.
 
-The [replay](/demo/) plays a recorded session. No agent runs and nothing is sent. If you press Deny the replay stops. That branch is not in the recording.
+From that checkout, Node can build a single host executable and an npm tarball into a new local directory. The shell installer checks a local file or a URL. There is no public download.
 
-Read the running host’s /llms.txt for its operations. The site publishes a [copy of the host guide](/cortex-host.llms.txt) and [OpenAPI document](/openapi.json) generated from the same operations list.
+[Open the replay](/demo/). Allow plays the recorded decision. Deny simulates a refusal and stops the playback. Before the recorded edit, the Changes view is reconstructed. After the edit, the saved patch is shown for that session only. No agent runs or receives input from the replay.
 
-Use HTTP for live event feeds. MCP and cortex-host call expose the request-and-reply operations.
+Read the running host’s /llms.txt for its operations. The site publishes a [copy of the host guide](/cortex-host.llms.txt) and [OpenAPI document](/openapi.json) generated from the same operations list. Point an OpenAPI client at your own host. The published document names http://127.0.0.1:7717 as that default.
+
+Use HTTP for live event feeds. From a checkout, `node packages/host/src/cli.js mcp` and `node packages/host/src/cli.js call` expose the request-and-reply operations. When the package bin is on PATH, those commands are `cortex-host mcp` and `cortex-host call`.
+
+Codex uses its app server when the executable advertises it. Ask starts read-only and can wait on a reviewable in-folder patch. Edits uses the workspace sandbox and declines explicit patch approvals. Full runs unrestricted. The exec JSON fallback uses the sandbox for the mode and does not ask Cortex for approval.
+
+For an ACP agent with a configured asking mode, the host requests that mode when the agent advertises it. The clients show an approval diff when the agent supplies one.
+
+If an ACP agent finishes an edit or command in ask, or a command in edits, without a usable approval request, the host records permission.skipped. The browser and iPhone show that warning. The host does not stop the agent process.
+
+The built-in model loop needs streaming chat completions that accept tool definitions and return streamed tool calls. Detection also needs model discovery. The tool loop is recorded on Ollama. An LM Studio adapter is included.
+
+A session can create a Git worktree from HEAD when Git identifies the primary checkout and the destination is outside every checkout and Git metadata.
+
+The host attempts a checkpoint before a turn and after it completes or fails, and can restore checkpointed files.
+
+Named profiles pass configuration folder paths to Claude Code and both Codex transports.
+
+A saved plan can start a step after its prerequisites end their first turns with end_turn or stop_sequence. The browser draws the graph.
+
+sessions.spawn starts a child session at the parent mode or a stricter one, up to three spawn links from the root.
+
+On request, memory.propose can queue Cortex OS proposals from a finished local session.
+
+Nothing is stored as memory until the person reviews it in Cortex OS.
+
+The browser and iPhone can keep more than one host and switch among them.
+
+A host can delegate a session to a configured peer. Host-wide approval inboxes stay on the host that owns the session.
+
+After a race, the browser can select bounded worktree changes and the host can build them on a separate branch. Applying that branch waits for approval.
+
+The clients can commit named files, push one fixed branch ref, and open a pull request after the published head matches.
+
+The browser and iPhone can open a terminal on the host. The browser draws a VT100 subset. Closing the terminal ends its managed PTY process group. A job that creates its own session can outlive that close.
+
+Chrome on Android can install the host page as a web app over HTTPS. Native Android source and tests are in the repository. A native build was not run here.
+
+The host listens on 127.0.0.1 unless you set --listen. docs/REACH.md is the guide for a Tailscale or WireGuard address you already run. The host speaks plain HTTP. Do not bind a public address or forward a router port.
+
+Pair a phone from Devices, or with the CLI. Each invitation expires and works once. The default scopes are read and approve.
 
 When a session approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription.
 

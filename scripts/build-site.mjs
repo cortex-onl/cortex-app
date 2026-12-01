@@ -4,7 +4,7 @@
 // The landing page is hand-written. Deploy the site/ folder as it is.
 import { copyFileSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { llmsTxt, openapi, siteLlmsTxt } from '../packages/host/src/docs.js';
+import { llmsTxt, openapi, REPLAY_SUMMARY, siteLlmsTxt } from '../packages/host/src/docs.js';
 import { checkPublish } from './publish-guard.mjs';
 
 const at = (p) => fileURLToPath(new URL(`../${p}`, import.meta.url));
@@ -28,7 +28,7 @@ writeFileSync(at('site/demo/index.html'), `<!doctype html>
 <link rel="stylesheet" href="demo.css">
 </head>
 <body>
-<p class="recording"><span data-claims="required" data-claim="C5"><b>A real session, recorded.</b> No agent runs and nothing is sent. If you press Deny the replay stops. That branch is not in the recording.</span><button type="button" id="again">Start over</button><a href="../">Back</a></p>
+<p class="recording"><span data-claims="required" data-claim="C5">${REPLAY_SUMMARY} No agent runs or receives input from the replay.</span><button type="button" id="again">Start over</button><a href="../">Back</a></p>
 <div id="app" class="app"><p class="boot">Loading the recording…</p></div>
 <noscript>The replay needs JavaScript. The page at cortex.onl describes the same thing in words and pictures.</noscript>
 <script src="recording.js"></script>

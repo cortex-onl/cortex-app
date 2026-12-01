@@ -51,7 +51,7 @@ export class Devices {
   }
 
   authenticate(token) {
-    if (!token) return null;
+    if (!token?.trim()) return null;
     const given = hash(token);
     const owner = timingSafeEqual(given, this.#owner);
     let found = null;

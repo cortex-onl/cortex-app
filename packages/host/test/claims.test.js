@@ -32,6 +32,18 @@ test('the claims check refuses an untagged sentence in a required section', (t) 
   assert.match(result.stderr, /missing claim tag for Unsupported fixture claim/);
 });
 
+test('the claims check refuses a stale scorecard line count', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(/The host source is [\d,]+ lines/, 'The host source is 0 lines'));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /docs\/SUPERIORITY.md: stale source line counts/);
+});
+
+test('the claims check refuses a stale scorecard tally', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(/ahead on \d+ rows/, 'ahead on 0 rows'));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /docs\/SUPERIORITY.md: stale scorecard tally/);
+});
+
 test('the claims check refuses a row with a test name that does not exist', (t) => {
   const result = changedCopy(t, 'docs/CLAIMS.md', (md) => md.replace(
     'test: "an approval for a local file replacement shows removals and additions"', 'test: "nonexistent fixture test"',

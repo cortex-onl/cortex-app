@@ -74,6 +74,20 @@ function testNames(root) {
   return names;
 }
 
+// Match wc -l: count newline characters in the files named by scorecard row 7.
+function sourceLines(root, dir, suffix = '') {
+  const path = join(root, dir);
+  return readdirSync(path, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && !entry.name.startsWith('.') && entry.name.endsWith(suffix))
+    .reduce((sum, entry) => sum + readFileSync(join(path, entry.name), 'utf8').split('\n').length - 1, 0);
+}
+
+function sectionRows(markdown, heading) {
+  const part = markdown.split(`## ${heading}\n`)[1];
+  if (!part) return null;
+  return (part.split('\n## ')[0].match(/^\| \d+ \|/gm) || []).length;
+}
+
 export async function checkClaims(directory = repo) {
   const root = realpathSync(directory);
   const errors = [];
@@ -85,6 +99,21 @@ export async function checkClaims(directory = repo) {
     const path = realpathSync(resolve(root, file));
     if (!path.startsWith(root + sep)) throw new Error('proof path must stay in this repository');
     return path;
+  }
+
+  const scorecard = read('docs/SUPERIORITY.md');
+  const hostLines = sourceLines(root, 'packages/host/src', '.js') + sourceLines(root, 'packages/host/src/agents', '.js');
+  const webLines = sourceLines(root, 'packages/host/web');
+  const count = new Intl.NumberFormat('en-US');
+  const lineClaim = `The host source is ${count.format(hostLines)} lines and browser assets are ${count.format(webLines)} lines by \`wc -l\`.`;
+  const weight = scorecard.split('\n').find((line) => /^\|\s*7\s*\|\s*Weight\s*\|/.test(line));
+  if (!weight?.includes(lineClaim)) errors.push(`docs/SUPERIORITY.md: stale source line counts. Expected: ${lineClaim}`);
+  const ahead = sectionRows(scorecard, 'Ahead today');
+  const level = sectionRows(scorecard, 'Level');
+  const behind = sectionRows(scorecard, 'Behind today');
+  const tally = `ahead on ${ahead} rows, level on ${level} and behind on ${behind}`;
+  if (ahead === null || level === null || behind === null || !scorecard.includes(tally)) {
+    errors.push(`docs/SUPERIORITY.md: stale scorecard tally. Expected: ${tally}`);
   }
 
   const table = read('docs/CLAIMS.md').split(/^## Claims we make\s*$/m)[1]?.split(/^## /m)[0] || '';

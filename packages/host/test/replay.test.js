@@ -52,6 +52,58 @@ test('denying a replay stops at the simulated refusal without contacting an agen
   }
 });
 
+function replay() {
+  const window = { fetch: () => assert.fail('the replay contacted the network') };
+  const context = {
+    window, localStorage: { getItem() {}, setItem() {} },
+    location: { href: 'https://example.invalid/demo/' },
+    addEventListener() {}, TextEncoder, ReadableStream, Response, URL, Headers,
+    setTimeout: (fn) => queueMicrotask(fn),
+  };
+  runInNewContext(source('site/demo/recording.js'), context);
+  runInNewContext(source('site/demo/demo.js'), context);
+  return window;
+}
+
+test('replay refuses fetches outside its recorded API without using the network', async () => {
+  const window = replay();
+  const { edit } = window.CORTEX_RECORDING;
+  for (const target of ['/missing', '//elsewhere.invalid/v1', 'https://elsewhere.invalid/v1/events',
+    '/v1/agents/unknown', '/v1/races/unknown', `/v1/sessions/${edit}/events/extra`]) {
+    const response = await window.fetch(target);
+    assert.ok(!response.ok, `unexpected success for ${target}`);
+  }
+  assert.equal((await window.fetch('/v1')).status, 200);
+  assert.equal((await window.fetch(`/v1/races/${window.CORTEX_RECORDING.race.id}`)).status, 200);
+});
+
+test('replay offers Allow and Deny and scopes the recorded patch to the edit session', async () => {
+  const window = replay();
+  const R = window.CORTEX_RECORDING;
+  const app = source('site/demo/app.js');
+  const buttons = runInNewContext(
+    app.slice(app.indexOf('function permCard('), app.indexOf('// ---- the session timeline')) +
+      "permCard({ kind: 'edit', title: 'fixture' }, false).flat(Infinity).filter((el) => el?.tag === 'button').map((el) => el.text);",
+    { window, h: (tag, _attrs, ...kids) => tag === 'button' ? { tag, text: kids[0] } : kids, permBody() {} },
+  );
+  assert.deepEqual([...buttons], ['Allow', 'Deny']);
+  const get = async (path) => (await window.fetch(path)).json();
+  const { permissions: [pending] } = await get('/v1/permissions');
+  const decide = (decision) => window.fetch(`/v1/permissions/${pending.id}`, { method: 'POST', body: JSON.stringify({ decision }) });
+  assert.equal((await decide('allow_session')).status, 409);
+  const editChanges = `/v1/sessions/${R.edit}/changes`;
+  const raceChanges = `/v1/sessions/${R.sessions.find((s) => s.id !== R.edit).id}/changes`;
+  const before = await get(editChanges);
+  assert.equal(before.patch, '');
+  assert.match(before.summary, /reconstructed/i);
+  assert.equal((await decide('allow')).status, 200);
+  const expected = R.events[R.edit].find((ev) => ev.type === 'tool.completed').seq;
+  for (let step = 0; step < 50 && (await get(`/v1/sessions/${R.edit}`)).seq < expected; step++) await Promise.resolve();
+  assert.equal((await get(editChanges)).patch, R.changes.patch);
+  assert.equal((await get(raceChanges)).patch, '');
+  assert.match((await get(raceChanges)).summary, /no changes snapshot was recorded/i);
+});
+
 test('browser checkpoint review opens the selected window and restore requires confirmation', async () => {
   class Element {
     nodeType = 1;

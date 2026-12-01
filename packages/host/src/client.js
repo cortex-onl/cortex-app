@@ -7,7 +7,8 @@ import { OPS, isPairingClaim } from './ops.js';
 import { ApiError } from './util.js';
 
 export const hostHome = () => process.env.CORTEX_HOST_HOME || join(homedir(), '.cortex', 'host');
-export const baseUrl = () => (process.env.CORTEX_HOST_URL || 'http://127.0.0.1:7717').replace(/\/$/, '');
+export const hostPort = (override) => Number(override || process.env.CORTEX_HOST_PORT || 7717);
+export const baseUrl = (port = hostPort()) => (process.env.CORTEX_HOST_URL || `http://127.0.0.1:${port}`).replace(/\/$/, '');
 export function readToken() {
   if (process.env.CORTEX_HOST_TOKEN) return process.env.CORTEX_HOST_TOKEN;
   try { return readFileSync(join(hostHome(), 'token'), 'utf8').trim(); } catch { return ''; }

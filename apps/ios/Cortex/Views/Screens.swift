@@ -22,8 +22,8 @@ struct PairView: View {
                     .font(.callout).foregroundStyle(Theme.Palette.inkMuted)
                 Card {
                     Text("On the computer").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.Palette.ink)
-                    CodeBlock(text: "cortex-host pair")
-                    Text("Scan the QR with the Camera app or paste the phone link below.").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+                    CodeBlock(text: "node packages/host/src/cli.js pair")
+                    Text("When cortex-host is on PATH, the command is cortex-host pair. Scan the QR with the Camera app or paste the phone link below.").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
                 }
                 VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                     Text("Host link").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)

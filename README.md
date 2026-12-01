@@ -10,7 +10,7 @@ Cortex starts supported coding CLIs with their existing login and can run a buil
 
 ![The browser app on a desktop, showing an approval as a diff](docs/shots/web-desktop-approval.png) <!-- claim:C38 -->
 
-The screenshots show sessions from the demo repository. <!-- claim:C38 --> The browser replay plays saved events from the demo session. <!-- claim:C5 --> No agent runs and nothing is sent. <!-- claim:C5 --> If you press Deny the replay stops. <!-- claim:C5 --> That branch is not in the recording. <!-- claim:C5 -->
+The screenshots show sessions from the demo repository. <!-- claim:C38 --> Allow plays the recorded decision. <!-- claim:C5 --> Deny simulates a refusal and stops the playback. <!-- claim:C5 --> Before the recorded edit, the Changes view is reconstructed. <!-- claim:C5 --> After the edit, the saved patch is shown for that session only. <!-- claim:C5 --> No agent runs or receives input from the replay. <!-- claim:C5 -->
 
 ## Install
 
@@ -66,7 +66,7 @@ node packages/host/src/cli.js agents
 node packages/host/src/cli.js run claude "Explain what this project does" --cwd .
 ```
 
-The host needs Node 22 or newer and uses the Node standard library. <!-- claim:C33 --> The `url` command prints the browser address with the host token. <!-- claim:C40 -->
+The host needs Node 22 or newer and uses the Node standard library. <!-- claim:C33 --> The `url` command prints the browser address with the host token. <!-- claim:C40 --> It uses `CORTEX_HOST_URL` when that is set, and otherwise `http://127.0.0.1` with `CORTEX_HOST_PORT` or 7717, the same port `serve` uses. <!-- claim:C40 -->
 
 ## What you can do with it
 
@@ -75,7 +75,7 @@ The host needs Node 22 or newer and uses the Node standard library. <!-- claim:C
 - **Review the changes.** See files changed since the last git commit, including new files, and a patch marked when incomplete. <!-- claim:C7 -->
 - **Race agents.** Give the same task to several agents and compare the answers side by side. <!-- claim:C8 --> In `edits` and `full`, each racer gets its own worktree when the git repository has a commit, Git identifies its primary checkout, and the host worktree directory is outside every checkout and Git metadata. <!-- claim:C8 --> In `ask`, racers share the folder and use their usual approval rules. <!-- claim:C8 -->
 - **Race, then merge.** In the browser, compare bounded worktree racer snapshots against their common base and select changes file by file. <!-- claim:C240 --> On iPhone, pick one racer’s changes. <!-- claim:C240 --> Review the resulting patch on a separate branch, then request approval that shows the checkout and pinned patch. <!-- claim:C241 --> Applying always needs approval, including in `full`, and conservatively checks for ordinary and index-hidden checkout changes. <!-- claim:C242 -->
-- **Stop, continue, close.** You can interrupt a turn, send a follow-up to an idle session or close it and keep the log. <!-- claim:C35 -->
+- **Stop, continue, close.** You can interrupt a turn, send a follow-up to an idle session or close it and keep the log. <!-- claim:C35 --> On macOS and Linux, that stop kills a running built-in model command and its process group. <!-- claim:C35 --> A process that leaves the group can keep running. <!-- claim:C35 -->
 
 ## Plans
 
@@ -123,13 +123,15 @@ Cortex declines requests for additional permissions for the turn. <!-- claim:C4 
 
 The browser and iPhone send a plain deny. <!-- claim:C22 --> You can send a denial note through HTTP or the CLI to Claude Code and the built-in model loop. <!-- claim:C22 -->
 
+For an ACP agent with a configured asking mode, the host requests that mode when the agent advertises it. <!-- claim:C44 --> The clients show an approval diff when the agent supplies one. <!-- claim:C44 --> If the agent finishes an edit or command in `ask`, or a command in `edits`, without a usable approval request, the host records `permission.skipped`. <!-- claim:C45 --> The browser and iPhone show that warning. <!-- claim:C45 --> The host does not stop the agent process. <!-- claim:C45 -->
+
 ## Agents
 
 | Agent | Adapter and status |
 |---|---|
 | Claude Code | `claude -p` with stream-json. <!-- claim:C1 --> Recorded with approvals. <!-- claim:C11 --> |
 | Codex | App server, or `codex exec --json` when the app server is unsupported. <!-- claim:C4 --> The fallback uses the sandbox for the mode without Cortex approval prompts. <!-- claim:C4 --> Recorded turns completed. <!-- claim:C11 --> |
-| Ollama, LM Studio, OpenAI-compatible model servers | Built-in tool loop for file reads, listing, search, writes and commands. <!-- claim:C10 --> Recorded on Ollama. <!-- claim:C10 --> |
+| Ollama, LM Studio, OpenAI-compatible model servers | Built-in tool loop for file reads, listing, search, writes and commands. <!-- claim:C10 --> The loop needs streaming chat completions that accept tool definitions and return streamed tool calls. <!-- claim:C10 --> Detection also needs model discovery. <!-- claim:C10 --> Recorded on Ollama. <!-- claim:C10 --> An LM Studio adapter is included. <!-- claim:C10 --> |
 | Codex on a local model | `codex exec --oss` with the Ollama provider. <!-- claim:C10 --> |
 | OpenCode, Grok Build, Cursor Agent, Gemini CLI | ACP adapters included. <!-- claim:C12 --> |
 | goose, GitHub Copilot CLI, Qwen Code, Kiro CLI, Cline, Auggie, Kilo, Factory Droid, Kimi Code, Mistral Vibe, Amp, Junie, Devin | Thirteen registry adapters. <!-- claim:C13 --> Listed when their command passes detection. <!-- claim:C13 --> |
@@ -162,7 +164,7 @@ Listing profiles requires `read` and saving or deleting them requires `admin`. <
 ## For agents
 
 - The HTTP routes, host’s `/llms.txt`, OpenAPI document and MCP tools use one operations list. <!-- claim:C18 -->
-- `cortex-host mcp` and `cortex-host call <operation> --field value` expose the request-and-reply operations. <!-- claim:C14 --> Live event feeds use HTTP. <!-- claim:C14 -->
+- From a checkout, `node packages/host/src/cli.js mcp` and `node packages/host/src/cli.js call <operation> --field value` expose the request-and-reply operations. <!-- claim:C14 --> When the package bin is on PATH, those commands are `cortex-host mcp` and `cortex-host call`. <!-- claim:C14 --> Live event feeds use HTTP. <!-- claim:C14 -->
 - `sessions.wait` can wait for a turn to finish or need approval. <!-- claim:C21 -->
 - `sessions.changes` returns a bounded git patch for review. <!-- claim:C7 -->
 - Refusals produced by the called host are JSON with `code`, `message` and `fix`; a relayed peer response can be non-JSON. <!-- claim:C23 --> A field error can also name the field. <!-- claim:C23 --> POST bodies over 2 MB get a 413 refusal. <!-- claim:C23 -->
@@ -187,7 +189,7 @@ The SwiftUI app and its tests are in `apps/ios`. <!-- claim:C15 --> It targets i
 
 The app keeps its host token in the Keychain. <!-- claim:C36 --> It opens `cortex://session/<id>`, `cortex://session/<id>/changes`, `cortex://race/<id>` and `cortex://new`. <!-- claim:C36 -->
 
-The host listens on 127.0.0.1 unless you start it on another address. <!-- claim:C24 --> To connect from a phone, choose an address it can reach on a private network you control. <!-- claim:C36 -->
+The host listens on 127.0.0.1 unless you start it on another address. <!-- claim:C24 --> To connect from a phone, choose an address it can reach on a private network you control. <!-- claim:C36 --> `docs/REACH.md` is the guide for a Tailscale or WireGuard address. <!-- claim:C24 --> The host speaks plain HTTP. <!-- claim:C24 --> Do not bind a public address or forward a router port. <!-- claim:C24 -->
 
 ```sh
 node packages/host/src/cli.js serve --listen ADDR --allow-host NAME
@@ -240,15 +242,15 @@ Terminals try compatible system `script` programs on macOS or Linux. <!-- claim:
 
 ## What the host does with your data
 
-- The claim call `POST /v1/pair` accepts a one-time code in the JSON body. <!-- claim:C25 --> All other `/v1` operations require a token. <!-- claim:C25 --> The owner token file is mode 0600 and the host stores only SHA-256 hashes of tokens it issues to paired devices. <!-- claim:C25 -->
+- The claim call `POST /v1/pair` accepts a one-time code in the JSON body. <!-- claim:C25 --> All other `/v1` operations require a token. <!-- claim:C25 --> An empty or whitespace owner token file is replaced at start, and the warning does not include the new token. <!-- claim:C25 --> The owner token file is mode 0600 and the host stores only SHA-256 hashes of tokens it issues to paired devices. <!-- claim:C25 -->
 - The host refuses requests with a Host header outside its supported names. <!-- claim:C37 -->
 - The host has no telemetry, analytics or update check. <!-- claim:C26 --> The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. <!-- claim:C26 --> In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected server. <!-- claim:C26 -->
 - When a session approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription. <!-- claim:C170 -->
 - A Cortex host contacts other Cortex hosts through peer operations only after a person adds a peer. <!-- claim:C191 --> A peer call sends its operation arguments, which can include folder paths, prompts and approval notes, plus the remote device token. <!-- claim:C191 --> Delegated session summaries copied to the calling host can retain observed prompt and message snippets. <!-- claim:C189 --> Plain HTTP does not encrypt this connection; use HTTPS or an encrypted private network for a nonloopback peer. <!-- claim:C191 --> The calling host stores the remote device token in `peers.json` with mode 0600. <!-- claim:C187 -->
-- Agent programs handle their own login. <!-- claim:C27 --> Cortex does not read, store or forward the login or start a sign-in. <!-- claim:C27 --> It starts the program with the host environment, plus any configured overrides. <!-- claim:C27 --> The program may send work to its vendor under your account. <!-- claim:C27 -->
-- For a model server you add, `api_key_env` names an environment variable the host reads and sends as a Bearer header to that server’s configured endpoints. <!-- claim:C28 --> The host does not write the header to session files. <!-- claim:C28 -->
+- Agent programs handle their own login. <!-- claim:C27 --> Cortex does not read, store or forward that login. <!-- claim:C27 --> If an ACP session fails to open, the host may send `authenticate` with an advertised method whose id contains `cached`, `token` or `key`. <!-- claim:C27 --> Interactive sign-in stays in the agent program. <!-- claim:C27 --> It starts the program with the host environment, configured overrides and any named session profile, in that order. <!-- claim:C27 --> The program may send work to its vendor under your account. <!-- claim:C27 -->
+- For a model server you add, `api_key_env` names an environment variable. <!-- claim:C28 --> If that variable is set and nonempty, the host sends its value as a Bearer header to that server’s configured endpoints. <!-- claim:C28 --> The host does not write the header to session files. <!-- claim:C28 -->
 - By default, sessions are plain text files under `~/.cortex/host/sessions`, including `session.json` and `events.jsonl`. <!-- claim:C29 --> `CORTEX_HOST_HOME` changes the host folder. <!-- claim:C29 -->
-- The built-in model loop checks the resolved path for file tools and refuses paths that lead outside the session folder. <!-- claim:C41 --> Its shell commands run without a sandbox. <!-- claim:C30 --> They ask in `ask` and `edits` unless you allowed that command tool for the session. <!-- claim:C3 --> They go ahead in `full`. <!-- claim:C3 -->
+- The built-in model loop checks the resolved path for file tools at the time of the call and refuses paths that resolve outside the session folder. <!-- claim:C41 --> Directory listing reports a link’s own name and does not follow it. <!-- claim:C41 --> Its shell commands run without a sandbox. <!-- claim:C30 --> They ask in `ask` and `edits` unless you allowed that command tool for the session. <!-- claim:C3 --> They go ahead in `full`. <!-- claim:C3 -->
 
 ## Current limits
 

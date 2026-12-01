@@ -10,7 +10,7 @@ struct Pairing: Equatable {
     var id: String { url.absoluteString }
     var label: String { name ?? url.host ?? id }
 
-    /// Accepts what `cortex-host url` prints (http://host:7717/#token=...), or cortex://pair?url=...&token=...
+    /// Accepts what `node packages/host/src/cli.js url` prints (http://host:7717/#token=...), or cortex://pair?url=...&token=... When cortex-host is on PATH, that command is `cortex-host url`.
     static func parse(_ text: String) -> Pairing? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let comps = URLComponents(string: trimmed), let scheme = comps.scheme?.lowercased() else { return nil }
@@ -217,7 +217,7 @@ struct HostClient {
 
     private static func failure(status: Int, data: Data) -> ApiFailure {
         if let envelope = try? JSONDecoder().decode(ApiFailure.Envelope.self, from: data) { return envelope.error }
-        return ApiFailure(code: "http_\(status)", message: "The host answered with status \(status).", fix: "Check the address. It should be the one `cortex-host url` prints.", field: nil)
+        return ApiFailure(code: "http_\(status)", message: "The host answered with status \(status).", fix: "Check the address. From a checkout, run node packages/host/src/cli.js url. When cortex-host is on PATH, that command is cortex-host url.", field: nil)
     }
 
     func send<T: Decodable>(_ method: String, _ path: String, query: [String: String] = [:], body: [String: Any]? = nil, timeout: TimeInterval? = nil, as type: T.Type = T.self) async throws -> T {

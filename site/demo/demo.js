@@ -46,6 +46,9 @@
   function decide(id, decision) {
     const asked = pending().find((p) => p.id === id);
     if (!asked) return json({ error: { code: 'not_pending', message: 'That approval was already answered.', fix: 'Nothing to do.' } }, 409);
+    if (decision !== 'allow' && decision !== 'deny') {
+      return json({ error: { code: 'recording', message: 'This recording only played Allow. Deny is simulated.', fix: 'Choose Allow or Deny.' } }, 409);
+    }
     if (decision === 'deny') {
       // The recorded person allowed this, so the recording has nothing after a refusal. Say so and stop.
       const at = shown;
@@ -75,25 +78,34 @@
     return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
   }
 
-  const real = window.fetch.bind(window);
+  const outside = () => json({ error: { code: 'recording', message: 'This replay does not send that request.', fix: 'Stay on the recorded pages.' } }, 404);
   window.fetch = async (input, init = {}) => {
-    const url = new URL(typeof input === 'string' ? input : input.url, location.href);
-    if (url.pathname !== '/v1' && !url.pathname.startsWith('/v1/')) return real(input, init);
-    const method = (init.method || 'GET').toUpperCase();
-    const [, , kind, id, part] = url.pathname.split('/');
+    let url;
+    try { url = new URL(typeof input === 'string' ? input : input.url, location.href); }
+    catch { return outside(); }
+    if (url.origin !== new URL(location.href).origin) return outside();
+    const parts = url.pathname.split('/').filter(Boolean);
+    if (parts[0] !== 'v1' || parts.length > 4) return outside();
+    const method = (init.method || (typeof input !== 'string' && input.method) || 'GET').toUpperCase();
+    const [, kind, id, part] = parts;
     const wantsStream = String(new Headers(init.headers || {}).get('accept') || '').includes('text/event-stream');
-    if (method === 'POST' && kind === 'permissions' && id) return decide(id, JSON.parse(init.body || '{}').decision);
+    if (method === 'POST' && kind === 'permissions' && id && !part) return decide(id, JSON.parse(init.body || '{}').decision);
     if (method !== 'GET') return refuse();
     if (!kind) return json(info());
-    if (kind === 'agents') return json({ agents: R.agents });
-    if (kind === 'permissions') return json({ permissions: pending() });
-    if (kind === 'events') return stream(null, 0, init.signal);
-    if (kind === 'races') return json(id ? R.race : { races: [R.race] });
+    if (kind === 'agents' && !id) return json({ agents: R.agents });
+    if (kind === 'permissions' && !id) return json({ permissions: pending() });
+    if (kind === 'events' && !id) return stream(null, 0, init.signal);
+    if (kind === 'races' && !id) return json({ races: [R.race] });
+    if (kind === 'races' && id === R.race.id && !part) return json(R.race);
     if (kind === 'sessions' && !id) return json({ sessions: sessions() });
     const session = R.sessions.find((s) => s.id === id);
     if (kind !== 'sessions' || !session) return json({ error: { code: 'not_found', message: 'That is not in the recording.', fix: 'Go back to the list.' } }, 404);
     if (!part) return json(view(session));
-    if (part === 'changes') return json((refusal?.at ?? shown) >= editDone ? R.changes : { ...R.changes, summary: 'Nothing has changed since the last commit.', files: [], patch: '', truncated: false });
+    if (part === 'changes') {
+      if (id !== R.edit) return json({ summary: 'No changes snapshot was recorded for this session.', files: [], patch: '', truncated: false });
+      if ((refusal?.at ?? shown) >= editDone) return json(R.changes);
+      return json({ summary: 'Reconstructed view before the recorded edit.', files: [], patch: '', truncated: false });
+    }
     if (part === 'events') {
       const after = Number(url.searchParams.get('after') || 0);
       if (wantsStream) return stream(id, after, init.signal);

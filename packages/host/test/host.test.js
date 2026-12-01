@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, statSync, readFileSync, existsSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 process.env.CORTEX_HOST_MOCK = '1';
@@ -116,6 +116,67 @@ test('starting the host repairs permissions on an existing token and its folder'
   }
 });
 
+test('starting the host replaces empty and whitespace tokens and refuses empty credentials', async (t) => {
+  for (const [index, stored] of ['', ' \t\n'].entries()) {
+    const tokenHome = join(root, `blank-token-${index}`);
+    mkdirSync(tokenHome);
+    const file = join(tokenHome, 'token');
+    writeFileSync(file, stored, { mode: 0o644 });
+    writeFileSync(join(tokenHome, 'config.json'), JSON.stringify(isolatedConfig));
+    const warnings = t.mock.method(console, 'error', () => {});
+    let instance;
+    try { instance = createHost({ home: tokenHome }); }
+    finally { warnings.mock.restore(); }
+    const url = `http://127.0.0.1:${await listen(instance.server)}/v1`;
+    t.after(() => { instance.server.closeAllConnections(); instance.server.close(); });
+    for (const headers of [{}, { authorization: '' }, { authorization: 'Bearer ' }]) {
+      const response = await fetch(url, { headers });
+      assert.equal(response.status, 401);
+      assert.equal((await response.json()).error.code, 'unauthorized');
+    }
+    assert.match(instance.token, /^[A-Za-z0-9_-]{32}$/);
+    assert.equal(readFileSync(file, 'utf8').trim(), instance.token);
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.match(warnings.mock.calls[0].arguments[0], /replaced.*empty.*token/i);
+    assert.ok(!warnings.mock.calls[0].arguments[0].includes(instance.token));
+    const response = await fetch(url, { headers: { authorization: `Bearer ${instance.token}` } });
+    assert.equal(response.status, 200);
+    await response.json();
+  }
+});
+
+test('a Bearer header without credentials is refused even if the stored token spells Bearer', async (t) => {
+  const tokenHome = join(root, 'bearer-token');
+  mkdirSync(tokenHome);
+  writeFileSync(join(tokenHome, 'token'), 'Bearer\n');
+  writeFileSync(join(tokenHome, 'config.json'), JSON.stringify(isolatedConfig));
+  const instance = createHost({ home: tokenHome });
+  const url = `http://127.0.0.1:${await listen(instance.server)}/v1`;
+  t.after(() => { instance.server.closeAllConnections(); instance.server.close(); });
+  const empty = await fetch(url, { headers: { authorization: 'Bearer' } });
+  assert.equal(empty.status, 401);
+  assert.equal((await empty.json()).error.code, 'unauthorized');
+  const authorized = await fetch(url, { headers: { authorization: 'Bearer Bearer' } });
+  assert.equal(authorized.status, 200);
+  await authorized.json();
+});
+
+test('the URL command honors the serve port and the explicit host URL', () => {
+  const env = { ...process.env, CORTEX_HOST_HOME: home, CORTEX_HOST_TOKEN: token, CORTEX_HOST_PORT: '7751' };
+  delete env.CORTEX_HOST_URL;
+  const url = () => {
+    const result = new URL(execFileSync(process.execPath, [CLI, 'url'], { env, encoding: 'utf8' }).trim());
+    assert.ok(result.hash === `#token=${token}`, 'the browser address carries the owner token');
+    return result.origin;
+  };
+  assert.equal(url(), 'http://127.0.0.1:7751');
+  env.CORTEX_HOST_URL = 'http://localhost:7752/';
+  assert.equal(url(), 'http://localhost:7752');
+  delete env.CORTEX_HOST_PORT;
+  delete env.CORTEX_HOST_URL;
+  assert.equal(url(), 'http://127.0.0.1:7717');
+});
+
 test('an oversized POST receives a 413 JSON refusal before the connection closes', async () => {
   const body = JSON.stringify({ prompt: 'x'.repeat(2_000_000) });
   for (const headers of [{ 'content-length': Buffer.byteLength(body) }, { 'transfer-encoding': 'chunked' }]) {
@@ -163,6 +224,26 @@ test('llms.txt, openapi.json and MCP are generated from the one operations list'
     assert.ok(paths.includes(op.name), `openapi.json names ${op.name}`);
   }
   assert.ok(!llms.text.includes(token), 'the public instructions never contain the token');
+});
+
+test('OpenAPI points at the host and documents JSON and SSE event responses', async () => {
+  const { json: api } = await call('GET', '/openapi.json', undefined, { auth: null });
+  assert.equal(api.servers[0].url, 'http://127.0.0.1:7717');
+  assert.match(api.servers[0].description, /your own host/i);
+  const events = api.paths['/v1/sessions/{id}/events'].get;
+  const json = events.responses[200].content['application/json'].schema;
+  assert.deepEqual(Object.keys(events.responses[200].content), ['application/json']);
+  assert.equal(json.type, 'object');
+  assert.deepEqual(json.required, ['events', 'next_after']);
+  assert.match(events.responses[200].description, /application\/json/);
+  assert.match(events.responses[200].description, /text\/event-stream/);
+  assert.match(events.responses[200].description, /id:.*event:.*data:.*blank line/);
+  assert.ok(events.parameters.some((p) => p.in === 'header' && p.name === 'Last-Event-ID'));
+  const feed = api.paths['/v1/events'].get;
+  assert.deepEqual(Object.keys(feed.responses[200].content), ['text/event-stream']);
+  const schema = feed.responses[200].content['text/event-stream'].schema;
+  assert.equal(schema.type, 'string');
+  assert.match(schema.description, /id:.*event:.*data:.*blank line/);
 });
 
 test('a session runs a turn; an agent can wait for the end and read the answer', async () => {
@@ -373,6 +454,59 @@ test('the local tools cannot write through a link that leads outside, even to a 
   await ok('GET', `/v1/sessions/${s.id}/wait?timeout_s=15`);
   assert.equal(readFileSync(join(project, '..notes', 'a.txt'), 'utf8'), 'inside');
 });
+
+test('the local directory tool lists links without following them', async () => {
+  const cwd = join(root, 'listing');
+  mkdirSync(cwd);
+  mkdirSync(join(cwd, 'actual-directory'));
+  writeFileSync(join(cwd, 'file.txt'), 'fixture');
+  symlinkSync(root, join(cwd, 'outside-directory'));
+  symlinkSync(join(root, 'missing'), join(cwd, 'dangling'));
+  script = [toolCall('list_dir', {}), say('Listed.')];
+  modelCalls.length = 0;
+  const session = await ok('POST', '/v1/sessions', { agent: 'fake', cwd, prompt: 'List the directory' });
+  await ok('GET', `/v1/sessions/${session.id}/wait?timeout_s=10`);
+  const result = modelCalls[1].messages.find((m) => m.role === 'tool');
+  assert.deepEqual(result.content.split('\n').sort(), ['actual-directory/', 'dangling', 'file.txt', 'outside-directory']);
+});
+
+async function until(check, message) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail(message);
+}
+
+async function stopsShellGroup(t, close) {
+  const cwd = mkdtempSync(join(root, 'command-group-'));
+  const pidFile = join(cwd, 'sleep.pid');
+  const running = (pid) => {
+    const stat = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+    if (stat.error) throw stat.error;
+    return stat.status === 0 && !/^Z/.test(stat.stdout.trim());
+  };
+  script = [toolCall('run_command', { command: 'sleep 1000 & echo "$!" > sleep.pid; wait' })];
+  const session = await ok('POST', '/v1/sessions', { agent: 'fake', cwd, mode: 'full', prompt: 'Start a shell command' });
+  let pid;
+  t.after(() => { if (pid && running(pid)) process.kill(pid, 'SIGKILL'); });
+  await until(() => {
+    if (!existsSync(pidFile)) return false;
+    pid = Number(readFileSync(pidFile, 'utf8'));
+    return pid > 1 && running(pid);
+  }, 'sleep did not start');
+  const path = `/v1/sessions/${session.id}`;
+  if (close) assert.equal((await ok('DELETE', path)).state, 'closed');
+  else {
+    await ok('POST', path + '/interrupt');
+    const end = await ok('GET', path + '/wait?timeout_s=5');
+    assert.equal(end.events.find((e) => e.type === 'turn.completed').data.stop_reason, 'cancelled');
+  }
+  await until(() => !running(pid), 'sleep 1000 survived the stop');
+}
+
+test('stopping a built-in model turn kills the command and its sleep child', (t) => stopsShellGroup(t, false));
+test('closing a built-in model session kills the command and its sleep child', (t) => stopsShellGroup(t, true));
 
 test('a local model asking to run a command waits for the person', async () => {
   script = [toolCall('run_command', { command: 'echo hi-from-test' }), say('Ran it.')];

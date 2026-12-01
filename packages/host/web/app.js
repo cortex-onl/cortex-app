@@ -221,7 +221,7 @@ function permCard(p, withContext) {
     permBody(p),
     h('div', { class: 'acts' },
       can('allow') && h('button', { class: 'btn primary', onclick: (e) => decide(p.id, 'allow', e.currentTarget, isMerge) }, 'Allow'),
-      !isMerge && can('allow_session') && h('button', { class: 'btn', onclick: (e) => decide(p.id, 'allow_session', e.currentTarget) },
+      !(typeof window !== 'undefined' && window.CORTEX_DEMO) && !isMerge && can('allow_session') && h('button', { class: 'btn', onclick: (e) => decide(p.id, 'allow_session', e.currentTarget) },
         persistent ? 'Allow persistently' : 'Allow for this session'),
       can('deny') && h('button', { class: 'btn danger', onclick: (e) => decide(p.id, 'deny', e.currentTarget, isMerge) }, 'Deny')));
 }
@@ -1242,7 +1242,9 @@ function renderMain() {
   else if (r.name === 'plan' && r.id && !demo) renderPlan(r.id);
   else if (r.name === 'hosts' && !demo) renderHosts();
   else if (r.name === 'terminal' && !demo) renderTerminal(r.id);
-  else main.replaceChildren(h('div', { class: 'empty' }, h('h2', null, 'Pick a session, or start one'), h('p', null, 'Agents run on this machine under your own logins. Local models stay on it.')));
+  else main.replaceChildren(h('div', { class: 'empty' }, h('h2', null, 'Pick a session, or start one'), h('p', null, typeof window !== 'undefined' && window.CORTEX_DEMO
+    ? 'This page replays a saved session. No agent is running and nothing is sent.'
+    : 'Vendor programs use their own login on this machine. The built-in loop sends the turn to the model server selected for the session.')));
   renderSide();
 }
 
@@ -1267,7 +1269,7 @@ function askToken(message) {
     try { await acceptPairing(localPairing(input.value.trim())); switchHost(localOrigin); }
     catch (err) { askToken(err.message); }
   } },
-    h('div', { class: 'empty' }, h('h2', null, 'Connect to this host'), h('p', null, message || 'Paste the host token. On the host machine, run `cortex-host url` and open the address it prints, or run `cortex-host token`.')),
+    h('div', { class: 'empty' }, h('h2', null, 'Connect to this host'), h('p', null, message || 'Paste the host token. From a checkout on the host machine, run `node packages/host/src/cli.js url` and open the address it prints. When the package bin is on PATH, that command is `cortex-host url`.')),
     h('label', null, 'Host token', input), h('button', { class: 'btn primary', type: 'submit' }, 'Connect'),
     h('a', { class: 'btn quiet', href: '#/hosts' }, 'Hosts')));
 }

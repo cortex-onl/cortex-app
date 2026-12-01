@@ -36,7 +36,7 @@
       <a class="btn primary" href="/demo/" data-claim="C5">Replay a recorded session</a>
       <a class="btn" href="/llms.txt" data-claim="C18">Guide for agents</a>
     </p>
-    <p class="fine" data-claim="C5">Replay Claude Code changing one file. No agent runs and nothing is sent. If you press Deny the replay stops. That branch is not in the recording.</p>
+    <p class="fine" data-claim="C5">Allow plays the recorded decision. Deny simulates a refusal and stops the playback. Before the recorded edit, the Changes view is reconstructed. After the edit, the saved patch is shown for that session only. No agent runs or receives input from the replay.</p>
   </div>
   <div class="stage">
     <div class="phone live" aria-label="A recorded session you can step through">
@@ -75,7 +75,7 @@
       <tr><th scope="row" data-claim="C6">Preview a requested edit or command in the browser or on iPhone</th><td data-claim="C6"><b class="yes">Works</b></td></tr>
       <tr><th scope="row" data-claim="C7">Review changes since the last git commit and see when the patch is incomplete</th><td data-claim="C7"><b class="yes">Works</b></td></tr>
       <tr><th scope="row" data-claim="C8">Race several agents on one task</th><td data-claim="C8"><b class="yes">Works</b> In <code>edits</code> and <code>full</code>, each racer gets its own worktree when the git repository has a commit, Git identifies its primary checkout, and the host worktree directory is outside every checkout and Git metadata. In <code>ask</code>, racers share the folder and use their usual approval rules.</td></tr>
-      <tr><th scope="row" data-claim="C10">Built-in tool loop for Ollama, LM Studio and OpenAI-compatible model servers</th><td data-claim="C10"><b class="yes">Works</b> Recorded on Ollama</td></tr>
+      <tr><th scope="row" data-claim="C10">Built-in tool loop for Ollama, LM Studio and OpenAI-compatible model servers</th><td data-claim="C10"><b class="yes">Works</b> Needs streaming chat completions with tool definitions and streamed tool calls, plus model discovery for detection. Recorded on Ollama. LM Studio adapter included.</td></tr>
       <tr><th scope="row" data-claim="C11">Claude Code and Codex</th><td data-claim="C11"><b class="yes">Works</b> Recorded turns completed</td></tr>
       <tr><th scope="row" data-claim="C12">OpenCode, Grok Build, Cursor Agent, Gemini CLI</th><td data-claim="C12"><b class="part">Included</b> ACP adapters</td></tr>
       <tr><th scope="row" data-claim="C13">Thirteen more adapters from the public Agent Client Protocol registry</th><td data-claim="C13"><b class="part">Untested</b> Listed when the command passes detection</td></tr>
@@ -83,7 +83,7 @@
       <tr><th scope="row" data-claim="C15">iPhone app</th><td data-claim="C15"><b class="part">Source</b> SwiftUI app and tests included</td></tr>
       <tr><th scope="row" data-claim="C16">Notifications while the native iPhone app sleeps</th><td data-claim="C16"><b class="no">Not yet</b></td></tr>
       <tr><th scope="row" data-claim="C150">Android</th><td data-claim="C150">Installable web app. <span data-claim="C151">Native app source and tests included.</span></td></tr>
-      <tr><th scope="row" data-claim="C17">Public package or desktop app</th><td data-claim="C17"><b class="no">Not yet</b></td></tr>
+      <tr><th scope="row" data-claim="C17">Public package or desktop app</th><td data-claim="C17"><b class="no">Not yet</b> <span data-claim="C160">A single executable and an npm tarball can be built locally. There is no public download.</span></td></tr>
     </tbody>
   </table>
   </div>
@@ -97,7 +97,7 @@
 
 <section id="agents" data-claims="required">
   <h2 data-claim="C14">Built for agents as much as for people</h2>
-  <p class="intro" data-claim="C18">Routes, OpenAPI, the host’s <code>/llms.txt</code> and MCP tools use one operations list. <span data-claim="C14">MCP and <code>cortex-host call</code> expose the request-and-reply operations. Live event feeds use HTTP.</span></p>
+  <p class="intro" data-claim="C18">Routes, OpenAPI, the host’s <code>/llms.txt</code> and MCP tools use one operations list. <span data-claim="C14">From a checkout, <code>node packages/host/src/cli.js mcp</code> and <code>node packages/host/src/cli.js call</code> expose the request-and-reply operations. When the package bin is on PATH, those commands are <code>cortex-host mcp</code> and <code>cortex-host call</code>. Live event feeds use HTTP.</span></p>
   <ol class="loop">
     <li data-claim="C19"><code>agents.list</code> shows CLIs that passed their version check and models the servers listed. A CLI turn can still fail if the agent is signed out or the account cannot run it.</li>
     <li data-claim="C20"><code>sessions.create</code> starts a session in a folder.</li>
@@ -124,16 +124,38 @@ curl -s "http://127.0.0.1:7717/v1/sessions/$ID/wait?timeout_s=120" \
   <h2 data-claim="C26">What it does with your data</h2>
   <ul class="facts">
     <li data-claim="C24">The host listens on 127.0.0.1 unless you start it on another address.</li>
-    <li data-claim="C25">The claim call <code>POST /v1/pair</code> accepts a one-time code in the JSON body. The other <code>/v1</code> calls require a token. The owner token file is mode 0600 and the host stores only SHA-256 hashes of device tokens.</li>
+    <li data-claim="C25">The claim call <code>POST /v1/pair</code> accepts a one-time code in the JSON body. The other <code>/v1</code> calls require a token. An empty or whitespace owner token file is replaced at start, and the warning does not include the new token. The owner token file is mode 0600 and the host stores only SHA-256 hashes of device tokens.</li>
     <li data-claim="C26">The host has no telemetry, analytics or update check. The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected server.</li>
     <li data-claim="C170">When a session approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription.</li>
     <li data-claim="C191">A host contacts another Cortex host only after a person adds it as a peer. Peer calls can send folder paths, prompts and approval notes, and delegated summaries can retain observed prompt and message snippets on the calling host. Plain HTTP does not encrypt that connection.</li>
-    <li data-claim="C27">Agent programs handle their own login. Cortex does not read, store or forward the login or start a sign-in. It starts the program with the host environment, plus any configured overrides. The program may send work to its vendor under your account.</li>
-    <li data-claim="C28">For a model server you add, <code>api_key_env</code> names an environment variable the host reads and sends as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.</li>
+    <li data-claim="C27">Agent programs handle their own login. Cortex does not read, store or forward that login. If an ACP session fails to open, the host may send <code>authenticate</code> with an advertised method whose id contains <code>cached</code>, <code>token</code> or <code>key</code>. Interactive sign-in stays in the agent program. The host starts the program with the host environment, configured overrides and any named session profile, in that order. The program may send work to its vendor under your account.</li>
+    <li data-claim="C28">For a model server you add, <code>api_key_env</code> names an environment variable. If that variable is set and nonempty, the host sends its value as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.</li>
     <li data-claim="C29">By default, sessions are plain text files under <code>~/.cortex/host/sessions</code>. <code>CORTEX_HOST_HOME</code> changes the host folder.</li>
-    <li data-claim="C30">Commands from the built-in model loop run without a sandbox. <span data-claim="C3">They ask in <code>ask</code> and <code>edits</code> unless you allowed that command tool for the session. They go ahead in <code>full</code>.</span></li>
+    <li data-claim="C41">For built-in file tools, the host checks the resolved path at the time of the call and refuses a path that resolves outside the session folder. Directory listing reports a link’s own name and does not follow it.</li>
+    <li data-claim="C30">Commands from the built-in model loop run without a sandbox. <span data-claim="C3">They ask in <code>ask</code> and <code>edits</code> unless you allowed that command tool for the session. They go ahead in <code>full</code>.</span> <span data-claim="C35">On macOS and Linux, stopping a turn or closing a session kills a running built-in command and its process group. A process that leaves the group can keep running.</span></li>
   </ul>
   <p class="fine" data-claim="C31">This site has no analytics and loads resources only from this site. The replay keeps a light or dark choice and a recording marker in your browser. Nothing typed in the replay is sent.</p>
+</section>
+
+<h2 id="host">Also on this host</h2>
+<section data-claims="required">
+  <ul class="facts">
+    <li data-claim="C43">A session can create a Git worktree from HEAD when Git identifies the primary checkout and the destination is outside every checkout and Git metadata.</li>
+    <li data-claim="C200">The host attempts a checkpoint before a turn and after it completes or fails, and can restore checkpointed files.</li>
+    <li data-claim="C44">For an ACP agent with a configured asking mode, the host requests that mode when the agent advertises it. The clients show an approval diff when the agent supplies one.</li>
+    <li data-claim="C45">If an ACP agent finishes an edit or command in <code>ask</code>, or a command in <code>edits</code>, without a usable approval request, the host records <code>permission.skipped</code>. The browser and iPhone show that warning. The host does not stop the agent process.</li>
+    <li data-claim="C210">Named profiles pass configuration folder paths to Claude Code and both Codex transports.</li>
+    <li data-claim="C230">A saved plan can start a step after its prerequisites end their first turns with <code>end_turn</code> or <code>stop_sequence</code>. The browser draws the graph.</li>
+    <li data-claim="C233"><code>sessions.spawn</code> starts a child session at the parent mode or a stricter one, up to three spawn links from the root.</li>
+    <li data-claim="C220">On request, <code>memory.propose</code> can queue Cortex OS proposals from a finished local session. <span data-claim="C221">Nothing is stored as memory until the person reviews it in Cortex OS.</span></li>
+    <li data-claim="C184">The browser and iPhone can keep more than one host and switch among them.</li>
+    <li data-claim="C189">A host can delegate a session to a configured peer. Host-wide approval inboxes stay on the host that owns the session.</li>
+    <li data-claim="C240">After a race, the browser can select bounded worktree changes and the host can build them on a separate branch. Applying that branch waits for approval.</li>
+    <li data-claim="C250">The clients can commit named files, push one fixed branch ref, and open a pull request after the published head matches.</li>
+    <li data-claim="C192">The browser and iPhone can open a terminal on the host. The browser draws a VT100 subset. Closing the terminal ends its managed PTY process group. A job that creates its own session can outlive that close.</li>
+    <li data-claim="C24">The host listens on 127.0.0.1 unless you set <code>--listen</code>. <code>docs/REACH.md</code> is the guide for a Tailscale or WireGuard address you already run. The host speaks plain HTTP. Do not bind a public address or forward a router port.</li>
+    <li data-claim="C181">Pair a phone from Devices, or with the CLI. Each invitation expires and works once. The default scopes are read and approve.</li>
+  </ul>
 </section>
 
 <section class="close" data-claims="required">

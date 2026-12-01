@@ -8,6 +8,12 @@
   },
   "description": "Run coding agents on one machine and drive them over HTTP. See /llms.txt for the agent guide."
  },
+ "servers": [
+  {
+   "url": "http://127.0.0.1:7717",
+   "description": "Default address for your own host. Use the address where your host is running if it differs."
+  }
+ ],
  "paths": {
   "/v1": {
    "get": {
@@ -511,7 +517,7 @@
    },
    "delete": {
     "operationId": "sessions.close",
-    "summary": "Wait for the agent process to stop, then close the session. The log stays on disk.",
+    "summary": "Wait for the agent process to stop, then close the session. On macOS and Linux, a running built-in model command is stopped with its process group. A process that left the group can keep running. The log stays on disk.",
     "parameters": [
      {
       "name": "id",
@@ -739,6 +745,14 @@
        "type": "integer",
        "default": 1000
       }
+     },
+     {
+      "name": "Last-Event-ID",
+      "in": "header",
+      "description": "With SSE, resume after this stored event sequence. Takes precedence over after.",
+      "schema": {
+       "type": "integer"
+      }
      }
     ],
     "security": [
@@ -749,11 +763,28 @@
     "x-cortex-scope": "read",
     "responses": {
      "200": {
-      "description": "OK",
+      "description": "application/json returns events and next_after. Accept text/event-stream for the live stream. Each stored event has an id: line with its sequence number. SSE frames have an event: line with the event type and a data: line with a JSON event object, followed by a blank line. Live ephemeral events omit id: and have ephemeral: true in data. Lines beginning with a colon are stream comments.",
       "content": {
        "application/json": {
         "schema": {
-         "type": "object"
+         "type": "object",
+         "required": [
+          "events",
+          "next_after"
+         ],
+         "properties": {
+          "events": {
+           "type": "array",
+           "items": {
+            "type": "object"
+           },
+           "description": "Stored events after the requested sequence."
+          },
+          "next_after": {
+           "type": "integer",
+           "description": "Pass this sequence as after on the next JSON request."
+          }
+         }
         }
        }
       }
@@ -1327,7 +1358,7 @@
   "/v1/sessions/{id}/interrupt": {
    "post": {
     "operationId": "sessions.interrupt",
-    "summary": "Stop the turn in progress. Pending approvals for it are cancelled.",
+    "summary": "Stop the turn in progress and cancel its pending approvals. On macOS and Linux, a running built-in model command is killed with its process group. A process that left the group can keep running.",
     "parameters": [
      {
       "name": "id",
@@ -3346,7 +3377,8 @@
       "content": {
        "text/event-stream": {
         "schema": {
-         "type": "object"
+         "type": "string",
+         "description": "Each stored event has an id: line with its sequence number. SSE frames have an event: line with the event type and a data: line with a JSON event object, followed by a blank line. Live ephemeral events omit id: and have ephemeral: true in data. Lines beginning with a colon are stream comments."
         }
        }
       }

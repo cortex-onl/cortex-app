@@ -25,12 +25,15 @@ const SECURITY = {
 
 function loadToken(home) {
   const file = join(home, 'token');
-  if (existsSync(file)) {
+  const replacing = existsSync(file);
+  if (replacing) {
     chmodSync(file, 0o600);
-    return readFileSync(file, 'utf8').trim();
+    const stored = readFileSync(file, 'utf8').trim();
+    if (stored) return stored;
   }
   const token = randomBytes(24).toString('base64url');
   writeFileSync(file, token + '\n', { mode: 0o600 });
+  if (replacing) console.error('cortex-host replaced an empty owner token. Open the host with the new token.');
   return token;
 }
 function loadConfig(home) { try { return JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')); } catch { return {}; } }
@@ -228,7 +231,7 @@ function buildHost({ home, port, listen, allowHosts }, release) {
       const byCode = isPairingClaim(match?.op);
       const header = req.headers.authorization;
       const needsToken = !byCode || header !== undefined;
-      const identity = devices.authenticate((header || '').replace(/^Bearer\s+/i, ''));
+      const identity = devices.authenticate((header || '').replace(/^Bearer(?:\s+|$)/i, ''));
       if (needsToken) requireToken(identity);
       if (!match) {
         if (pathOk) throw new ApiError(405, 'method_not_allowed', `${req.method} is not available at ${pathname}.`, 'Read /llms.txt for the method each operation uses.');

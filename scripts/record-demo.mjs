@@ -2,8 +2,9 @@
 //   CORTEX_HOST_URL=http://127.0.0.1:7717 CORTEX_HOST_TOKEN=... node scripts/record-demo.mjs <edit-session-id> <race-id>
 // Every value is what the host answered, with three exceptions: the token is not saved, the
 // machine's own name is replaced with "your-machine", and a title an older host cut mid-word is
-// cut the way the host cuts the same prompt today. If you press Deny the replay stops.
-// That branch is not in the recording. The replay supplies the on-screen refusal.
+// cut the way the host cuts the same prompt today. Allow plays the recorded decision.
+// Deny is simulated and stops the playback. The Changes view before the edit is reconstructed.
+// The saved patch belongs to the edit session only.
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { brief } from '../packages/host/src/hub.js';

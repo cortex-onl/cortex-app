@@ -7,10 +7,10 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 ## Connect
 
 - Base URL: `http://127.0.0.1:7717` (the person may give you another).
-- Send `Authorization: Bearer <token>` for `/v1` calls. For `devices.claim`, omit that header and send the pairing code in a JSON body. The owner token, printed by `cortex-host token`, grants every scope. Device tokens grant the scopes returned at claim.
+- Send the token in the `Authorization` header for `/v1` calls. The `Bearer ` prefix is accepted. A header that is only `Bearer` is empty and is refused. For `devices.claim`, omit that header and send the pairing code in a JSON body. The owner token, printed by `node packages/host/src/cli.js token` from a checkout, grants every scope. Device tokens grant the scopes returned at claim. An empty or whitespace owner token file is replaced at start. The warning does not include the new token.
 - Device pairing defaults to read and approve. Request git explicitly for Git writes and terminal explicitly for interactive shells and their live output.
 - Refusals produced by this host are JSON with error.code, error.message and error.fix. A field error can also name the field. A relayed peer response can be non-JSON. JSON request bodies over 2 MB get a 413 refusal.
-- On the host machine use `cortex-host call <operation> --field value` or MCP via `cortex-host mcp` for request-and-reply operations. Live event feeds are HTTP only.
+- From a checkout on the host machine, use `node packages/host/src/cli.js call <operation> --field value` or `node packages/host/src/cli.js mcp` for request-and-reply operations. When the package bin is on PATH, those commands are `cortex-host call` and `cortex-host mcp`. Live event feeds are HTTP only.
 
 ## The loop
 
@@ -28,6 +28,18 @@ This guide, the HTTP routes and OpenAPI use the same operations list.
 - Use an agent the person named. If they named none, list the available ones and ask.
 - Do not point a session at a folder the person did not mention.
 - Tell the person which model server or vendor CLI you will use. Check the configured model server address before treating it as local.
+
+## Reach a host on a private network
+
+The host listens on 127.0.0.1 unless `--listen` names another address. Bind it to an address on a Tailscale or WireGuard network you already run, and allow the Host name the phone will send. `ADDR` is that address. `NAME` is the same address, or a different name such as a MagicDNS name.
+
+```sh
+node packages/host/src/cli.js serve --listen ADDR --port 7717 --allow-host NAME
+CORTEX_HOST_URL=http://ADDR:7717 node packages/host/src/cli.js url
+CORTEX_HOST_URL=http://ADDR:7717 node packages/host/src/cli.js pair --scopes read,approve --name "Phone"
+```
+
+`url` prints the owner-token address. `pair` prints the one-time phone link, the browser link and a QR for the phone link. `CORTEX_HOST_URL` wins over `CORTEX_HOST_PORT` for those client commands. `serve` uses `--port` or `CORTEX_HOST_PORT`, otherwise 7717. The host speaks plain HTTP. Do not pass a public address, `0.0.0.0`, or a router port forward. See docs/REACH.md.
 
 ## Operations
 
@@ -190,13 +202,13 @@ Required scope: `control`.
 
 ### sessions.interrupt
 
-`POST /v1/sessions/{id}/interrupt` Stop the turn in progress. Pending approvals for it are cancelled.
+`POST /v1/sessions/{id}/interrupt` Stop the turn in progress and cancel its pending approvals. On macOS and Linux, a running built-in model command is killed with its process group. A process that left the group can keep running.
 Required scope: `control`.
 - `id` (string, required, in the path): The session id.
 
 ### sessions.close
 
-`DELETE /v1/sessions/{id}` Wait for the agent process to stop, then close the session. The log stays on disk.
+`DELETE /v1/sessions/{id}` Wait for the agent process to stop, then close the session. On macOS and Linux, a running built-in model command is stopped with its process group. A process that left the group can keep running. The log stays on disk.
 Required scope: `control`.
 - `id` (string, required, in the path): The session id.
 - `worktree` (string, optional, one of keep | remove, default keep): Keep the session worktree, or remove it when unused, unlocked and on a branch.
@@ -470,4 +482,8 @@ Peer operations contact other Cortex hosts only after a person adds a peer. The 
 
 When a session approval is requested, the host attempts to send an encrypted message containing only the message type, session ID and approval ID to the push service for each active Web Push subscription.
 
-Agent programs handle their own login. Cortex does not read, store or forward the login or start a sign-in. It starts the program with the host environment, configured overrides and any named session profile, in that order. The profile contains configuration folder paths. The program may send work to its vendor under your account. For a model server you add, `api_key_env` names an environment variable the host reads and sends as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.
+Agent programs handle their own login. Cortex does not read, store or forward that login. If an ACP session fails to open, the host may send `authenticate` with an advertised method whose id contains `cached`, `token` or `key`. That request carries the method id. Interactive sign-in stays in the agent program. The host starts the program with the host environment, configured overrides and any named session profile, in that order. The profile contains configuration folder paths. The program may send work to its vendor under your account.
+
+For a model server you add, `api_key_env` names an environment variable. If that variable is set and nonempty, the host sends its value as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.
+
+For built-in file tools, the host checks the resolved path at the time of the call and refuses a path that resolves outside the session folder. Directory listing reports a link’s own name and does not follow it. The shell has no sandbox. On macOS and Linux, stopping a turn or closing a session kills a running built-in command’s process group. A process that leaves the group can keep running.
