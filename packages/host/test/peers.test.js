@@ -14,7 +14,7 @@ import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
 import { callOp } from '../src/client.js';
 import { serveMcp } from '../src/mcp.js';
 import { OPS } from '../src/ops.js';
-import { Peers } from '../src/peers.js';
+import { DEFAULT_DEADLINE, GIT_COMMAND_TIMEOUT, LAUNCH_STOP_TIMEOUT, Peers } from '../src/peers.js';
 import { createHost } from '../src/server.js';
 
 process.env.CORTEX_HOST_MOCK = '1';
@@ -293,6 +293,50 @@ test('forwarded Git status and checkpoint purge can finish after four seconds', 
       assert.deepEqual(body, expected);
     });
   }
+});
+
+test('forwarding deadlines cover the bounded work of race, decide, and plan cancel', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'cortex-deadlines-'));
+  chmodSync(root, 0o700);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const peers = new Peers(root, OPS);
+  // Stage sums are the longest serial Git runs. Timeouts and slack come from the host constants.
+  const cases = [
+    ['races.create', 4 + 2 * (8 + 6) + 7 + 1 + 3],
+    ['races.compare', 6 + 2 * 7 + 1 + 1 + 2 * 6],
+    ['races.merge', 16 + 6 + 2 * 7 + 1 + 1 + 2 * 6 + 1 + 8 + 6 + 1 + 2 + 1 + 1 + 1 + 1 + 7],
+    ['races.apply', 11 + 5 + 1 + 4 + 3 + 1],
+    ['permissions.decide', 5 + 4 + 4 + 3 + 1 + 2 + 1 + 1 + 4 + 1],
+    ['plans.cancel', 8 + 6 + 2, LAUNCH_STOP_TIMEOUT],
+  ];
+  for (const [op, stages, extra = 0] of cases) {
+    const minimum = stages * GIT_COMMAND_TIMEOUT + DEFAULT_DEADLINE + extra;
+    const actual = peers.operationDeadline(op, {});
+    assert.ok(actual >= minimum, `${op} deadline ${actual} is below ${minimum}`);
+  }
+  assert.equal(peers.operationDeadline('races.list', {}), DEFAULT_DEADLINE);
+});
+
+test('a forwarded plan cancel can finish after four seconds', { timeout: 15_000 }, async (t) => {
+  const { root } = workspace(t);
+  const a = await start(t, join(root, 'a'));
+  const cancelled = { id: 'plan_fixture', status: 'cancelled' };
+  const peer = await listen(t, createServer((req, res) => {
+    if (req.url === '/openapi.json') return res.end(JSON.stringify({ paths: {
+      '/v1/plans/{id}/cancel': { post: { operationId: 'plans.cancel', 'x-cortex-scope': 'control' } },
+    } }));
+    const timer = setTimeout(() => {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(cancelled));
+    }, 4000);
+    res.once('close', () => clearTimeout(timer));
+  }));
+  await a.ok('PUT', '/v1/peers/b', { url: peer, token: 'x'.repeat(43) });
+  const started = performance.now();
+  const res = await a.request('POST', '/v1/peers/b/call', { op: 'plans.cancel', input: { id: 'plan_fixture' } });
+  const body = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(body));
+  assert.deepEqual(body, cancelled);
+  assert.ok(performance.now() - started >= 4000);
 });
 
 test('forwarded deadlines distinguish an unfinished read from an uncertain write', { timeout: 12_000 }, async (t) => {

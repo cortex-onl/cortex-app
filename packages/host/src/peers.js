@@ -42,8 +42,10 @@ const blockedPath = /^\/v1\/(peers|devices|terminals|pair|events)(\/|$)/;
 const methods = ['get', 'post', 'put', 'patch', 'delete'];
 const MAX_REPLY_BYTES = 2_000_000;
 const MAX_CALLS_PER_PEER = 8;
-const DEFAULT_DEADLINE = 3000;
-const GIT_COMMAND_TIMEOUT = 15_000;
+export const DEFAULT_DEADLINE = 3000;
+export const GIT_COMMAND_TIMEOUT = 15_000;
+// stopChild waits this long for a launching session's process group (agents/proc.js).
+export const LAUNCH_STOP_TIMEOUT = 5_000;
 const SESSION_WORK_DEADLINE = 180_000;
 const GIT_WRITE_DEADLINES = new Map([
   ['git.commit', 90_000], ['git.push', 100_000], ['git.pr', 130_000],
@@ -64,11 +66,19 @@ const OPERATION_DEADLINES = new Map([
   // The working-tree path has six preparation/diff stages and up to 40 serial new-file diffs.
   ['sessions.changes', gitDeadline(6 + NEW_FILE_LIMIT)],
   ['sessions.purge_checkpoints', SESSION_WORK_DEADLINE],
-  // Race approval revalidates the checkout, runs the merge and inspects the result.
-  ['permissions.decide', gitDeadline(24)],
+  // Race allow: race repo, checkout, repository, dirty check, tip, ignored paths, merge, rev-parse, checkout, show.
+  ['permissions.decide', gitDeadline(5 + 4 + 4 + 3 + 1 + 2 + 1 + 1 + 4 + 1)],
   ['permissions.list', SESSION_WORK_DEADLINE], ['races.get', SESSION_WORK_DEADLINE],
-  ['races.create', SESSION_WORK_DEADLINE], ['races.compare', SESSION_WORK_DEADLINE],
-  ['races.merge', SESSION_WORK_DEADLINE], ['races.apply', gitDeadline(13)],
+  // Two racers: inspect, both prepares and creates, then the second racer's removal, branch delete, and recovery.
+  ['races.create', gitDeadline(4 + 2 * (8 + 6) + 7 + 1 + 3)],
+  // Compare without stored identity or base: source setup, both racers, reflog batch, cat-file, both snapshots.
+  ['races.compare', gitDeadline(6 + 2 * 7 + 1 + 1 + 2 * 6)],
+  // Build recovery, then that compare walk, an existing-branch rebuild, and removal of the merge worktree.
+  ['races.merge', gitDeadline(16 + 6 + 2 * 7 + 1 + 1 + 2 * 6 + 1 + 8 + 6 + 1 + 2 + 1 + 1 + 1 + 1 + 7)],
+  // Apply aborts an in-progress merge, then rechecks the repo, tip, checkout, dirtiness, and diff.
+  ['races.apply', gitDeadline(11 + 5 + 1 + 4 + 3 + 1)],
+  // Cancel waits out a launching worktree's prepare, create, stop, and kept branch.
+  ['plans.cancel', gitDeadline(8 + 6 + 2) + LAUNCH_STOP_TIMEOUT],
   // A push test may be queued behind 128 other sends. The owner can test 64
   // subscriptions, with at most four sends in flight and 375 ms of removal retry delays.
   ['push.test', (128 + 64) / 4 * (10_000 + 375) + DEFAULT_DEADLINE],
