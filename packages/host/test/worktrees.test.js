@@ -8,12 +8,13 @@ import { execFileSync, spawn } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
+import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 import { acpAdapter } from '../src/agents/acp.js';
 import { codex } from '../src/agents/codex.js';
 import { localAdapter } from '../src/agents/local.js';
-import { procHooks, stopChild } from '../src/agents/proc.js';
+import { procHooks } from '../src/agents/proc.js';
 import { Hub } from '../src/hub.js';
 import { Store } from '../src/store.js';
 import { bindOps } from '../src/ops.js';
@@ -470,33 +471,95 @@ test('local commands drain stdout after the process exit event', async () => {
   assert.equal(await result, 'late output');
 });
 
-test('a completed local command is not labelled timed out while a worker holds its pipe', async () => {
-  const { repo, hub } = setup();
+test('a completed local command is not labelled timed out while a worker holds its pipe', { timeout: 20000 }, async (t) => {
+  const { repo, hub, root } = setup();
+  const release = join(root, 'release');
   const run = localAdapter({ id: 'local-test' }).create({ cwd: repo, id: 'local-test' }, { store: hub.store });
-  // The command exits at once; its worker holds the output pipe past the time limit. The limit leaves a
-  // loaded machine time to start Node, and the worker holds the pipe for twice that.
-  const script = `const {spawn}=require('node:child_process'); console.log('done'); const worker=spawn(process.execPath,['-e','setTimeout(()=>{},4000)'],{stdio:['ignore',1,2]}); worker.unref();`;
-  assert.equal(await run.exec(process.execPath, ['-e', script], 2000), 'done');
+  const worker = `
+    const { existsSync } = require('node:fs');
+    const end = Date.now() + 20000;
+    setInterval(() => { if (existsSync(process.argv[1]) || Date.now() >= end) process.exit(); }, 20);
+  `;
+  const script = `
+    const { spawn } = require('node:child_process');
+    console.log('done');
+    spawn(process.execPath, ['-e', ${JSON.stringify(worker)}, process.argv[1]], { stdio: ['ignore', 1, 2] }).unref();
+  `;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const result = run.exec(process.execPath, ['-e', script, release], 2000);
+  const leader = run.child;
+  const signal = AbortSignal.timeout(15000);
+  try {
+    // Leave 500 ms of virtual execution time. The exit event then starts a fresh 1 s drain.
+    t.mock.timers.tick(1500);
+    await Promise.all([once(leader, 'exit', { signal }), once(leader.stdout, 'data', { signal })]);
+    assert.equal(leader.stdout.destroyed, false, 'The worker still holds the command pipe');
+    t.mock.timers.tick(500);
+    t.mock.timers.tick(500);
+    assert.equal(await result, 'done');
+  } finally {
+    writeFileSync(release, '');
+  }
 });
 
-test('adapter shutdown waits for its process group before close completes', async () => {
-  if (process.platform === 'win32') return;
-  const child = spawn(process.execPath, ['-e', `
+test('adapter shutdown waits for its process group before close completes', { skip: process.platform === 'win32', timeout: 50000 }, async (t) => {
+  const { repo, hub, root } = setup();
+  const release = join(root, 'release');
+  const reaped = join(root, 'reaped');
+  const worker = `
+    const { existsSync } = require('node:fs');
+    const keepAlive = setInterval(() => {}, 1000);
+    process.once('SIGTERM', () => {
+      console.log('signal received');
+      const end = Date.now() + 45000;
+      setInterval(() => {
+        if (existsSync(process.argv[1]) || Date.now() >= end) process.exit(0);
+      }, 20);
+      clearInterval(keepAlive);
+    });
+    console.log(process.pid);
+  `;
+  const script = `
     const { spawn } = require('node:child_process');
-    const worker = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' });
-    console.log(worker.pid);
-    setInterval(()=>{},1000);
-  `], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
-  child.cortexProcessGroup = true;
-  const [line] = await once(child.stdout, 'data');
-  const worker = Number(String(line).trim());
-  await stopChild(child);
-  // The worker has been signalled and has exited, but on macOS it can stay a zombie (which still answers
-  // signal 0) until launchd reaps it, so allow a moment for that. A worker that was never stopped keeps
-  // running and fails here. EPERM can only mean its number now belongs to another account's process.
-  const gone = () => { try { process.kill(worker, 0); return false; } catch (error) { return ['ESRCH', 'EPERM'].includes(error.code); } };
-  for (const end = Date.now() + 2000; !gone() && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.ok(gone(), 'the worker in the process group was stopped');
+    const { writeFileSync } = require('node:fs');
+    process.on('SIGTERM', () => {}); // Stay to reap the worker.
+    const worker = spawn(process.execPath, ['-e', ${JSON.stringify(worker)}, process.argv[1]], { stdio: ['ignore', 1, 2] });
+    worker.once('exit', (code) => {
+      if (code === 0) writeFileSync(process.argv[2], 'worker exited');
+      process.exit(code ?? 1);
+    });
+  `;
+  const run = localAdapter({ id: 'local-test' }).create({ cwd: repo, id: 'local-test' }, { store: hub.store });
+  // Keep real scheduling time for readiness and the worker's exit. Freeze escalation
+  // while the fixture holds the worker alive so a slow test cannot force-kill it.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const result = run.exec(process.execPath, ['-e', script, release, reaped], 20000);
+  const child = run.child;
+  const lines = createInterface({ input: child.stdout });
+  const nextLine = async () => (await once(lines, 'line', { signal: AbortSignal.timeout(15000) }))[0];
+  try {
+    const pid = Number(await nextLine());
+    assert.ok(Number.isInteger(pid) && pid > 0);
+    const signalled = nextLine();
+    const closed = run.close().then(() => {
+      assert.ok(existsSync(reaped), 'Adapter close completed before the worker exited');
+    });
+    assert.equal(await Promise.race([signalled, closed]), 'signal received');
+    assert.equal(existsSync(reaped), false);
+    writeFileSync(release, '');
+    await closed;
+    // The leader reaped this PID before it exited. A reused PID may belong to another account.
+    assert.throws(() => process.kill(pid, 0), (error) => ['ESRCH', 'EPERM'].includes(error.code));
+  } finally {
+    writeFileSync(release, '');
+    if (child.exitCode === null && child.signalCode === null) {
+      try { process.kill(-child.pid, 'SIGTERM'); }
+      catch (error) { if (error.code !== 'ESRCH') throw error; }
+      await once(child, 'exit', { signal: AbortSignal.timeout(15000) });
+    }
+    lines.close();
+    await result;
+  }
 });
 
 test('a host hangup shuts down its detached agent', { skip: process.platform === 'win32', timeout: 20000 }, async (t) => {

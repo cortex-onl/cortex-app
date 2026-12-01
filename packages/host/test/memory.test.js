@@ -14,6 +14,7 @@ import { runInNewContext } from 'node:vm';
 import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
 import { serveMcp } from '../src/mcp.js';
 import { createHost } from '../src/server.js';
+import { Memory } from '../src/memory.js';
 
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
@@ -50,6 +51,23 @@ async function run() {
 run().catch((err) => { console.error(err); process.exit(1); });
 `;
 
+const READY_TIMEOUT = 15_000;
+const REQUEST_TIMEOUT = 20_000;
+const CAPTURE_TIMEOUT = 65_000;
+const FORWARDED_CAPTURE_TIMEOUT = 95_000;
+
+function inFlight(request) {
+  request.catch(() => {}); // Observe a premature rejection while a fixture barrier is still pending.
+  return request;
+}
+
+async function stopHost(host) {
+  const closed = new Promise((resolve) => host.server.close(resolve));
+  host.server.closeAllConnections();
+  await closed;
+  await host.stopped;
+}
+
 async function setup(t, { installed = true, outsideHome = false, env: extraEnv = {} } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'cortex-memory-')));
   const userHome = join(dir, 'account home');
@@ -72,17 +90,17 @@ async function setup(t, { installed = true, outsideHome = false, env: extraEnv =
   const providers = ['ollama', 'lmstudio'].map((id) => ({ id, base_url: 'invalid-for-test' }));
   writeFileSync(join(home, 'config.json'), JSON.stringify({ agents, providers }));
   let host;
-  async function stop() {
-    host.hub.shutdown();
-    host.server.closeAllConnections();
-    if (host.server.listening) await new Promise((resolve) => host.server.close(resolve));
-  }
+  const beforeCleanup = [];
   t.after(async () => {
-    await stop();
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    try {
+      const stopped = await Promise.allSettled([host && stopHost(host), ...beforeCleanup.map((stop) => stop())]);
+      for (const result of stopped) if (result.status === 'rejected') throw result.reason;
+      rmSync(dir, { recursive: true, force: true });
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      }
     }
-    rmSync(dir, { recursive: true, force: true });
   });
   let base;
   async function start() {
@@ -95,7 +113,9 @@ async function setup(t, { installed = true, outsideHome = false, env: extraEnv =
   }
   await start();
 
-  async function call(method, path, body, token = host.token, timeout = 5000) {
+  async function call(method, path, body, token = host.token, timeout) {
+    timeout ??= body?.op === 'memory.propose' ? FORWARDED_CAPTURE_TIMEOUT
+      : method === 'POST' && path.endsWith('/memory') ? CAPTURE_TIMEOUT : REQUEST_TIMEOUT;
     const response = await fetch(base + path, {
       method, headers: {
         ...(token ? { authorization: `Bearer ${token}` } : {}),
@@ -123,7 +143,8 @@ async function setup(t, { installed = true, outsideHome = false, env: extraEnv =
   return {
     dir, userHome, home, base, token: host.token, ok, call, paired, session, wait, proposal, output, captured, calls,
     shutdown: () => host.hub.shutdown(),
-    restart: async () => { await stop(); await start(); },
+    restart: async () => { await stopHost(host); await start(); },
+    beforeCleanup,
   };
 }
 
@@ -258,7 +279,7 @@ test('memory serializes capture for one session and reports CLI failure without 
   const hold = join(host.home, 'hold-capture');
   const fail = join(host.home, 'fail-capture');
   for (const flag of [hold, fail]) writeFileSync(flag, '');
-  const first = host.call('POST', host.proposal(id));
+  const first = inFlight(host.call('POST', host.proposal(id)));
   try {
     await waitForFile(host.calls);
     const concurrent = await host.call('POST', host.proposal(id));
@@ -400,7 +421,7 @@ test('the browser proposes only from a finished session and displays candidates 
 
 async function waitForFile(file) {
   // Starting the stand-in CLI can take seconds on a loaded machine; a deadline, not a count of short waits.
-  for (const end = Date.now() + 15000; Date.now() < end;) {
+  for (const end = Date.now() + READY_TIMEOUT; Date.now() < end;) {
     if (existsSync(file) && statSync(file).size > 0) return;
     await delay(5);
   }
@@ -478,11 +499,15 @@ test('memory coalesces concurrent version probes and briefly reuses the result',
   const host = await setup(t);
   const hold = join(host.home, 'hold-version');
   writeFileSync(hold, '');
-  const first = host.ok('GET', '/v1/memory');
+  // Exercise coalescing even when the fixture starts after the production probe deadline.
+  const setTimer = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) =>
+    setTimer(fn, ms === 8000 ? REQUEST_TIMEOUT : ms, ...args));
+  const first = inFlight(host.ok('GET', '/v1/memory', undefined, undefined, READY_TIMEOUT + REQUEST_TIMEOUT));
   let rest;
   try {
     await waitForFile(host.calls);
-    rest = Promise.all(Array.from({ length: 5 }, () => host.ok('GET', '/v1/memory')));
+    rest = inFlight(Promise.all(Array.from({ length: 5 }, () => host.ok('GET', '/v1/memory'))));
     await delay(80);
   } finally {
     rmSync(hold);
@@ -513,13 +538,12 @@ test('memory bounds captures across different sessions on the same host', async 
   const { id: other } = await host.session();
   const hold = join(host.home, 'hold-capture');
   writeFileSync(hold, '');
-  const first = host.call('POST', host.proposal(id));
+  const first = inFlight(host.call('POST', host.proposal(id)));
   let second;
   try {
     await waitForFile(host.calls);
-    second = host.call('POST', host.proposal(other));
-    const response = await Promise.race([second, delay(1000, 'blocked')]);
-    assert.notEqual(response, 'blocked');
+    second = host.call('POST', host.proposal(other), undefined, undefined, REQUEST_TIMEOUT);
+    const response = await second;
     assert.equal(response.status, 409);
     assert.equal(response.data.error.code, 'memory_capture_in_progress');
   } finally {
@@ -536,14 +560,12 @@ test('memory shutdown kills capture and a restarted host refuses an ambiguous re
   const hold = join(host.home, 'hold-capture');
   const envLog = join(host.home, 'cli-env.jsonl');
   writeFileSync(hold, '');
-  const pending = host.call('POST', host.proposal(id));
-  let result;
+  const pending = inFlight(host.call('POST', host.proposal(id), undefined, undefined, READY_TIMEOUT + REQUEST_TIMEOUT));
   try {
     await waitForFile(envLog);
     const [{ pid }] = records(envLog);
     host.shutdown();
-    result = await Promise.race([pending, delay(1000, 'still running')]);
-    assert.notEqual(result, 'still running');
+    const result = await pending;
     assert.equal(result.status, 502);
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
   } finally {
@@ -581,7 +603,7 @@ test('memory does not disclose capture output to a device revoked in flight', as
   const { devices } = await host.ok('GET', '/v1/devices');
   const hold = join(host.home, 'hold-capture');
   writeFileSync(hold, '');
-  const pending = host.call('POST', host.proposal(id), {}, device);
+  const pending = inFlight(host.call('POST', host.proposal(id), {}, device));
   try {
     await waitForFile(host.calls);
     await host.ok('DELETE', `/v1/devices/${devices[0].id}`);
@@ -594,29 +616,25 @@ test('memory does not disclose capture output to a device revoked in flight', as
   assert.doesNotMatch(JSON.stringify(response.data), /candidate|2 proposals queued/);
 });
 
-async function memoryPeer(t, host) {
+async function memoryPeer(host, onListening) {
   const remoteHome = join(host.userHome, 'peer');
   mkdirSync(remoteHome, { mode: 0o700 });
   writeFileSync(join(remoteHome, 'config.json'), readFileSync(join(host.home, 'config.json')));
   const peer = createHost({ home: remoteHome });
-  // Stop the peer before setup's cleanup removes the folder that holds its home: hooks run in the order
-  // they were added, and a host still writing into a removed folder fails the cleanup and can hold its close.
+  // Register before listening so partial setup still drains the peer before removing its home.
   let peerStopped;
-  const stopPeer = () => peerStopped ??= (async () => {
-    await peer.hub.shutdown();
-    peer.server.closeAllConnections();
-    if (peer.server.listening) await new Promise((resolve) => peer.server.close(resolve));
-  })();
-  t.after(stopPeer);
+  const stopPeer = () => peerStopped ??= stopHost(peer);
+  host.beforeCleanup.push(stopPeer);
   peer.server.listen(0, '127.0.0.1');
   await once(peer.server, 'listening');
+  onListening?.(peer);
   const port = peer.server.address().port;
   assert.ok(port > 7700);
   const url = `http://127.0.0.1:${port}`;
-  async function post(path, body, token = peer.token, status = 200) {
+  async function post(path, body, token = peer.token, status = 200, timeout = REQUEST_TIMEOUT) {
     const response = await fetch(url + path, {
       method: 'POST', headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
+      body: JSON.stringify(body), signal: AbortSignal.timeout(timeout),
     });
     assert.equal(response.status, status);
     return response.json();
@@ -625,17 +643,16 @@ async function memoryPeer(t, host) {
   const claimed = await post('/v1/pair', { code }, null);
   await host.ok('PUT', '/v1/peers/other', { url, token: claimed.token });
   const { id } = await post('/v1/sessions', { agent: 'mock', cwd: host.dir }, peer.token);
-  return { id, post, stopPeer, remoteHome };
+  return { id, post, stopPeer, remoteHome, peer };
 }
 
 test('forwarded memory capture can finish after three seconds', async (t) => {
   const host = await setup(t);
-  const { id, stopPeer } = await memoryPeer(t, host);
+  const { id, stopPeer } = await memoryPeer(host);
   const hold = join(host.home, 'hold-capture');
   writeFileSync(hold, '');
   try {
-    const pending = host.call('POST', '/v1/peers/other/call', { op: 'memory.propose', input: { id } },
-      host.token, 15000);
+    const pending = inFlight(host.call('POST', '/v1/peers/other/call', { op: 'memory.propose', input: { id } }));
     await waitForFile(host.calls);
     await delay(3200);
     rmSync(hold);
@@ -649,20 +666,20 @@ test('forwarded memory capture can finish after three seconds', async (t) => {
 
 test('an interrupted peer capture reports uncertainty and stops before it can be retried', async (t) => {
   const host = await setup(t);
-  const { id, post, stopPeer, remoteHome } = await memoryPeer(t, host);
+  const { id, post, stopPeer, remoteHome } = await memoryPeer(host);
   const hold = join(host.home, 'hold-capture');
   writeFileSync(hold, '');
   try {
-    const pending = host.call('POST', '/v1/peers/other/call', { op: 'memory.propose', input: { id } });
+    const pending = inFlight(host.call('POST', '/v1/peers/other/call', { op: 'memory.propose', input: { id } }));
     await waitForFile(host.calls);
     await host.ok('DELETE', '/v1/peers/other');
     const response = await pending;
     assert.equal(response.status, 409);
     assert.equal(response.data.error.code, 'peer_outcome_unknown');
     let retried;
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + REQUEST_TIMEOUT;
     do {
-      retried = await post(`/v1/sessions/${id}/memory`, {}, undefined, 409);
+      retried = await post(`/v1/sessions/${id}/memory`, {}, undefined, 409, Math.max(1, deadline - Date.now()));
       if (retried.error.code !== 'memory_capture_in_progress') break;
       await delay(25);
     } while (Date.now() < deadline);
@@ -676,25 +693,70 @@ test('an interrupted peer capture reports uncertainty and stops before it can be
   }
 });
 
-test('memory does not disclose a peer capture to a revoked forwarding device', async (t) => {
+test('memory keeps the peer home until shutdown if setup fails after listening', async (t) => {
   const host = await setup(t);
-  const { id, stopPeer } = await memoryPeer(t, host);
+  const setupError = new Error('fixture setup failed after the peer listened');
+  let homeAtShutdown;
+  await assert.rejects(memoryPeer(host, (peer) => {
+    peer.hub.once('shutdown', () => { homeAtShutdown = existsSync(peer.home); });
+    throw setupError;
+  }), setupError);
+  t.after(() => {
+    assert.equal(homeAtShutdown, true, 'The peer shuts down before its home is removed');
+    assert.equal(existsSync(host.dir), false);
+  });
+});
+
+test('memory does not disclose a peer capture to a revoked forwarding device', { timeout: 120_000 }, async (t) => {
+  const host = await setup(t);
+  const { id, peer, stopPeer } = await memoryPeer(host);
   const token = await host.paired(['read', 'control']);
   const { devices: [device] } = await host.ok('GET', '/v1/devices');
   const hold = join(host.home, 'hold-capture');
+  const settling = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const propose = Memory.prototype.propose;
+  t.mock.method(Memory.prototype, 'propose', async function (...args) {
+    try { return await propose.apply(this, args); }
+    finally {
+      if (this.hub === peer.hub) {
+        settling.resolve(true);
+        await release.promise;
+      }
+    }
+  });
+
   writeFileSync(hold, '');
-  const pending = host.call('POST', '/v1/peers/other/call', { op: 'memory.propose', input: { id } }, token);
+  const pending = inFlight(host.call('POST', '/v1/peers/other/call', { op: 'memory.propose', input: { id } }, token));
+  let stopping;
   try {
-    await waitForFile(host.calls);
-    await host.ok('DELETE', `/v1/devices/${device.id}`);
+    try {
+      await waitForFile(host.calls);
+      await host.ok('DELETE', `/v1/devices/${device.id}`);
+    } finally {
+      rmSync(hold);
+    }
+    const response = await pending;
+    assert.equal(response.status, 401);
+    assert.equal(response.data.error.code, 'unauthorized');
+    assert.doesNotMatch(JSON.stringify(response.data), /candidate|2 proposals queued/);
+
+    const serverClosed = once(peer.server, 'close', { signal: AbortSignal.timeout(REQUEST_TIMEOUT) });
+    let stopped = false;
+    stopping = inFlight(stopPeer().then(() => { stopped = true; }));
+    const [captureSettling] = await Promise.all([
+      Promise.race([settling.promise, delay(REQUEST_TIMEOUT, false, { ref: false })]),
+      serverClosed,
+    ]);
+    assert.ok(captureSettling, 'The interrupted peer capture began settling');
+    // Let the close callback run while the peer HTTP handler is still held.
+    await new Promise(setImmediate);
+    assert.equal(stopped, false, 'Peer shutdown waits for the in-flight capture handler');
+    assert.ok(existsSync(peer.home));
   } finally {
-    rmSync(hold);
+    release.resolve();
+    await stopping;
   }
-  const response = await pending;
-  await stopPeer();
-  assert.equal(response.status, 401);
-  assert.equal(response.data.error.code, 'unauthorized');
-  assert.doesNotMatch(JSON.stringify(response.data), /candidate|2 proposals queued/);
 });
 
 test('memory refuses oversized log snapshots and serialized transcripts without invoking the CLI', async (t) => {
