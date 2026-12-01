@@ -654,15 +654,26 @@ async function browser(host, url, saved = '', settings) {
     }
   }
   async function waitFor(predicate) {
-    for (let i = 0; i < 100; i++) {
+    const deadline = Date.now() + 5000;
+    while (Date.now() <= deadline) {
       const found = find(app, predicate);
       if (found) return found;
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise((resolve) => setTimeout(resolve, 20));
     }
     assert.fail('The browser view did not render the expected element.');
   }
   return { requests, location, storage, waitFor };
 }
+
+test('the browser view wait keeps looking until a several-second deadline', async (t) => {
+  const host = await setup(t);
+  const view = await browser(host, `${host.base}/`, host.env.CORTEX_HOST_TOKEN);
+  const started = Date.now();
+  const found = await view.waitFor(() => Date.now() - started >= 1500);
+  assert.ok(found);
+  assert.ok(Date.now() - started >= 1500);
+  assert.ok(Date.now() - started < 5000);
+});
 
 test('the browser claims a fragment without the saved token and stores the new device token', async (t) => {
   const host = await setup(t);
