@@ -337,9 +337,28 @@ test('an alternates file that names another repository is refused', async (t) =>
   const result = await changes(realpathSync(repo));
   assert.equal(result.git, false, result.summary);
   assert.match(result.summary, /objects\/info\/alternates/);
+  assert.match(result.summary, /outside the repository/);
   assert.doesNotMatch(result.summary, /not a git repository/);
   assert.equal(result.patch, '');
   assert.equal(JSON.stringify(result).includes('UNIQUE-SECRET-FROM-OTHER-REPO'), false);
+});
+
+test('an alternates line that names a missing directory is refused by name', async (t) => {
+  const root = rootDir(t);
+  const repo = join(root, 'repo');
+  repoWithCommit(repo, 'note.txt', 'before\n');
+  writeFileSync(join(repo, 'note.txt'), 'before\nedited\n');
+  const info = join(repo, '.git', 'objects', 'info');
+  mkdirSync(info, { recursive: true, mode: 0o700 });
+  writeFileSync(join(info, 'alternates'), `${join(root, 'does-not-exist-cortex-alt')}\n`);
+  const result = await changes(realpathSync(repo));
+  assert.equal(result.git, false, result.summary);
+  assert.match(result.summary, /objects\/info\/alternates names an object directory that does not exist/);
+  assert.match(result.summary, /Remove that line, or restore the directory/);
+  assert.doesNotMatch(result.summary, /outside the repository/);
+  assert.doesNotMatch(result.summary, /not a git repository/);
+  assert.equal(result.patch, '');
+  assert.equal(result.files.length, 0);
 });
 
 test('a repository core.worktree outside the verified root is refused', async (t) => {

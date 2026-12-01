@@ -50,6 +50,7 @@ const EFFECTIVE = 'Git reports a different work tree or Git directory than the f
 const CHANGED = 'Git metadata changed while Cortex was reading this repository. Cortex discarded the review. Review the folder again.';
 const LINKED = 'This linked worktree\'s commondir does not match the main repository that lists it under worktrees/. Cortex will not review it. Run git worktree repair in the main repository, or review a folder in the registered checkout.';
 const ALTERNATES = 'This repository\'s objects/info/alternates names an object directory outside the repository. Cortex will not review it. Remove that alternates entry so the repository keeps its objects in its own Git directory.';
+const ALTERNATES_MISSING = 'This repository\'s objects/info/alternates names an object directory that does not exist. Cortex will not review it. Remove that line, or restore the directory, and review the folder again.';
 const OBJECT_LINK = 'This repository\'s object store links to a path outside the repository. Cortex will not review it. Remove the link so every object stays inside the Git directory.';
 const FIFO_GIT = 'This folder\'s .git entry is a fifo, which Cortex does not review. Use a normal Git directory, a separate Git directory, or a registered linked worktree.';
 
@@ -288,7 +289,10 @@ async function collectObjectDirs(objectsReal, commonReal) {
   async function add(dir) {
     let real;
     try { real = await realpath(dir); }
-    catch { return refused(ALTERNATES); }
+    catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return refused(ALTERNATES_MISSING);
+      return refused(ALTERNATES);
+    }
     if (seen.has(real)) return null;
     seen.add(real);
     if (!inside(real, commonReal)) return refused(ALTERNATES);
