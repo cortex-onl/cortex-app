@@ -182,13 +182,16 @@ test('Codex edits records native workspace patches and declines requests beyond 
   const s = await h.session('edits', 'native edit');
   const first = await h.wait(s.id, 'turn_completed');
   assert.equal(first.events.find((e) => e.type === 'permission.auto')?.data.tool, 'apply_patch');
-  const unsafePatches = ['outside', 'symlink', 'missing', 'grant', 'metadata', 'move', 'escalated'];
+  const unsafePatches = ['outside', 'missing', 'grant', 'metadata', 'move', 'escalated'];
   for (const unsafe of unsafePatches) {
     const next = await h.call('POST', `/v1/sessions/${s.id}/turns`, { text: `unsafe ${unsafe}` });
     const end = await h.wait(s.id, 'turn_completed', next.after);
     assert.equal(end.last_message, 'Patch declined');
     assert.ok(!end.events.some((e) => e.type === 'permission.auto'));
   }
+  const linked = await h.call('POST', `/v1/sessions/${s.id}/turns`, { text: 'unsafe symlink' });
+  const stopped = await h.wait(s.id, 'turn_failed', linked.after);
+  assert.match(stopped.session.last_error.message, /hard link or symbolic link/);
   assert.equal(existsSync(join(h.root, 'outside.txt')), false);
   assert.equal(existsSync(join(h.root, 'test.txt')), false);
   assert.deepEqual(decisions(h.trace()), Array.from({ length: unsafePatches.length }, () => ({ decision: 'decline' })));
@@ -391,7 +394,7 @@ test('Codex in-folder patches do not authorize a later outside path or root gran
   await h.decide(first.pending_permissions[0], 'allow');
   assert.equal((await h.wait(s.id, 'turn_completed', first.next_after)).last_message, 'Patch accepted');
 
-  const unsafe = ['outside', 'grant', 'symlink', 'metadata', 'missing', 'move'].map((kind) => 'unsafe ' + kind);
+  const unsafe = ['outside', 'grant', 'metadata', 'missing', 'move'].map((kind) => 'unsafe ' + kind);
   unsafe.push(fixturePatch({ change: { path: join(h.root, 'outside.txt') } }));
   for (const text of unsafe) {
     const next = await nextTurn(h, s, text);
@@ -401,6 +404,9 @@ test('Codex in-folder patches do not authorize a later outside path or root gran
     assert.ok(end.events.some((e) => e.type === 'permission.skipped'));
     assert.ok(!end.events.some((e) => e.type === 'permission.requested' || e.type === 'permission.auto'));
   }
+  const linked = await nextTurn(h, s, 'unsafe symlink');
+  const stopped = await h.wait(s.id, 'turn_failed', linked.after);
+  assert.match(stopped.session.last_error.message, /hard link or symbolic link/);
   assert.equal(existsSync(join(h.root, 'outside.txt')), false);
   assert.equal(readFileSync(h.output, 'utf8'), 'fixture edit\n');
   assert.deepEqual(decisions(h.trace()), [
@@ -653,10 +659,41 @@ test('Codex supervised edits cannot overwrite an outside sentinel through a hard
   assert.match(stopped.events.find((e) => e.type === 'permission.skipped').data.note, /may have written through that link/);
 });
 
+test('Codex stops a file change when a parent inside the session folder is a symbolic link', async (t) => {
+  const h = await setup(t);
+  const real = join(h.project, 'real');
+  mkdirSync(real, { mode: 0o700 });
+  writeFileSync(join(real, 'file.txt'), 'kept\n');
+  symlinkSync(real, join(h.project, 'via'), 'dir');
+  const started = await h.session('ask', fixturePatch({ change: { path: 'via/file.txt' } }));
+  const first = await h.wait(started.id, 'turn_failed');
+  assert.match(first.session.last_error.message, /hard link or symbolic link/);
+  assert.equal(readFileSync(join(real, 'file.txt'), 'utf8'), 'kept\n');
+  assert.ok(!first.events.some((e) => e.type === 'permission.requested' || e.type === 'permission.auto' || e.type === 'tool.completed'));
+  const completed = await h.session('edits', 'fixture completed link');
+  const second = await h.wait(completed.id, 'turn_failed');
+  assert.match(second.session.last_error.message, /hard link or symbolic link/);
+  assert.equal(readFileSync(join(real, 'file.txt'), 'utf8'), 'kept\n');
+  assert.equal(second.events.some((e) => e.type === 'tool.started' || e.type === 'tool.completed'), false);
+});
+
+test('Codex exec fallback stops a file item on a symbolic link inside the session folder', async (t) => {
+  const h = await setup(t, { legacy: true });
+  const real = join(h.project, 'real');
+  mkdirSync(real, { mode: 0o700 });
+  writeFileSync(join(real, 'file.txt'), 'kept\n');
+  symlinkSync(real, join(h.project, 'via'), 'dir');
+  const s = await h.session('edits', 'linked file');
+  const end = await h.wait(s.id, 'turn_failed');
+  assert.match(end.session.last_error.message, /hard link or symbolic link/);
+  assert.equal(readFileSync(join(real, 'file.txt'), 'utf8'), 'kept\n');
+  assert.equal(end.events.some((e) => e.type === 'tool.started' || e.type === 'tool.completed'), false);
+});
+
 test('Codex ask declines a pending patch if its parent becomes a link or a different directory', async (t) => {
   const h = await setup(t);
   const sub = join(h.project, 'sub');
-  for (const substitute of [() => symlinkSync(h.root, sub, 'dir'), () => mkdirSync(sub)]) {
+  for (const [substitute, linked] of [[() => symlinkSync(h.root, sub, 'dir'), true], [() => mkdirSync(sub), false]]) {
     mkdirSync(sub);
     const s = await h.session('ask', fixturePatch({ change: { path: 'sub/fixture.txt' } }));
     const w = await h.wait(s.id, 'permission_requested');
@@ -669,7 +706,11 @@ test('Codex ask declines a pending patch if its parent becomes a link or a diffe
     assert.equal(answer.requested_decision, 'allow');
     assert.equal(answer.decision, 'deny');
     assert.match(answer.note, /patch.*path changed/i);
-    const end = await h.wait(s.id, 'turn_completed', w.next_after);
+    const end = linked
+      ? await h.wait(s.id, 'turn_failed', w.next_after)
+      : await h.wait(s.id, 'turn_completed', w.next_after);
+    if (linked) assert.match(end.session.last_error.message, /hard link or symbolic link/);
+    else assert.equal(end.last_message, 'Patch declined');
     assert.deepEqual(end.pending_permissions, []);
     const { events } = await h.call('GET', `/v1/sessions/${s.id}/events`);
     const resolved = events.filter((e) => e.type === 'permission.resolved');
@@ -677,7 +718,6 @@ test('Codex ask declines a pending patch if its parent becomes a link or a diffe
       id: p.id, tool: 'apply_patch', decision: 'deny', requested_decision: 'allow', note: answer.note,
     }]);
     assert.deepEqual(decisions(h.trace()).at(-1), { decision: 'decline' });
-    assert.equal(end.last_message, 'Patch declined');
     assert.equal(existsSync(join(h.root, 'fixture.txt')), false);
     assert.equal(existsSync(join(sub, 'fixture.txt')), false);
     assert.equal(existsSync(join(sub + '-old', 'fixture.txt')), false);
@@ -747,6 +787,8 @@ test('Codex public mode and decision descriptions reach the host guide, OpenAPI 
   assert.match(mode, /Full keeps Codex's web search and MCP server defaults/);
   assert.match(mode, /device and inode captured at thread start/);
   assert.match(mode, /hard link or symbolic link/);
+  assert.match(mode, /file change reported by Codex in either transport/);
+  assert.match(mode, /any path component inside the session folder/);
   assert.ok(guide.includes(mode));
   assert.equal(tools.find((x) => x.name === 'cortex_sessions_create').inputSchema.properties.mode.description, mode);
   const decision = spec.paths['/v1/permissions/{id}'].post.requestBody.content['application/json'].schema.properties.decision.description;
@@ -1016,4 +1058,6 @@ test('the iPhone mode help says what the browser says about each mode', () => {
   assert.match(ask, /one-time approval and rechecks their paths on Allow/);
   assert.match(ask, /ask Codex to turn web search off and to start no MCP servers/);
   assert.match(ask, /stops the turn when it sees a web search or MCP tool item/);
+  assert.match(ask, /file change reported by Codex in either transport/);
+  assert.match(ask, /any path component inside the session folder/);
 });

@@ -114,18 +114,48 @@ export function isWorkspaceChange(cwd, changes, expectedIdentity) {
   }
 }
 
-/** The leaf of a file change when it is a symbolic link or a hard link. Directories are not hard links. */
+function linkChangeList(changes) {
+  if (!Array.isArray(changes) || changes.length === 0) return null;
+  const list = [];
+  for (const change of changes) {
+    if (typeof change?.path !== 'string' || !change.path) return null;
+    const kind = typeof change.kind === 'string' ? { type: change.kind } : change.kind;
+    if (!kind || !['add', 'delete', 'update'].includes(kind.type)) return null;
+    list.push({ path: change.path, kind });
+  }
+  return list;
+}
+
+// Walk from the verified folder root. lstat of the full path would follow a link in a parent.
+function linkedRelative(cwd, target) {
+  if (typeof target !== 'string' || !target || target.includes('\0') || target.split(/[\\/]/).includes('..')) return null;
+  const rel = workspaceRelative(cwd, target);
+  if (!rel) return null;
+  const parts = rel.split(sep);
+  let parent = cwd;
+  for (const [index, part] of parts.entries()) {
+    const stat = lstatSync(resolve(parent, part), { bigint: true, throwIfNoEntry: false });
+    if (!stat) return null;
+    if (stat.isSymbolicLink()) return rel;
+    const last = index === parts.length - 1;
+    if (last) return stat.isFile() && stat.nlink > 1n ? rel : null;
+    if (!stat.isDirectory()) return null;
+    parent = resolve(parent, part);
+  }
+  return null;
+}
+
+/** A reported path when any in-folder component is a symbolic link, or the leaf file is a hard link. */
 export function linkedFileTarget(cwd, changes) {
-  if (!validChanges(changes)) return null;
+  const list = linkChangeList(changes);
+  if (!list) return null;
   try {
     if (realpathSync(cwd) !== cwd) return null;
-    for (const { path, kind } of changes) {
+    for (const { path, kind } of list) {
       const targets = kind.move_path == null ? [path] : [path, kind.move_path];
       for (const target of targets) {
-        const rel = workspaceRelative(cwd, target);
-        if (!rel) continue;
-        const stat = lstatSync(resolve(cwd, rel), { bigint: true, throwIfNoEntry: false });
-        if (stat?.isSymbolicLink() || (stat?.isFile() && stat.nlink > 1n)) return rel;
+        const rel = linkedRelative(cwd, target);
+        if (rel) return rel;
       }
     }
   } catch { /* A missing path is not a link. */ }

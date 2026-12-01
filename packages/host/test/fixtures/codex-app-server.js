@@ -59,7 +59,13 @@ if (args[0] === '--version') {
   const prompt = Buffer.concat(chunks).toString();
   trace({ exec: args, stdin: prompt });
   assert.ok(args.includes('--json'));
-  if (prompt.includes('web search') || prompt.includes('mcp tool')) {
+  if (prompt.includes('linked file')) {
+    send({ type: 'item.completed', item: {
+      id: 'file', type: 'file_change', status: 'completed',
+      changes: [{ path: 'via/file.txt', kind: 'add', diff: '' }],
+    } });
+    send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
+  } else if (prompt.includes('web search') || prompt.includes('mcp tool')) {
     const mcp = prompt.includes('mcp tool');
     send({ type: 'item.started', item: { id: 'network', type: mcp ? 'mcp_tool_call' : 'web_search', query: 'example', tool: 'example' } });
   } else {
@@ -246,6 +252,12 @@ function serve() {
         else if (input.text === 'edit then command') patch({ then: command });
         else if (input.text === 'native edit then command') patch({ native: true, then: command });
         else if (input.text === 'native edit') patch({ native: true });
+        else if (input.text === 'fixture completed link') {
+          itemEvent('item/completed', { id: 'patch', type: 'fileChange', status: 'completed', changes: [
+            { path: 'via/file.txt', kind: { type: 'add' }, diff: 'x\n' },
+          ] });
+          done('completed', 'Linked item');
+        }
         else if (input.text.startsWith('fixture completed network ')) {
           const type = input.text.slice('fixture completed network '.length);
           itemEvent('item/completed', {
