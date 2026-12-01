@@ -299,6 +299,8 @@ test('Claude and both Codex transports launch with the selected folder and keep 
 });
 
 async function visit(h, hash, fetchProfiles) {
+  const bootRenders = Promise.withResolvers();
+  let renders = 0;
   function element(tag, text = '') {
     const attrs = {};
     return {
@@ -309,7 +311,12 @@ async function visit(h, hash, fetchProfiles) {
       set value(value) { this.selectedValue = value; },
       addEventListener(type, handler) { this.handlers[type] = handler; },
       append(...children) { this.children.push(...children); },
-      replaceChildren(...children) { this.children = children; },
+      replaceChildren(...children) {
+        this.children = children;
+        // Both the initial refresh and the agents response render the main pane.
+        // The event stream and browser navigation are held by this harness.
+        if (tag === 'main' && ++renders === 2) bootRenders.resolve(true);
+      },
       querySelector(selector) { return this.querySelectorAll(selector)[0]; },
       querySelectorAll(selector) {
         if (selector === 'input:checked') return findAll(this, (node) => node.tag === 'input' && node.checked);
@@ -350,7 +357,11 @@ async function visit(h, hash, fetchProfiles) {
     }
     assert.fail('Expected the browser control to appear');
   }
-  return { all, find };
+  async function booted() {
+    const ready = await Promise.race([bootRenders.promise, delay(10000, false, { ref: false })]);
+    assert.ok(ready, 'Both browser boot renders completed');
+  }
+  return { all, find, booted };
 }
 
 const labeled = (label, control) => (node) => node.tag === 'label' && node.children[0]?.text === label
@@ -362,6 +373,7 @@ const submit = { preventDefault() {} };
 test('the browser manages profiles and can select two accounts for the same racer agent', async (t) => {
   const h = await setup(t);
   const page = await visit(h, '#/profiles');
+  await page.booted();
   const agentLabel = await page.find((node) => labeled('Agent', 'select')(node)
     && node.children[1].children.some((option) => option.value === 'mock'));
   agentLabel.children[1].value = 'codex';
@@ -380,28 +392,21 @@ test('the browser manages profiles and can select two accounts for the same race
 
   async function openNew(compare) {
     const view = await visit(h, '#/new');
-    const match = (node) => node.tag === 'input' && node.attrs.name === 'agent' && node.value === 'mock';
-    // The form redraws its agent inputs when the race toggle changes, and redraws whole when the agent list
-    // arrives (app.js, the boot agents request), which on a busy machine can come after the first clicks.
-    // Set the toggle and choose the agent on the current nodes, and again if the profile control has not
-    // appeared, so the test never acts on a node the page dropped.
-    const type = compare ? 'checkbox' : 'radio';
-    const profileControl = labeled(compare ? 'Profile for Mock agent racer 1' : 'Profile', 'select');
-    for (let tries = 0; ; tries++) {
-      assert.ok(tries < 20, 'the profile control appears after choosing the agent');
-      await view.find(match);
-      if (compare) {
-        const toggle = await view.find((node) => node.attrs.name === 'race');
-        if (!toggle.checked) { toggle.checked = true; toggle.handlers.change(changed(toggle)); }
-      }
-      const agent = view.all((node) => match(node) && node.attrs.type === type)[0];
-      if (!agent) { await delay(100); continue; }
-      agent.checked = true;
-      (await view.find((node) => node.className === 'picks')).handlers.change(changed(agent));
-      let shown = false;
-      for (const end = Date.now() + 1000; !shown && Date.now() < end; await delay(10)) shown = view.all(profileControl).length > 0;
-      if (shown) break;
+    await view.booted();
+    await view.find((node) => click('Start')(node) && !node.disabled);
+    if (compare) {
+      const toggle = await view.find((node) => node.attrs.name === 'race');
+      toggle.checked = true;
+      toggle.handlers.change(changed(toggle));
     }
+    // Toggling compare replaces the inputs. Select once on the current form.
+    const agent = await view.find((node) => node.tag === 'input' && node.attrs.name === 'agent'
+      && node.value === 'mock' && node.attrs.type === (compare ? 'checkbox' : 'radio'));
+    const picks = await view.find((node) => node.className === 'picks');
+    agent.checked = true;
+    picks.handlers.change(changed(agent));
+    const profileControl = labeled(compare ? 'Profile for Mock agent racer 1' : 'Profile', 'select');
+    assert.equal(view.all(profileControl).length, 1, 'One agent selection immediately renders its profile control');
     (await view.find((node) => node.attrs.name === 'cwd')).value = h.cwd;
     (await view.find((node) => node.attrs.name === 'prompt')).value = echoEnv;
     return view;
@@ -596,6 +601,7 @@ test('the browser requires explicit default approval after a profile catalog fai
   let rejectCatalog;
   const pending = new Promise((_, reject) => { rejectCatalog = reject; });
   const visitNew = await visit(h, '#/new', () => pending);
+  await visitNew.booted();
   const agent = (node) => node.tag === 'input' && node.attrs.name === 'agent' && node.value === 'mock';
   await visitNew.find(agent);
   const start = await visitNew.find(click('Start'));
