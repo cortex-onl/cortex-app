@@ -98,7 +98,7 @@ try {
         const terminalsStopped = host.terminals.shutdown();
         setTimeout(async () => { await Promise.all([terminalsStopped, gitStopped]); process.exit(0); }, 3000).unref();
       };
-      process.on('SIGINT', stop); process.on('SIGTERM', stop);
+      process.on('SIGINT', stop); process.on('SIGTERM', stop); process.on('SIGHUP', stop);
       break;
     }
     case 'mcp': { const { serveMcp } = await import('./mcp.js'); serveMcp(); break; }

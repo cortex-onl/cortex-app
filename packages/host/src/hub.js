@@ -436,7 +436,7 @@ export class Hub extends EventEmitter {
       throw new ApiError(409, 'worktree_busy', 'A turn or restore is still using the worktree.',
         'Wait for it to finish or interrupt the turn before removing the worktree.', 'worktree');
     }
-    if ([...this.sessions.values()].some((s) => !s._peer_id && s !== session && (s.state !== 'closed' || s._stopPending) && worktrees.inside(path, s.cwd)) ||
+    if ([...this.sessions.values()].some((s) => !s._peer_id && s !== session && (s.state !== 'closed' || this.runs.has(s.id)) && worktrees.inside(path, s.cwd)) ||
         [...this.preparing].some((s) => worktrees.inside(path, s.cwd))) {
       throw new ApiError(409, 'worktree_in_use', 'Another session is using the worktree.',
         'Close the other session or keep the worktree.', 'worktree');
@@ -453,13 +453,14 @@ export class Hub extends EventEmitter {
   #stopSession(session) {
     this.#cancelPermissions(session, 'The session was closed.');
     const run = this.runs.get(session.id);
-    if (run) {
-      this.runs.delete(session.id);
+    if (run && !session._stopping) {
       session._stopPending = true;
-      session._stopping = Promise.resolve().then(() => run.close()).then(
-        () => { session._stopPending = false; delete session._stopping; },
-        (error) => { session._stopPending = false; delete session._stopping; throw error; },
-      );
+      session._stopping = Promise.resolve().then(() => run.close()).then(() => {
+        this.runs.delete(session.id);
+      }).finally(() => {
+        session._stopPending = false;
+        delete session._stopping;
+      });
       session._stopping.catch(() => {});
     }
     if (session.state !== 'closed') this.event(session, 'session.closed', {});
@@ -482,14 +483,14 @@ export class Hub extends EventEmitter {
         this.removing.set(id, saved.path);
         const tree = await worktrees.reattach({ ...saved, ...session.worktree_identity }, this.store.dir, id);
         const plan = await worktrees.planRemoval(tree, force);
-        session.worktree_intent = { action: 'remove', ...plan };
-        this.#saveWorktreeIntent(session, 'worktree_remove_failed');
         this.#stopSession(session);
         try { await session._stopping; }
         catch {
           throw new ApiError(409, 'worktree_remove_failed', 'The agent could not be confirmed stopped.',
             'Keep the worktree until the agent has stopped, then retry.', 'worktree');
         }
+        session.worktree_intent = { action: 'remove', ...plan };
+        this.#saveWorktreeIntent(session, 'worktree_remove_failed');
         branch = await worktrees.remove(plan.tree, force, plan.branch);
         session.worktree_removed = true;
         session.worktree_kept_branch = branch || plan.branch;
@@ -509,7 +510,7 @@ export class Hub extends EventEmitter {
           } catch { /* A keep can still close a session whose repository moved. */ }
         }
       }
-      return { ...this.view(session), agent_stopped: !session._stopPending, ...(branch ? { branch_kept: branch } : {}) };
+      return { ...this.view(session), agent_stopped: !this.runs.has(id), ...(branch ? { branch_kept: branch } : {}) };
     } finally {
       release?.();
       this.removing.delete(id);
@@ -530,8 +531,11 @@ export class Hub extends EventEmitter {
     // Stop Git child processes first, as before, and wait for them with everything else.
     pending.push(this.git.shutdown());
     for (const [id, run] of this.runs) {
-      try { pending.push(run.close()); } catch { /* already gone */ }
-      this.#cancelPermissions(this.must(id), 'The host is shutting down.');
+      const session = this.must(id);
+      if (!session._stopping) {
+        try { pending.push(run.close()); } catch { /* continue stopping the other sessions */ }
+      }
+      this.#cancelPermissions(session, 'The host is shutting down.');
     }
     this.runs.clear();
     Promise.allSettled(pending).then(resolve);

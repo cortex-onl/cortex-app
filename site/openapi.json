@@ -518,7 +518,7 @@
    },
    "delete": {
     "operationId": "sessions.close",
-    "summary": "Wait for the agent process to stop, then close the session. On macOS and Linux, a running built-in model command is stopped with its process group. A process that left the group can keep running. The log stays on disk.",
+    "summary": "Close the session and wait for the agent to stop before reporting success. On macOS and Linux, a running built-in model command is stopped with its process group. A process that left the group can keep running. The log stays on disk.",
     "parameters": [
      {
       "name": "id",
@@ -547,7 +547,7 @@
       "name": "force",
       "in": "query",
       "required": false,
-      "description": "Allow removal with local changes, ignored files or populated submodule folders.",
+      "description": "Allow removal with uncommitted changes, ignored files or populated submodule folders.",
       "schema": {
        "type": "boolean",
        "default": false

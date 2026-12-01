@@ -456,15 +456,15 @@ async function checkClean(tree) {
     }
   }
   const committed = new Map();
-  for (const entry of (await git(tree.path, ['ls-tree', '-r', '-z', tree.base], options)).split('\0').filter(Boolean)) {
+  for (const entry of (await git(tree.path, ['ls-tree', '-r', '-z', 'HEAD'], options)).split('\0').filter(Boolean)) {
     const tab = entry.indexOf('\t');
     const [mode, , oid] = entry.slice(0, tab).split(' ');
     committed.set(entry.slice(tab + 1), { mode, oid });
   }
   if (committed.size !== indexed.size) dirty = true;
   for (const [name, entry] of indexed) {
-    const base = committed.get(name);
-    if (!base || base.mode !== entry.mode || base.oid !== entry.oid) dirty = true;
+    const head = committed.get(name);
+    if (!head || head.mode !== entry.mode || head.oid !== entry.oid) dirty = true;
   }
   if (await hasUntracked(tree.path, indexed)) dirty = true;
   if (dirty) {

@@ -55,7 +55,7 @@ listen address, and do not approve any agent action on my behalf.
 
 Set `worktree: true` on `sessions.create` to create a worktree on a new branch from HEAD when Git identifies the primary checkout and the host worktree directory is outside every checkout and Git metadata. <!-- claim:C43 --> Use `branch` to name it. <!-- claim:C43 -->
 
-On `sessions.close`, choose `worktree: "remove"` to remove an unused, unlocked worktree with a checked-out branch after the agent process stops. <!-- claim:C43 --> Local changes, ignored files and populated submodule folders require `force: true`. <!-- claim:C43 --> The reply names the branch when Git still resolves it after removal. <!-- claim:C43 -->
+On `sessions.close`, choose `worktree: "remove"` to remove an unused, unlocked worktree with a checked-out branch after the agent process stops. <!-- claim:C43 --> Uncommitted changes, ignored files and populated submodule folders require `force: true`. <!-- claim:C43 --> The reply names the branch when Git still resolves it after removal. <!-- claim:C43 -->
 
 ## Start it yourself
 

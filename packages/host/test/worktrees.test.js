@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import { chmodSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, realpathSync, renameSync, unlinkSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { execFileSync, spawn } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 import { localAdapter } from '../src/agents/local.js';
 import { stopChild } from '../src/agents/proc.js';
@@ -58,6 +61,21 @@ test('closing removes clean or forced worktrees but keeps branches', async () =>
   assert.equal((await call['sessions.close']({ id: c.id })).branch_kept, c.worktree.branch); assert.equal(existsSync(c.cwd), true);
 });
 
+test('removing a clean worktree with new commits preserves its branch tip', async () => {
+  const fixture = setup();
+  const session = await ownSession(fixture);
+  writeFileSync(join(session.cwd, 'file.txt'), 'committed change');
+  gitAt(session.cwd, 'add', 'file.txt');
+  gitAt(session.cwd, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'new work');
+  const tip = gitAt(session.cwd, 'rev-parse', 'HEAD');
+  assert.notEqual(tip, session.worktree.base);
+  assert.equal(gitAt(session.cwd, 'status', '--porcelain'), '');
+  const removed = await fixture.hub.close(session.id, { worktree: 'remove' });
+  assert.equal(removed.worktree_removed, true);
+  assert.equal(removed.branch_kept, session.worktree.branch);
+  assert.equal(fixture.git('rev-parse', 'refs/heads/' + removed.branch_kept), tip);
+});
+
 test('a worktree requires a git repository', async () => {
   const { root, call } = setup(); const dir = join(root, 'plain'); mkdirSync(dir);
   await assert.rejects(call['sessions.create']({ agent: 'edit', cwd: dir, worktree: true }), reject('worktree_needs_git', 'worktree'));
@@ -80,7 +98,7 @@ test('HTTP accepts close options and reports dirty worktrees', async () => {
   const { repo, root } = setup();
   const { ACP_AGENTS, ACP_REGISTRY_AGENTS } = await import('../src/agents/acp.js');
   const { createHost } = await import('../src/server.js');
-  const home = join(root, 'http-home'); mkdirSync(home);
+  const home = join(root, 'http-home'); mkdirSync(home, { mode: 0o700 });
   const ids = ['claude', 'codex', 'codex-local', ...ACP_AGENTS.map((a) => a.id), ...ACP_REGISTRY_AGENTS.map((a) => a.id)];
   writeFileSync(join(home, 'config.json'), JSON.stringify({ agents: Object.fromEntries(ids.map((id) => [id, { command: join(root, 'absent') }])), providers: [{ id: 'ollama', base_url: 'invalid' }, { id: 'lmstudio', base_url: 'invalid' }] }));
   process.env.CORTEX_HOST_MOCK = '1';
@@ -479,6 +497,69 @@ test('adapter shutdown waits for its process group before close completes', asyn
   assert.ok(gone(), 'the worker in the process group was stopped');
 });
 
+test('a host hangup shuts down its detached agent', { skip: process.platform === 'win32', timeout: 20000 }, async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'cortex-hangup-')));
+  const home = join(root, 'home'); mkdirSync(home, { mode: 0o700 });
+  const { ACP_AGENTS, ACP_REGISTRY_AGENTS } = await import('../src/agents/acp.js');
+  const agents = Object.fromEntries(['claude', 'codex', 'codex-local', ...ACP_AGENTS.map(({ id }) => id),
+    ...ACP_REGISTRY_AGENTS.map(({ id }) => id)].map((id) => [id, { command: join(root, 'absent') }]));
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ agents, providers: [
+    { id: 'ollama', base_url: 'invalid' }, { id: 'lmstudio', base_url: 'invalid' },
+  ] }));
+  const pidFile = join(root, 'pid');
+  const stopped = join(root, 'stopped');
+  const agent = `
+    const fs = require('node:fs');
+    process.on('SIGTERM', () => { fs.writeFileSync(${JSON.stringify(stopped)}, 'stopped'); process.exit(); });
+    fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+    setInterval(() => {}, 1000);
+  `;
+  const preload = `
+    import { mock } from ${JSON.stringify(new URL('../src/agents/mock.js', import.meta.url).href)};
+    import { start, stopChild } from ${JSON.stringify(new URL('../src/agents/proc.js', import.meta.url).href)};
+    mock.create = (session) => {
+      let child;
+      return {
+        prompt() { child = start(process.execPath, ['-e', ${JSON.stringify(agent)}], { cwd: session.cwd }); },
+        close() { return stopChild(child); },
+      };
+    };
+  `;
+  const reservation = createServer().listen(0, '127.0.0.1');
+  await once(reservation, 'listening');
+  const { port } = reservation.address();
+  await new Promise((resolve) => reservation.close(resolve));
+  assert.ok(port > 7700);
+  const host = spawn(process.execPath, [
+    '--import', 'data:text/javascript,' + encodeURIComponent(preload),
+    fileURLToPath(new URL('../src/cli.js', import.meta.url)), 'serve', '--port', String(port),
+  ], { env: { ...process.env, HOME: root, CORTEX_HOST_HOME: home, CORTEX_HOST_MOCK: '1' },
+    stdio: ['ignore', 'pipe', 'ignore'] });
+  const exit = once(host, 'exit');
+  t.after(async () => {
+    host.kill('SIGKILL');
+    await exit;
+    if (existsSync(pidFile) && !existsSync(stopped)) {
+      try { process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL'); }
+      catch (err) { if (err.code !== 'ESRCH') throw err; }
+    }
+  });
+  await once(host.stdout, 'data', { signal: AbortSignal.timeout(5000) });
+  host.stdout.resume();
+  const response = await fetch(`http://127.0.0.1:${port}/v1/sessions`, {
+    method: 'POST', headers: { 'content-type': 'application/json',
+      authorization: 'Bearer ' + readFileSync(join(home, 'token'), 'utf8').trim() },
+    body: JSON.stringify({ agent: 'mock', cwd: root, prompt: 'start' }), signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(response.status, 200);
+  await response.text();
+  for (const deadline = Date.now() + 5000; !existsSync(pidFile) && Date.now() < deadline;) await delay(25);
+  assert.ok(existsSync(pidFile), 'the detached agent started');
+  host.kill('SIGHUP');
+  assert.deepEqual(await exit, [0, null]);
+  assert.equal(readFileSync(stopped, 'utf8'), 'stopped');
+});
+
 const web = (name) => readFileSync(new URL('../web/' + name, import.meta.url), 'utf8');
 
 test('the browser worktree option stays hidden until Git is confirmed and outside compare mode', async () => {
@@ -596,7 +677,9 @@ test('a rejected adapter shutdown can be retried without restarting the host', a
   await fixture.hub.wait(session.id, { after: turn.after, timeout_s: 2 });
   await assert.rejects(fixture.hub.close(session.id, { worktree: 'remove', force: true }), reject('worktree_remove_failed', 'worktree'));
   assert.equal(fixture.hub.must(session.id)._stopPending, false);
+  assert.ok(existsSync(session.cwd));
   assert.equal((await fixture.hub.close(session.id, { worktree: 'remove', force: true })).worktree_removed, true);
+  assert.equal(attempts, 2, 'removal requires a confirmed stop from the same adapter');
 });
 
 test('keep close waits for confirmed adapter shutdown and reports it', async () => {
