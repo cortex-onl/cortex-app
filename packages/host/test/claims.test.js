@@ -27,7 +27,7 @@ function changedCopy(t, file, transform, prepare) {
   cpSync(repo, temp, { recursive: true, filter: (path) => !['.git', 'node_modules'].includes(basename(path)) });
   const changed = join(temp, file);
   const before = readFileSync(changed, 'utf8');
-  const after = transform(before);
+  const after = transform(before, temp);
   assert.notEqual(after, before, `the fixture changed ${file}`);
   writeFileSync(changed, after);
   prepare?.(temp);
@@ -293,4 +293,19 @@ test('the claims check refuses a missing root Check file beside valid evidence',
 
 test('the claims check refuses a missing Check file in a dot directory', (t) => {
   assertMissingCheckPath(t, '.github/MISSING.md');
+});
+
+test('the claims check accepts an absolute path to an indexed test file', (t) => {
+  const name = 'a session runs a turn; an agent can wait for the end and read the answer';
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md, temp) => md.replace(row(8),
+    (line) => cell(line, 4, 'Test "' + name + '" in `' + join(temp, 'packages/host/test/host.test.js') + '`')));
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('the claims check refuses a test assigned to an existing unindexed file', (t) => {
+  const name = 'a session runs a turn; an agent can wait for the end and read the answer';
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+    (line) => cell(line, 4, 'Test "' + name + '" in `packages/host/src/util.js`')));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /names tests in a test file this script cannot read: packages\/host\/src\/util\.js/);
 });

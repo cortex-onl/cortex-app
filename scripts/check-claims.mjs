@@ -1,7 +1,7 @@
 // Check proof references and the annotations on the public pages. The host suite runs the tests.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, realpathSync } from 'node:fs';
-import { extname, isAbsolute, join, posix, resolve, sep } from 'node:path';
+import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
@@ -127,7 +127,7 @@ function repositoryPath(root, path) {
   }
 }
 
-// Test names, all together and by file (keyed by repository path, such as packages/host/test/host.test.js).
+// Test names, all together and by canonical file path.
 // Only active test(...) calls with a quoted name count, decoded as Node shows them, and only from test files
 // whose real path is inside this repository.
 function testNames(root) {
@@ -137,14 +137,15 @@ function testNames(root) {
   const outside = [];
   for (const file of readdirSync(dir).filter((name) => name.endsWith('.test.js'))) {
     const key = `packages/host/test/${file}`;
-    if (!repositoryPath(root, key)) { outside.push(key); continue; }
-    const source = activeSource(readFileSync(join(dir, file), 'utf8'));
+    const path = repositoryPath(root, key);
+    if (!path) { outside.push(key); continue; }
+    const source = activeSource(readFileSync(path, 'utf8'));
     const own = new Set();
     for (const match of source.matchAll(/^\s*test\(\s*(['"])((?:\\[\s\S]|(?!\1)[^\\\n])*)\1\s*,/gm)) {
       const name = decodeLiteral(match[2]);
       names.add(name); own.add(name);
     }
-    byFile.set(key, own);
+    byFile.set(path, own);
   }
   names.byFile = byFile;
   names.outside = outside;
@@ -240,26 +241,33 @@ function checkCellProblems(root, cell, names, claimIds) {
   // A sentence end outside quotes, or any "in `path`", closes the run of test names before it. A run closed by
   // "in `<test file>`" belongs to that file.
   const outside = prose.replace(/"[^"]*"/g, (text) => ' '.repeat(text.length));
+  const code = [...cell.matchAll(/`([^`]+)`/g)];
   const marks = [
     ...[...outside.matchAll(/[.;](?=\s|$)/g)].map((match) => ({ at: match.index })),
-    ...[...cell.matchAll(/\bin\s+`([^`]+)`/g)].map((match) => ({ at: match.index, file: posix.normalize(match[1].trim()) })),
+    ...code.filter(({ index }) => /\bin\s+$/.test(outside.slice(0, index)) && /\bin\s+$/.test(cell.slice(0, index)))
+      .map((match) => ({ at: match.index, file: match[1].trim() })),
   ].sort((a, b) => a.at - b.at);
+  const namedFiles = new Set();
   let from = 0;
   for (const mark of marks) {
     const run = quoted.filter((match) => match.index >= from && match.index < mark.at);
-    if (mark.file && /\.test\.js$/.test(mark.file) && !names.byFile?.has(mark.file) && run.length) {
+    from = mark.at;
+    if (mark.file === undefined || !run.length) continue;
+    namedFiles.add(mark.at);
+    const path = repositoryPath(root, mark.file);
+    const own = names.byFile.get(path);
+    if (!own) {
       problems.push(`names tests in a test file this script cannot read: ${mark.file}`);
-    } else if (mark.file && names.byFile?.has(mark.file)) {
-      const own = names.byFile.get(mark.file);
-      for (const match of quoted) {
-        if (match.index >= from && match.index < mark.at && names.has(match[1]) && !own.has(match[1])) {
-          problems.push(`names a test that is not in ${mark.file}: "${match[1]}"`);
-        }
+      continue;
+    }
+    for (const [, name] of run) {
+      if (names.has(name) && !own.has(name)) {
+        problems.push(`names a test that is not in ${relative(root, path)}: "${name}"`);
       }
     }
-    from = mark.at;
   }
-  const paths = [...cell.matchAll(/`([^`]+)`/g)].flatMap((match) => match[1].match(/(?:[^\s'"]+|'[^']*'|"[^"]*")+/g) || [])
+  const paths = code.filter(({ index }) => !namedFiles.has(index))
+    .flatMap((match) => match[1].match(/(?:[^\s'"]+|'[^']*'|"[^"]*")+/g) || [])
     .map((token) => token.replace(/^['"]+|['"]+$/g, ''))
     .filter((token) => token === 'LICENSE' || (/^(?!-)[\w./~\-]+$/.test(token)
       && (token.includes('/') || extname(token).length > 1)));
