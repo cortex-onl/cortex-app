@@ -197,10 +197,10 @@ test('the claims check reads scorecard sections as Markdown renders them', (t) =
   const fenced = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(/^## Level\n[\s\S]*?(?=^## Behind today)/m,
     (part) => `\`\`\`markdown\n${part}\`\`\`\n\n`));
   assert.equal(fenced.status, 1, fenced.stdout);
-  assert.match(fenced.stderr, /the section "Level" is missing/);
+  assert.match(fenced.stderr, /fenced code is forbidden/);
   const setext = changedCopy(t, 'docs/SUPERIORITY.md', (md) => `${md}\nLevel\n-----\n\n${table}`);
   assert.equal(setext.status, 1, setext.stdout);
-  assert.match(setext.stderr, /the section "Level" appears 2 times/);
+  assert.match(setext.stderr, /Setext underlines are forbidden/);
   const howTo = changedCopy(t, 'docs/SUPERIORITY.md', (md) => `${md}\n${table}`);
   assert.equal(howTo.status, 1, howTo.stdout);
   assert.match(howTo.stderr, /a table outside the scored sections \(under "How to change a row"\)/);
@@ -223,7 +223,8 @@ test('the claims check reads the row 7 line counts from its Cortex cell', (t) =>
   assert.equal(moved.status, 1, moved.stdout);
   assert.match(moved.stderr, /stale source line counts/);
   const bare = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(7), (line) => line.replace(/^\| /, '')));
-  assert.equal(bare.status, 0, bare.stderr);
+  assert.equal(bare.status, 1, bare.stdout);
+  assert.match(bare.stderr, /a table body row must have both outer pipes/);
 });
 
 test('the claims check counts a not assessed row in the tally sentence', (t) => {
@@ -234,12 +235,13 @@ test('the claims check counts a not assessed row in the tally sentence', (t) => 
 
 test('the claims check reads scorecard rows as Markdown renders them', (t) => {
   const bare = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8), (line) => line.replace(/^\| /, '')));
-  assert.equal(bare.status, 0, bare.stderr);
+  assert.equal(bare.status, 1, bare.stdout);
+  assert.match(bare.stderr, /a table body row must have both outer pipes/);
   // An escaped pipe stays inside its cell: without that rule the row has six cells and fails.
   const escaped = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8), (line) => line.replace('as plain text', 'as plain text (a \\| b)')));
   assert.equal(escaped.status, 0, escaped.stderr);
   const unsourced = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
-    (line) => cell(cell(line, 3, ''), 4, '').replace(/^\| /, '')).replace(/ahead on (\d+) rows/, (_, n) => `ahead on ${n - 1} rows`));
+    (line) => cell(cell(line, 3, ''), 4, '')).replace(/ahead on (\d+) rows/, (_, n) => `ahead on ${n - 1} rows`));
   assert.equal(unsourced.status, 1, unsourced.stdout);
   assert.match(unsourced.stderr, /row 8 is in Ahead today without a dated T3 Code source/);
   assert.match(unsourced.stderr, /stale scorecard tally/);
@@ -308,4 +310,45 @@ test('the claims check refuses a test assigned to an existing unindexed file', (
     (line) => cell(line, 4, 'Test "' + name + '" in `packages/host/src/util.js`')));
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /names tests in a test file this script cannot read: packages\/host\/src\/util\.js/);
+});
+
+test('the claims check refuses a Level section inside an HTML comment', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(/^## Level\n[\s\S]*?(?=^## Behind today)/m,
+    (part) => '<!--\n' + part + '-->\n\n'));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /docs\/SUPERIORITY\.md:\d+: HTML is forbidden/);
+});
+
+test('the claims check refuses a four-cell delimiter', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace('|---|---|---|---|---|', '|---|---|---|---|'));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /docs\/SUPERIORITY\.md:\d+: table delimiter must be exactly/);
+});
+
+test('the claims check refuses swapped table header labels', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace('| # | Row | Cortex | T3 Code | Check |',
+    '| # | Row | Cortex | Check | T3 Code |'));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /docs\/SUPERIORITY\.md:\d+: table header must be exactly/);
+});
+
+test('the claims check requires the exact title on line one', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace('# Scorecard against T3 Code', '## Level'));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /docs\/SUPERIORITY\.md:1: first line must be exactly/);
+});
+
+test('the claims check refuses out-of-order scorecard headings', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(/^## Ahead today\n[\s\S]*?(?=^## Behind today)/m,
+    (part) => part.replace(/^(## Ahead today\n[\s\S]*?)(## Level\n[\s\S]*)$/m, '$2$1')));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /docs\/SUPERIORITY\.md:\d+: expected section "Ahead today" before "Level"/);
+});
+
+test('the claims check refuses indented blocks and blockquotes', (t) => {
+  for (const line of ['    indented code', '\tindented code', '> quotation']) {
+    const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace('## Not assessed', line + '\n\n## Not assessed'));
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /docs\/SUPERIORITY\.md:\d+: (?:scorecard lines must start at the left margin|blockquotes are forbidden)/);
+  }
 });

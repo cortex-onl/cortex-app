@@ -160,55 +160,79 @@ function sourceLines(root, dir, suffix = '') {
     .reduce((sum, entry) => sum + readFileSync(join(path, entry.name), 'utf8').split('\n').length - 1, 0);
 }
 
-// Read the scorecard as GitHub renders it: fenced code is not Markdown, headings are ATX (`## Level`) or Setext
-// (a line underlined with `---` or `===`), and a table is a header row, a delimiter row and the rows after it up
-// to a blank line or a heading. The outer pipes are optional and an escaped pipe stays inside its cell. Returns
-// every heading after the title and every table with the heading it sits under.
-function scorecardTables(markdown) {
-  const lines = markdown.split('\n');
-  const fence = /^ {0,3}(`{3,}|~{3,})/;
-  let open = null;
-  const text = lines.map((line) => {
-    const mark = fence.exec(line)?.[1];
-    if (open) { if (mark && mark[0] === open[0] && mark.length >= open.length) open = null; return ''; }
-    if (mark) { open = mark; return ''; }
-    return line;
-  });
-  const pipe = /(?<!\\)\|/;
-  const delimiter = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
-  const setext = /^ {0,3}(=+|-+)\s*$/;
-  const cells = (line) => {
-    const trimmed = line.trim();
-    const parts = trimmed.split(pipe).map((cell) => cell.trim().replace(/\\\|/g, '|'));
-    if (trimmed.startsWith('|')) parts.shift();
-    if (pipe.test(trimmed.slice(-1)) && trimmed.length > 1 && trimmed.at(-2) !== '\\') parts.pop();
-    return parts;
+const scorecardFile = 'docs/SUPERIORITY.md';
+const scorecardTitle = '# Scorecard against T3 Code';
+const scorecardSections = ['Not assessed', 'Ahead today', 'Level', 'Behind today', 'How to change a row'];
+const tableHeader = '| # | Row | Cortex | T3 Code | Check |';
+const tableDelimiter = '|---|---|---|---|---|';
+const cellSeparator = /(?<!\\)\|/;
+
+// Read only the line grammar documented in the scorecard. A malformed line never supplies a row.
+function scorecardRows(markdown, errors) {
+  const lines = markdown.split(/\r\n?|\n/);
+  const fail = (index, reason) => {
+    errors.push(`${scorecardFile}:${index + 1}: ${reason}`);
+    return null;
   };
-  const headings = [];
-  const tables = [];
-  let section = null;
-  for (let i = 0; i < text.length; i += 1) {
-    const line = text[i];
-    const atx = /^ {0,3}#{1,6}[ \t]+(.+?)[ \t#]*$/.exec(line);
-    const under = !atx && line.trim() && !pipe.test(line) && setext.test(text[i + 1] || '') && !setext.test(line);
-    if (atx || under) {
-      const heading = atx ? atx[1] : line.trim();
-      headings.push(heading);
-      section = heading;
-      if (under) i += 1;
+  if (lines[0] !== scorecardTitle) return fail(0, `first line must be exactly "${scorecardTitle}"`);
+
+  const rows = [];
+  const rowIds = new Set();
+  let heading = -1;
+  let introEnd = lines.length;
+  let table = false;
+  for (let index = 1; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (/<[a-z!/]/i.test(line)) return fail(index, 'HTML is forbidden in the scorecard');
+    if (/^[ \t]*(?:`{3,}|~{3,})/.test(line)) return fail(index, 'fenced code is forbidden in the scorecard');
+    if (/^[ \t]*(?:=+|-+)[ \t]*$/.test(line)) return fail(index, 'Setext underlines are forbidden in the scorecard');
+    if (/^[ \t]*$/.test(line)) { table = false; continue; }
+    if (/^[ \t]/.test(line)) return fail(index, 'scorecard lines must start at the left margin');
+    if (line.startsWith('>')) return fail(index, 'blockquotes are forbidden in the scorecard');
+
+    if (line.startsWith('#')) {
+      const name = /^## (.+)$/.exec(line)?.[1];
+      const section = scorecardSections.indexOf(name);
+      if (section < 0) return fail(index, `unexpected section "${name ?? line}" (use an exact ATX heading)`);
+      if (section <= heading) return fail(index, `the section "${name}" appears 2 times`);
+      if (section !== heading + 1) return fail(index, `expected section "${scorecardSections[heading + 1]}" before "${name}"`);
+      if (heading === -1) introEnd = index;
+      heading = section;
+      table = false;
       continue;
     }
-    if (pipe.test(line) && delimiter.test(text[i + 1] || '')) {
-      const rows = [];
-      let j = i + 2;
-      for (; j < text.length && text[j].trim() && !/^ {0,3}#/.test(text[j]) && !setext.test(text[j]); j += 1) {
-        rows.push(cells(text[j]));
+
+    if (!table && line === tableHeader) {
+      if (heading < 0 || heading === scorecardSections.length - 1) {
+        const under = heading < 0 ? 'no heading' : `"${scorecardSections[heading]}"`;
+        return fail(index, `a table outside the scored sections (under ${under})`);
       }
-      tables.push({ section, rows });
-      i = j - 1;
+      if (!/^[ \t]*$|^## /.test(lines[index - 1])) return fail(index, 'a table must start after a blank line or section heading');
+      if (lines[index + 1] !== tableDelimiter) return fail(index + 1, `table delimiter must be exactly "${tableDelimiter}"`);
+      index += 1;
+      table = true;
+      continue;
+    }
+    if (table) {
+      if (!line.startsWith('|') || !line.endsWith('|') || line.endsWith('\\|')) {
+        return fail(index, 'a table body row must have both outer pipes and five cells');
+      }
+      const cells = line.slice(1, -1).split(cellSeparator).map((cell) => cell.trim().replace(/\\\|/g, '|'));
+      if (cells.length !== 5) return fail(index, 'a table body row must have five cells');
+      const id = cells[0];
+      if (!/^[1-9]\d*$/.test(id)) return fail(index, 'the first cell must be a positive row number without leading zeroes');
+      if (rowIds.has(id)) return fail(index, `row ${id} appears 2 times`);
+      rowIds.add(id);
+      rows.push({ section: scorecardSections[heading], cells, line: index + 1 });
+      continue;
+    }
+    if (cellSeparator.test(line.replace(/`[^`]*`/g, ''))) return fail(index, `table header must be exactly "${tableHeader}"`);
+    if (/^(?:[-+*][ \t]|[0-9]{1,9}[.)][ \t]|\[[^\]]+\]:|(?:[-*_][ \t]*){3,}$)/.test(line)) {
+      return fail(index, 'use a plain paragraph outside a scorecard table');
     }
   }
-  return { headings: headings.slice(1), tables };
+  if (heading < scorecardSections.length - 1) return fail(lines.length - 1, `the section "${scorecardSections[heading + 1]}" is missing`);
+  return { rows, intro: lines.slice(0, introEnd).join('\n') };
 }
 
 // A T3 Code source link: https://github.com/pingdotgg/t3code/blob/<ref>/<file>[#Lx[-Ly]], with no `.` or `..`
@@ -294,75 +318,47 @@ export async function checkClaims(directory = repo) {
     return path;
   }
 
-  const scorecard = read('docs/SUPERIORITY.md');
-  const hostLines = sourceLines(root, 'packages/host/src', '.js') + sourceLines(root, 'packages/host/src/agents', '.js');
-  const webLines = sourceLines(root, 'packages/host/web');
-  const count = new Intl.NumberFormat('en-US');
-  const lineClaim = `The host source is ${count.format(hostLines)} lines and browser assets are ${count.format(webLines)} lines by \`wc -l\`.`;
-  // Each section once, and no other section, so no table escapes the tally and the source rule. Every table sits
-  // under a scored section or "Not assessed", and every row number appears once.
-  const sections = ['Not assessed', 'Ahead today', 'Level', 'Behind today', 'How to change a row'];
-  const { headings, tables } = scorecardTables(scorecard);
-  for (const heading of new Set(headings)) {
-    const times = headings.filter((h) => h === heading).length;
-    if (!sections.includes(heading)) errors.push(`docs/SUPERIORITY.md: unexpected section "${heading}"`);
-    else if (times > 1) errors.push(`docs/SUPERIORITY.md: the section "${heading}" appears ${times} times`);
-  }
-  for (const heading of ['Ahead today', 'Level', 'Behind today']) {
-    if (!headings.includes(heading)) errors.push(`docs/SUPERIORITY.md: the section "${heading}" is missing`);
-  }
-  const rowSections = ['Not assessed', 'Ahead today', 'Level', 'Behind today'];
-  for (const { section } of tables) {
-    if (!rowSections.includes(section)) {
-      errors.push(`docs/SUPERIORITY.md: a table outside the scored sections (under ${section === null ? 'no heading' : `"${section}"`})`);
-    }
-  }
-  const rowsUnder = (heading) => (headings.includes(heading)
-    ? tables.filter((table) => table.section === heading).flatMap((table) => table.rows) : null);
-  const scored = Object.fromEntries(['Ahead today', 'Level', 'Behind today'].map((h) => [h, rowsUnder(h)]));
-  const unscored = rowsUnder('Not assessed') || [];
-  const everyRow = [...Object.values(scored).flatMap((rows) => rows || []), ...unscored];
-  const ids = everyRow.map((cells) => cells[0]);
-  for (const id of new Set(ids)) {
-    const times = ids.filter((other) => other === id).length;
-    if (times > 1) errors.push(`docs/SUPERIORITY.md: row ${id} appears ${times} times`);
-  }
   for (const file of names.outside) errors.push(`${file}: the test file resolves outside this repository, so its tests are not read`);
-  // Row 7's line counts are checked in its Cortex cell, wherever the row is scored.
-  const weight = everyRow.find((cells) => cells[0] === '7');
-  if (!weight?.[2]?.includes(lineClaim)) errors.push(`docs/SUPERIORITY.md: stale source line counts. Expected: ${lineClaim}`);
-  const [ahead, level, behind] = Object.values(scored).map((rows) => rows?.length ?? null);
-  const unassessed = { 0: '', 1: ' One row is not assessed.' }[unscored.length] ?? ` ${unscored.length} rows are not assessed.`;
-  const tally = `Cortex is ahead on ${ahead} rows, level on ${level} and behind on ${behind}.${unassessed}`;
-  const [intro] = scorecard.split(/^## /m, 1);
-  const sentences = intro.split(/(?<=[.!?])\s+/);
-  const at = sentences.findIndex((sentence) => sentence.startsWith('Cortex is ahead on '));
-  const said = at < 0 ? '' : [sentences[at], ...(/ not assessed\.$/.test(sentences[at + 1] || '') ? [sentences[at + 1]] : [])].join(' ');
-  const summaries = sentences.filter((sentence) => sentence.startsWith('Cortex is ahead on ') || / not assessed\.$/.test(sentence));
-  if (ahead === null || level === null || behind === null || summaries.length !== (unscored.length ? 2 : 1) || said !== tally) {
-    errors.push(`docs/SUPERIORITY.md: stale scorecard tally. Expected: ${tally}`);
-  }
-  // "How to change a row": a row counts as Ahead or Level only with a T3 Code source read on a real date, the
-  // date followed at once by a link to a file in T3 Code's repository (every source a file link), and a Cortex
-  // check this script can find.
-  const claimIds = new Set([...read('docs/CLAIMS.md').matchAll(/^\|\s*(C\d+)\b/gm)].map((match) => match[1]));
-  for (const heading of ['Ahead today', 'Level']) {
-    for (const cells of scored[heading] || []) {
-      const row = cells[0] || '?';
-      if (cells.length !== 5) { errors.push(`docs/SUPERIORITY.md: row ${row} does not have five cells`); continue; }
-      const source = /Read (\d{4}-\d{2}-\d{2}): (.+)$/.exec(cells[3]);
+
+  const scorecard = scorecardRows(read(scorecardFile), errors);
+  if (scorecard) {
+    const { rows, intro } = scorecard;
+    const hostLines = sourceLines(root, 'packages/host/src', '.js') + sourceLines(root, 'packages/host/src/agents', '.js');
+    const webLines = sourceLines(root, 'packages/host/web');
+    const count = new Intl.NumberFormat('en-US');
+    const lineClaim = `The host source is ${count.format(hostLines)} lines and browser assets are ${count.format(webLines)} lines by \`wc -l\`.`;
+    // Row 7's line counts are checked in its Cortex cell, wherever the row is scored.
+    const weight = rows.find(({ cells }) => cells[0] === '7');
+    if (!weight?.cells[2].includes(lineClaim)) errors.push(`${scorecardFile}: stale source line counts. Expected: ${lineClaim}`);
+
+    const [unscored, ahead, level, behind] = scorecardSections.slice(0, 4)
+      .map((heading) => rows.filter(({ section }) => section === heading).length);
+    const unassessed = { 0: '', 1: ' One row is not assessed.' }[unscored] ?? ` ${unscored} rows are not assessed.`;
+    const tally = `Cortex is ahead on ${ahead} rows, level on ${level} and behind on ${behind}.${unassessed}`;
+    const sentences = intro.split(/(?<=[.!?])\s+/);
+    const at = sentences.findIndex((sentence) => sentence.startsWith('Cortex is ahead on '));
+    const said = at < 0 ? '' : [sentences[at], ...(/ not assessed\.$/.test(sentences[at + 1] || '') ? [sentences[at + 1]] : [])].join(' ');
+    const summaries = sentences.filter((sentence) => sentence.startsWith('Cortex is ahead on ') || / not assessed\.$/.test(sentence));
+    if (summaries.length !== (unscored ? 2 : 1) || said !== tally) {
+      errors.push(`${scorecardFile}: stale scorecard tally. Expected: ${tally}`);
+    }
+
+    const claimIds = new Set([...read('docs/CLAIMS.md').matchAll(/^\|\s*(C\d+)\b/gm)].map((match) => match[1]));
+    for (const { section, cells: [id, , , evidence, check], line } of rows) {
+      if (section !== 'Ahead today' && section !== 'Level') continue;
+      const location = `${scorecardFile}:${line}: row ${id}`;
+      const source = /Read (\d{4}-\d{2}-\d{2}): (.+)$/.exec(evidence);
       if (!source || !realDate(source[1])) {
-        errors.push(`docs/SUPERIORITY.md: row ${row} is in ${heading} without a dated T3 Code source`);
+        errors.push(`${location} is in ${section} without a dated T3 Code source`);
       } else {
-        // Every link in the cell, before the date as well as after it.
-        const urls = (cells[3].match(/[a-z][a-z0-9+.-]*:\/\/\S+/gi) || []).map((url) => url.replace(/[.,;)]+$/, ''));
+        const urls = (evidence.match(/[a-z][a-z0-9+.-]*:\/\/\S+/gi) || []).map((url) => url.replace(/[.,;)]+$/, ''));
         if (!source[2].startsWith('https://') || !urls.length || urls.some((url) => !t3FileLink(url))) {
-          errors.push(`docs/SUPERIORITY.md: row ${row} cites T3 Code with a link that is not a T3 Code file, or without one right after the read date`);
+          errors.push(`${location} cites T3 Code with a link that is not a T3 Code file, or without one right after the read date`);
         }
       }
-      if (!cells[4]) { errors.push(`docs/SUPERIORITY.md: row ${row} is in ${heading} without a check`); continue; }
-      for (const problem of checkCellProblems(root, cells[4], names, claimIds)) {
-        errors.push(`docs/SUPERIORITY.md: row ${row}'s check ${problem}`);
+      if (!check) { errors.push(`${location} is in ${section} without a check`); continue; }
+      for (const problem of checkCellProblems(root, check, names, claimIds)) {
+        errors.push(`${location}'s check ${problem}`);
       }
     }
   }
