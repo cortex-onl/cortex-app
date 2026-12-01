@@ -172,10 +172,17 @@ export class Devices {
     if (!device.revoked_at) {
       const revokedAt = this.#revocation(device) || now();
       const record = this.#revocationFile(id);
+      // Only a revocation file this call creates may be removed if the device list cannot be saved.
+      // A file already on disk is a durable revocation and must keep the token refused.
+      let created = false;
+      try { created = !existsSync(record); }
+      catch { created = false; }
       this.#save(revokedAt, record);
       try { this.#update(device, { revoked_at: revokedAt }); }
       catch (error) {
-        try { rmSync(record, { force: true }); } catch { /* The list update is the failure the caller sees. */ }
+        if (created) {
+          try { rmSync(record, { force: true }); } catch { /* The list update is the failure the caller sees. */ }
+        }
         throw error;
       }
       this.#pending = this.#pending.filter((entry) => entry.issuer !== id);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
 import { createECDH, createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, statSync, chmodSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, statSync, chmodSync, renameSync, rmSync, symlinkSync, existsSync } from 'node:fs';
 import { once } from 'node:events';
 import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { deflateSync } from 'node:zlib';
 import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
+import { Devices } from '../src/devices.js';
 import { OPS } from '../src/ops.js';
 import { createHost } from '../src/server.js';
 import { which } from '../src/util.js';
@@ -199,6 +200,40 @@ test('device activity is best effort and pairing mutations fail cleanly on stora
   assert.equal((await claim()).status, 200);
   assert.equal((await revoke()).status, 200);
   assert.equal((await host.call('GET', '/v1/sessions', undefined, { token })).status, 401);
+});
+
+test('a failed revoke keeps a revocation file that was already on disk', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'cortex-revoke-keep-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const owner = 'owner-token';
+  const devices = new Devices(home, owner, () => {});
+  const identity = { id: 'owner', scopes: ['read', 'approve', 'control', 'admin', 'git', 'terminal'] };
+  const { code } = devices.pair({ scopes: ['read'], ttl_s: 60 }, { base: 'http://127.0.0.1:9', identity });
+  const paired = devices.claim({ code });
+  const file = join(home, 'devices.json');
+  const original = readFileSync(file);
+  const record = join(home, `devices.revoked.${paired.id}.json`);
+  writeFileSync(record, `${JSON.stringify(new Date().toISOString())}\n`, { mode: 0o600 });
+  assert.equal(devices.authenticate(paired.token), null);
+  assert.equal(devices.active(paired.id), false);
+  renameSync(file, `${file}.saved`);
+  mkdirSync(file);
+  assert.throws(() => devices.revoke(paired.id), { code: 'device_storage_unavailable' });
+  assert.equal(existsSync(record), true, 'a revocation file that already existed must stay after a failed revoke');
+  rmSync(file, { recursive: true });
+  writeFileSync(file, original, { mode: 0o600 });
+  const restored = JSON.parse(readFileSync(file, 'utf8')).find((device) => device.id === paired.id);
+  assert.equal(restored.revoked_at, null);
+  assert.equal(typeof JSON.parse(readFileSync(record, 'utf8')), 'string');
+  assert.equal(devices.authenticate(paired.token), null);
+  assert.equal(devices.active(paired.id), false);
+  const restarted = new Devices(home, owner, () => {});
+  assert.equal(restarted.authenticate(paired.token), null);
+  assert.equal(restarted.active(paired.id), false);
+  const listed = restarted.list().devices.find((device) => device.id === paired.id);
+  assert.equal(listed.revoked_at == null, false);
+  assert.equal(listed.token, undefined);
+  assert.equal(listed.token_sha256, undefined);
 });
 
 test('working tree review uses a raw diff with a read token', async (t) => {
