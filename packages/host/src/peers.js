@@ -461,10 +461,9 @@ export class Peers {
     if (signal) signals.push(signal);
     const discoverySignal = AbortSignal.any([...signals, AbortSignal.timeout(DEFAULT_DEADLINE)]);
     const deadline = new AbortController();
-    let spec, result, timer, memoryForward, action = null, sent = false, mutates = false;
+    let spec, result, timer, memoryForward, action = null, dispatched = false, sent = false, mutates = false;
     try {
       spec = await fetch(peer.url + '/openapi.json', { redirect: 'manual', signal: discoverySignal });
-      this.record(peer, spec.status);
       if (!spec.ok) {
         await spec.body?.cancel();
         throw badReply();
@@ -496,6 +495,7 @@ export class Peers {
         this.inFlightActions.add(action.id);
       }
       const planReceiptOnly = (name === 'plans.run' || name === 'plans.cancel') && !identity.scopes.includes('read');
+      dispatched = true;
       result = await requestPeer(url, {
         method: route.method.toUpperCase(), body, signal: requestSignal,
         headers: {
@@ -529,8 +529,7 @@ export class Peers {
     } catch (error) {
       const timedOut = sent && deadline.signal.aborted;
       const outcomeUnknown = sent && (action || SESSION_WRITE_DEADLINES.has(name) || memoryForward || (timedOut && mutates));
-      const status = result?.status ?? (!timedOut && outcomeUnknown ? spec?.status : null) ?? null;
-      this.record(peer, status, status !== null || timedOut);
+      this.record(peer, result?.status ?? null, sent || (!dispatched && spec !== undefined));
       if (error instanceof ApiError) throw error;
       if (!sent) {
         if (action) this.saveActions(this.actions.filter(({ id }) => id !== action.id));

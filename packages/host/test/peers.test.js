@@ -200,6 +200,9 @@ test('device, peer, terminal and chained operations are refused', async (t) => {
   assert.deepEqual(await a.ok('POST', '/v1/peers/b/call', { op: 'sessions.graph', input: {} }), { nodes: [], edges: [] });
   await refusal(await a.request('POST', '/v1/peers/b/call', { op: 'memory.propose', input: { id: back.id } }), 403, 'op_not_forwardable');
   await refusal(await a.request('POST', '/v1/peers/b/call', { op: 'missing.operation', input: {} }), 404, 'unknown_operation');
+  const { peers: [peer] } = await a.ok('GET', '/v1/peers');
+  assert.equal(peer.last_reach.reachable, true);
+  assert.equal(peer.last_reach.status, null);
 });
 
 test('peer tokens are private, omitted from the list and removable', async (t) => {
@@ -1189,6 +1192,7 @@ test('partial or oversized peer Git replies retain the journal until a complete 
   assert.ok(saved, 'the uncertain action is still in the journal');
   assert.equal(error.code, 'peer_outcome_unknown');
   assert.ok(error.fix.includes(saved.id));
+  assert.equal((await a.ok('GET', '/v1/peers')).peers[0].last_reach.status, 200);
   mode = 'oversize';
   await refusal(await commit(), 502, 'peer_bad_response');
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).length, 2);
@@ -1200,6 +1204,29 @@ test('partial or oversized peer Git replies retain the journal until a complete 
     assert.equal((await commit()).status, 200);
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).length, 3);
   });
+});
+
+test('a dropped Git reply has no operation status and keeps the uncertain action', { timeout: 5000 }, async (t) => {
+  const { root } = workspace(t);
+  const a = await start(t, join(root, 'a'));
+  const peer = await listen(t, createServer((req, res) => {
+    if (req.url === '/openapi.json') return res.writeHead(200).end(JSON.stringify({ paths: {
+      '/v1/sessions/{id}/git/commits': { post: { operationId: 'git.commit', 'x-cortex-scope': 'git' } },
+    } }));
+    req.socket.destroy();
+  }));
+  await a.ok('PUT', '/v1/peers/b', { url: peer, token: 'x'.repeat(43) });
+  const reply = await a.request('POST', '/v1/peers/b/call', { op: 'git.commit', input: { id: 'ses_fixture' } });
+  assert.equal(reply.status, 409);
+  const { error } = await reply.json();
+  assert.equal(error.code, 'peer_outcome_unknown');
+  const actions = JSON.parse(readFileSync(join(a.home, 'peer-actions.json'), 'utf8'));
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].operation, 'git.commit');
+  assert.ok(error.fix.includes(actions[0].id));
+  const { peers: [saved] } = await a.ok('GET', '/v1/peers');
+  assert.equal(saved.last_reach.reachable, true);
+  assert.equal(saved.last_reach.status, null);
 });
 
 test('slow forwarded session writes can finish after three seconds and report interrupted outcomes', async (t) => {
