@@ -260,8 +260,7 @@ test('memory serializes capture for one session and reports CLI failure without 
   for (const flag of [hold, fail]) writeFileSync(flag, '');
   const first = host.call('POST', host.proposal(id));
   try {
-    for (let i = 0; i < 200 && !existsSync(host.calls); i++) await delay(5);
-    assert.ok(existsSync(host.calls));
+    await waitForFile(host.calls);
     const concurrent = await host.call('POST', host.proposal(id));
     assert.equal(concurrent.status, 409);
     assert.equal(concurrent.data.error.code, 'memory_capture_in_progress');
@@ -400,7 +399,8 @@ test('the browser proposes only from a finished session and displays candidates 
 });
 
 async function waitForFile(file) {
-  for (let i = 0; i < 200; i++) {
+  // Starting the stand-in CLI can take seconds on a loaded machine; a deadline, not a count of short waits.
+  for (const end = Date.now() + 15000; Date.now() < end;) {
     if (existsSync(file) && statSync(file).size > 0) return;
     await delay(5);
   }
@@ -600,11 +600,15 @@ test('memory does not disclose a peer capture to a revoked forwarding device', a
   mkdirSync(remoteHome);
   writeFileSync(join(remoteHome, 'config.json'), readFileSync(join(host.home, 'config.json')));
   const peer = createHost({ home: remoteHome });
-  t.after(async () => {
-    peer.hub.shutdown();
+  // Stop the peer before setup's cleanup removes the folder that holds its home: hooks run in the order
+  // they were added, and a host still writing into a removed folder fails the cleanup and can hold its close.
+  let peerStopped;
+  const stopPeer = () => peerStopped ??= (async () => {
+    await peer.hub.shutdown();
     peer.server.closeAllConnections();
     if (peer.server.listening) await new Promise((resolve) => peer.server.close(resolve));
-  });
+  })();
+  t.after(stopPeer);
   peer.server.listen(0, '127.0.0.1');
   await once(peer.server, 'listening');
   const port = peer.server.address().port;
@@ -634,6 +638,7 @@ test('memory does not disclose a peer capture to a revoked forwarding device', a
     rmSync(hold);
   }
   const response = await pending;
+  await stopPeer();
   assert.equal(response.status, 401);
   assert.equal(response.data.error.code, 'unauthorized');
   assert.doesNotMatch(JSON.stringify(response.data), /candidate|2 proposals queued/);

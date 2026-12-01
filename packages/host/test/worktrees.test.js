@@ -453,8 +453,10 @@ test('local commands drain stdout after the process exit event', async () => {
 test('a completed local command is not labelled timed out while a worker holds its pipe', async () => {
   const { repo, hub } = setup();
   const run = localAdapter({ id: 'local-test' }).create({ cwd: repo, id: 'local-test' }, { store: hub.store });
-  const script = `const {spawn}=require('node:child_process'); console.log('done'); const worker=spawn(process.execPath,['-e','setTimeout(()=>{},600)'],{stdio:['ignore',1,2]}); worker.unref();`;
-  assert.equal(await run.exec(process.execPath, ['-e', script], 250), 'done');
+  // The command exits at once; its worker holds the output pipe past the time limit. The limit leaves a
+  // loaded machine time to start Node, and the worker holds the pipe for twice that.
+  const script = `const {spawn}=require('node:child_process'); console.log('done'); const worker=spawn(process.execPath,['-e','setTimeout(()=>{},4000)'],{stdio:['ignore',1,2]}); worker.unref();`;
+  assert.equal(await run.exec(process.execPath, ['-e', script], 2000), 'done');
 });
 
 test('adapter shutdown waits for its process group before close completes', async () => {
@@ -469,7 +471,12 @@ test('adapter shutdown waits for its process group before close completes', asyn
   const [line] = await once(child.stdout, 'data');
   const worker = Number(String(line).trim());
   await stopChild(child);
-  assert.throws(() => process.kill(worker, 0), { code: 'ESRCH' });
+  // The worker has been signalled and has exited, but on macOS it can stay a zombie (which still answers
+  // signal 0) until launchd reaps it, so allow a moment for that. A worker that was never stopped keeps
+  // running and fails here. EPERM can only mean its number now belongs to another account's process.
+  const gone = () => { try { process.kill(worker, 0); return false; } catch (error) { return ['ESRCH', 'EPERM'].includes(error.code); } };
+  for (const end = Date.now() + 2000; !gone() && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(gone(), 'the worker in the process group was stopped');
 });
 
 const web = (name) => readFileSync(new URL('../web/' + name, import.meta.url), 'utf8');
