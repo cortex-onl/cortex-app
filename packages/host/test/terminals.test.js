@@ -595,7 +595,11 @@ test('closing a terminal leaves a job that created its own session', { skip: set
   await out.ended().catch(() => {});
 });
 
-test('killing the terminal supervisor still ends a normal background job', async (t) => {
+// macOS ps has no session id column (`ps -o sess=` prints 0), so the host cannot find a dead supervisor's
+// session there; README, CLAIMS C194 and terminals.close say this is Linux only.
+const sessionReap = process.platform === 'linux' ? false : 'the host finds a dead supervisor\'s session by id only on Linux';
+
+test('killing the terminal supervisor still ends a normal background job', { skip: sessionReap }, async (t) => {
   const h = await setup(t);
   let child = 0;
   t.after(() => { if (child) { try { process.kill(child, 'SIGKILL'); } catch { /* already gone */ } } });

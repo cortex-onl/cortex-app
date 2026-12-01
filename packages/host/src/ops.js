@@ -176,7 +176,7 @@ export const OPS = [
     input: { id: ID('terminal') } },
   { name: 'terminals.resize', method: 'POST', scope: 'terminal', path: '/v1/terminals/{id}/size', summary: 'Record columns and rows for a later terminal opened without them. The open terminal keeps the size it was opened with; open sets the PTY and COLUMNS and LINES.',
     input: { id: ID('terminal'), cols: { ...TERMINAL_SIZE.cols, required: true }, rows: { ...TERMINAL_SIZE.rows, required: true } } },
-  { name: 'terminals.close', method: 'DELETE', scope: 'terminal', path: '/v1/terminals/{id}', summary: 'Close an open terminal and end its managed PTY process group and discoverable descendants. If the supervisor dies first, the host ends processes still in that terminal session before reporting the terminal closed. A job that creates an independent session may outlive it.',
+  { name: 'terminals.close', method: 'DELETE', scope: 'terminal', path: '/v1/terminals/{id}', summary: 'Close an open terminal and end its managed PTY process group and discoverable descendants. On Linux, if the supervisor dies first, the host ends processes still in that terminal session before reporting the terminal closed; on macOS a background job can outlive a supervisor that died first. A job that creates an independent session may outlive it.',
     input: { id: ID('terminal') } },
   { name: 'terminals.list', method: 'GET', scope: 'terminal', path: '/v1/terminals', summary: 'List the open terminals on this host.',
     input: {} },

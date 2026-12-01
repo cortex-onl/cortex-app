@@ -2810,7 +2810,7 @@
   "/v1/terminals/{id}": {
    "delete": {
     "operationId": "terminals.close",
-    "summary": "Close an open terminal and end its managed PTY process group and discoverable descendants. If the supervisor dies first, the host ends processes still in that terminal session before reporting the terminal closed. A job that creates an independent session may outlive it.",
+    "summary": "Close an open terminal and end its managed PTY process group and discoverable descendants. On Linux, if the supervisor dies first, the host ends processes still in that terminal session before reporting the terminal closed; on macOS a background job can outlive a supervisor that died first. A job that creates an independent session may outlive it.",
     "parameters": [
      {
       "name": "id",
