@@ -365,6 +365,17 @@ test('the packager explains when the Node executable lacks the SEA fuse', (t) =>
   assert.equal(existsSync(output), false);
 });
 
+test('the packaging and claims scripts run when started through a symlinked path', (t) => {
+  const root = temporary(t);
+  const link = join(root, 'scripts-link');
+  symlinkSync(at('../../../scripts'), link);
+  const usage = spawnSync(process.execPath, [join(link, 'package.mjs'), '--out-dir'], { encoding: 'utf8', timeout: 10000 });
+  assert.equal(usage.status, 1, usage.stderr);
+  assert.match(usage.stderr, /Usage: node scripts\/package\.mjs/);
+  const claims = spawnSync(process.execPath, [join(link, 'check-claims.mjs')], { encoding: 'utf8', timeout: 60000 });
+  assert.match(claims.stdout + claims.stderr, /claims: \d+ rows checked|docs\/|row \d+/);
+});
+
 test('the packager embeds the relative live OpenAPI document', (t) => {
   const root = temporary(t);
   const fixturePackager = packagerFixture(root);

@@ -193,7 +193,8 @@ export async function checkClaims(directory = repo) {
   return { errors, warnings, count: claims.size };
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Compare real paths so the check also runs from a symlinked checkout, such as one under /var on macOS.
+if (process.argv[1] && realpathSync(resolve(process.argv[1])) === fileURLToPath(import.meta.url)) {
   const { errors, warnings, count } = await checkClaims();
   for (const warning of warnings) console.warn(`warning: ${warning}`);
   for (const error of errors) console.error(error);
