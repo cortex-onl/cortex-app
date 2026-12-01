@@ -1,6 +1,6 @@
 // Check proof references and the annotations on the public pages. The host suite runs the tests.
 import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { decodeStringLiteral, javascriptTokens } from './javascript-source.mjs';
@@ -76,19 +76,58 @@ function repositoryPath(root, path) {
   }
 }
 
+function readTestFile(root, path) {
+  const expected = lstatSync(path);
+  if (!expected.isFile()) throw new Error('the test file must be a regular file');
+  // Do not follow a replacement symlink or block on a FIFO substituted before open.
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.dev !== expected.dev || opened.ino !== expected.ino
+      || repositoryPath(root, path) !== path) {
+      throw new Error('the test file changed before it could be read');
+    }
+    return readFileSync(fd, 'utf8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
 // Test names, all together and by canonical file path.
 // Only active test(...) calls with a quoted name count, decoded as Node shows them, and only from test files
 // whose real path is inside this repository.
-function testNames(root) {
-  const dir = join(root, 'packages/host/test');
+function testNames(root, errors) {
+  const testDir = 'packages/host/test';
   const names = new Set();
   const byFile = new Map();
-  const outside = [];
-  for (const file of readdirSync(dir).filter((name) => name.endsWith('.test.js'))) {
-    const key = `packages/host/test/${file}`;
+  names.byFile = byFile;
+  const dir = repositoryPath(root, testDir);
+  if (!dir) {
+    errors.push(`${testDir}: the test directory must resolve inside this repository before its tests are listed`);
+    return names;
+  }
+  let files;
+  try {
+    files = readdirSync(dir);
+  } catch {
+    errors.push(`${testDir}: the test directory could not be listed`);
+    return names;
+  }
+  for (const file of files) {
+    if (!file.endsWith('.test.js')) continue;
+    const key = `${testDir}/${file}`;
     const path = repositoryPath(root, key);
-    if (!path) { outside.push(key); continue; }
-    const source = readFileSync(path, 'utf8');
+    if (!path) {
+      errors.push(`${key}: the test file resolves outside this repository, so its tests are not read`);
+      continue;
+    }
+    let source;
+    try {
+      source = readTestFile(root, path);
+    } catch {
+      errors.push(`${key}: could not read a verified regular test file inside this repository`);
+      continue;
+    }
     const tokens = [...javascriptTokens(source)];
     const own = new Set();
     for (const [index, token] of tokens.entries()) {
@@ -102,8 +141,6 @@ function testNames(root) {
     }
     byFile.set(path, own);
   }
-  names.byFile = byFile;
-  names.outside = outside;
   return names;
 }
 
@@ -301,15 +338,13 @@ export async function checkClaims(directory = repo) {
   const errors = [];
   const warnings = [];
   const claims = new Map();
-  const names = testNames(root);
+  const names = testNames(root, errors);
   const read = (file) => readFileSync(join(root, file), 'utf8');
   function proofFile(file) {
     const path = realpathSync(resolve(root, file));
     if (!path.startsWith(root + sep)) throw new Error('proof path must stay in this repository');
     return path;
   }
-
-  for (const file of names.outside) errors.push(`${file}: the test file resolves outside this repository, so its tests are not read`);
 
   const table = read('docs/CLAIMS.md').split(/^## Claims we make\s*$/m)[1]?.split(/^## /m)[0] || '';
   for (const line of table.split('\n').filter((row) => /^\|\s*C/.test(row))) {

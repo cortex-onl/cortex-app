@@ -464,3 +464,24 @@ test('the claims check refuses a claim outside the Claims we make registry', (t)
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /row 8's check names a claim that does not exist: C999/);
 });
+
+test('the claims check refuses an outside test directory before listing its names', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md + '\n', (temp) => {
+    const outside = join(dirname(temp), 'outside');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'outside-listing-sentinel.test.js'), '');
+    const tests = join(temp, 'packages/host/test');
+    rmSync(tests, { recursive: true });
+    symlinkSync(outside, tests, 'dir');
+  });
+  assert.equal(result.status, 1, result.stdout);
+  assert.doesNotMatch(result.stderr, /outside-listing-sentinel/);
+  assert.match(result.stderr, /packages\/host\/test: the test directory must resolve inside this repository before its tests are listed/);
+});
+
+test('the claims check refuses a non-regular test file', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md + '\n',
+    (temp) => mkdirSync(join(temp, 'packages/host/test/directory.test.js')));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /packages\/host\/test\/directory\.test\.js: could not read a verified regular test file/);
+});
