@@ -938,7 +938,7 @@ test('the scorecard lists the memory row as not assessed until T3 Code\'s sessio
   assert.match(cells[3], /passes the host’s ownership, permission and link checks/);
   assert.match(cells[3], /does not exercise a real proposal queue\./);
   assert.match(cells[4], /^Not assessed\./);
-  assert.match(cells[4], /T3 Code’s server source, including its session and orchestration code, was not read for this row\./);
+  assert.match(cells[4], /T3 Code’s session and orchestration code was not read for this row\./);
   assert.doesNotMatch(cells[4], /apps\/server\/src/);
   for (const name of [
     'memory capture runs only on request and uses the exact proposal-only argv',
