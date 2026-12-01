@@ -166,3 +166,65 @@ test('a nested sparse checkout reviews the edited file in the session folder', a
   assert.match(result.patch, /\n\+edited\n/);
   assert.equal(result.patch.includes('skip'), false);
 });
+
+async function separateWork(root, name) {
+  const gitDir = join(root, `${name}.git`);
+  const work = join(root, name);
+  mkdirSync(work, { mode: 0o700 });
+  execFileSync('git', ['init', '-q', '--separate-git-dir', gitDir, '-b', 'main', work]);
+  writeFileSync(join(work, 'note.txt'), 'before\n');
+  git(work, ['add', 'note.txt']);
+  git(work, ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base']);
+  writeFileSync(join(work, 'note.txt'), 'before\nedited\n');
+  return { gitDir, work: realpathSync(work) };
+}
+
+function assertOneEdit(result) {
+  assert.equal(result.git, true, result.summary);
+  assert.equal(result.truncated, false, `${result.summary}\n${result.patch}`);
+  assert.deepEqual(result.files.map((file) => [file.path, file.change]), [['note.txt', 'modified']]);
+  assert.match(result.patch, /\n\+edited\n/);
+}
+
+test('a plain separate Git directory reviews the edited file', async (t) => {
+  const { gitDir, work } = await separateWork(rootDir(t), 'plain');
+  const listed = spawnSync('git', ['config', '--file', join(gitDir, 'config'), '--get', 'core.worktree'], { encoding: 'utf8' });
+  assert.equal(listed.status, 1, listed.stdout);
+  assertOneEdit(await changes(work));
+});
+
+test('a quoted core.worktree with an inline comment reviews the edited file', async (t) => {
+  const { gitDir, work } = await separateWork(rootDir(t), 'quoted');
+  const file = join(gitDir, 'config');
+  const lines = readFileSync(file, 'utf8').split('\n').filter((line) => !/^\s*worktree\s*=/i.test(line));
+  const out = [];
+  let inserted = false;
+  for (const line of lines) {
+    out.push(line);
+    if (!inserted && line.trim().toLowerCase() === '[core]') {
+      out.push(`\tworktree = ${JSON.stringify(work)} # inline comment`);
+      inserted = true;
+    }
+  }
+  if (!inserted) out.push('[core]', `\tworktree = ${JSON.stringify(work)} # inline comment`);
+  writeFileSync(file, `${out.filter((line, index, all) => line !== '' || index !== all.length - 1).join('\n')}\n`);
+  assert.match(readFileSync(file, 'utf8'), /worktree = "[^"]+" # inline comment/);
+  assertOneEdit(await changes(work));
+});
+
+test('a fifo Git entry is refused by name', async (t) => {
+  const root = rootDir(t);
+  const repo = join(root, 'repo');
+  mkdirSync(repo, { mode: 0o700 });
+  const made = spawnSync('mkfifo', [join(repo, '.git')], { encoding: 'utf8' });
+  if (made.status !== 0) {
+    t.skip('mkfifo is not available');
+    return;
+  }
+  const result = await changes(realpathSync(repo));
+  assert.equal(result.git, false);
+  assert.equal(result.patch, '');
+  assert.deepEqual(result.files, []);
+  assert.match(result.summary, /fifo/);
+  assert.doesNotMatch(result.summary, /not a git repository/);
+});

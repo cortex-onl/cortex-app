@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import { lstat, mkdir, mkdtemp, open, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { gitEnv, gitSettings, rawAttributes } from './git-runtime.js';
 
 const GITDIR_PREFIX = 'gitdir: ';
@@ -42,28 +42,21 @@ async function readBounded(path, max) {
   }
 }
 
-function unquote(value) {
-  if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
-    return value.slice(1, -1).replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\"/g, '"').replace(/\\\\/g, '\\');
-  }
-  return value;
-}
+const refused = (summary) => ({ refusal: summary });
 
-function coreWorktree(config) {
-  let section = '';
-  let found = null;
-  for (const raw of config.split('\n')) {
-    const line = raw.replace(/\r$/, '').trim();
-    if (!line || line.startsWith('#') || line.startsWith(';')) continue;
-    if (line.startsWith('[')) {
-      section = /^\[core\]$/i.test(line) ? 'core' : '';
-      continue;
-    }
-    if (section !== 'core') continue;
-    const match = /^worktree\s*=\s*(.*)$/i.exec(line);
-    if (match) found = unquote(match[1].trim());
-  }
-  return found;
+const FIFO_GIT = 'This folder\'s .git entry is a fifo, which Cortex does not review. Use a normal Git directory, a separate Git directory, or a registered linked worktree.';
+const ODD_GIT = 'This folder\'s .git entry is not a Git directory or a gitfile, which Cortex does not review. Use a normal Git directory, a separate Git directory, or a registered linked worktree.';
+const BROKEN_WORKTREE = 'This separate Git directory sets core.worktree to a path Cortex cannot resolve. Cortex will not review it. Point core.worktree at this work tree, or unset it, and review the folder again.';
+
+// Git parses quotes and inline comments. A hand-written scan does not.
+async function configuredWorktree(gitDir) {
+  const git = runGit(gitDir, { ...gitEnv(), GIT_NO_LAZY_FETCH: '1' });
+  const value = await git(['config', '--file', join(gitDir, 'config'), '--no-includes', '--get', 'core.worktree'], { accepts: [0, 1] });
+  if (value === null) return { error: true };
+  const raw = value.trim();
+  if (!raw) return { path: null };
+  try { return { path: await realpath(isAbsolute(raw) ? raw : resolve(gitDir, raw)) }; }
+  catch { return { missing: true }; }
 }
 
 async function objectsInside(common) {
@@ -86,24 +79,38 @@ async function objectsOf(gitDir) {
 }
 
 // Objects are used only when this directory is the work tree of its Git directory:
-// the parent of a normal .git directory, core.worktree, or a linked worktree gitdir file.
+// the parent of a normal .git directory, core.worktree, a linked worktree gitdir file,
+// or a plain separate Git directory that is not another folder's .git.
 async function ownedObjects(dir, dot, stat) {
   const root = await realpath(dir);
   if (stat.isDirectory()) return objectsInside(dot);
+  if (stat.isFIFO()) return refused(FIFO_GIT);
   let gitDir;
-  if (stat.isSymbolicLink()) gitDir = await realpath(dot);
-  else if (stat.isFile()) {
+  if (stat.isSymbolicLink()) {
+    try { gitDir = await realpath(dot); }
+    catch { return null; }
+  } else if (stat.isFile()) {
     const line = (await readBounded(dot, 16_384))?.split('\n', 1)[0]?.replace(/\r$/, '');
     if (!line?.startsWith(GITDIR_PREFIX)) return null;
     const named = line.slice(GITDIR_PREFIX.length).trim();
     if (!named) return null;
-    gitDir = await realpath(resolve(root, named));
-  } else return null;
-  if (!(await lstat(gitDir)).isDirectory()) return null;
+    try { gitDir = await realpath(resolve(root, named)); }
+    catch { return null; }
+  } else return refused(ODD_GIT);
+  try { if (!(await lstat(gitDir)).isDirectory()) return null; }
+  catch { return null; }
   const back = (await readBounded(join(gitDir, 'gitdir'), 16_384))?.split('\n', 1)[0]?.replace(/\r$/, '').trim();
-  if (back && await realpath(resolve(gitDir, back)) === await realpath(dot)) return objectsOf(gitDir);
-  const worktree = coreWorktree(await readBounded(join(gitDir, 'config'), 1_048_576) || '');
-  if (!worktree || await realpath(resolve(gitDir, worktree)) !== root) return null;
+  if (back) {
+    try {
+      if (await realpath(resolve(gitDir, back)) === await realpath(dot)) return objectsOf(gitDir);
+    } catch { /* The back-pointer is not usable, so try the other bindings. */ }
+  }
+  const worktree = await configuredWorktree(gitDir);
+  if (worktree.error) return null;
+  if (worktree.path === root) return objectsOf(gitDir);
+  if (worktree.missing) return refused(BROKEN_WORKTREE);
+  if (worktree.path) return null;
+  if (basename(gitDir) === '.git' && dirname(gitDir) !== root) return null;
   return objectsOf(gitDir);
 }
 
@@ -178,6 +185,7 @@ export async function reviewGit(cwd, compare) {
   try { owned = await findWorktreeObjects(cwd); }
   catch { return null; }
   if (!owned) return null;
+  if (owned.refusal) return { git: false, branch: null, summary: owned.refusal, files: [], patch: '', truncated: false };
   const env = { ...gitEnv(), GIT_NO_LAZY_FETCH: '1' };
   const metadata = runGit(cwd, env);
   const inside = await metadata(['rev-parse', '--is-inside-work-tree']);
