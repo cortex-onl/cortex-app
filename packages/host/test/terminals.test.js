@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import childProcess, { execFile, spawn, spawnSync } from 'node:child_process';
+import childProcess, { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs, { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -12,6 +12,149 @@ import { promisify } from 'node:util';
 import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
 import { createHost } from '../src/server.js';
 
+const homes = new Set();
+process.on('exit', () => {
+  for (const home of homes) {
+    try { rmSync(home, { recursive: true, force: true }); } catch { /* already removed */ }
+  }
+});
+
+function deadline(ms) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  return { signal: controller.signal, clear: () => clearTimeout(timer) };
+}
+
+function childExit(child, ms) {
+  const budget = deadline(ms);
+  return once(child, 'exit', { signal: budget.signal }).finally(() => budget.clear());
+}
+
+async function onceEvent(emitter, event, ms) {
+  const budget = deadline(ms);
+  try { return await once(emitter, event, { signal: budget.signal }); }
+  finally { budget.clear(); }
+}
+
+async function withDeadline(promise, ms) {
+  const budget = deadline(ms);
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        budget.signal.addEventListener('abort', () => reject(Object.assign(new Error('timed out'), { name: 'AbortError' })), { once: true });
+      }),
+    ]);
+  } finally { budget.clear(); }
+}
+
+function exitedState(pid) {
+  if (process.platform === 'linux') {
+    try {
+      const text = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+      const state = text.slice(text.lastIndexOf(')') + 2).trim()[0];
+      return state === 'Z' || state === 'X';
+    } catch { return true; }
+  }
+  if (process.platform === 'darwin') {
+    try {
+      const stdout = execFileSync('/bin/ps', ['-o', 'stat=', '-p', String(pid)], {
+        encoding: 'utf8', timeout: 1000, env: { LC_ALL: 'C' },
+      });
+      const state = stdout.trim();
+      return !state || /^[ZX]/.test(state);
+    } catch { return true; }
+  }
+  return false;
+}
+
+function pidAlive(pid) {
+  try { process.kill(pid, 0); }
+  catch (error) { return error.code === 'EPERM' && !exitedState(pid); }
+  return !exitedState(pid);
+}
+
+function processRows() {
+  if (process.platform === 'linux') {
+    const rows = [];
+    for (const entry of fs.readdirSync('/proc')) {
+      if (!/^\d+$/.test(entry)) continue;
+      let text;
+      try { text = fs.readFileSync(`/proc/${entry}/stat`, 'utf8'); }
+      catch { continue; }
+      const mark = text.lastIndexOf(')');
+      if (mark < 0) continue;
+      const ppid = Number(text.slice(mark + 2).trim().split(/\s+/)[1]);
+      if (Number.isInteger(ppid)) rows.push({ pid: Number(entry), ppid });
+    }
+    return rows;
+  }
+  const stdout = execFileSync('/bin/ps', ['-ax', '-o', 'pid=', '-o', 'ppid='], {
+    encoding: 'utf8', timeout: 3000, env: { LC_ALL: 'C' }, maxBuffer: 4 * 1024 * 1024,
+  });
+  const rows = [];
+  for (const line of stdout.split('\n')) {
+    const match = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
+    if (match) rows.push({ pid: Number(match[1]), ppid: Number(match[2]) });
+  }
+  return rows;
+}
+
+function descendantPids(root, rows) {
+  const children = new Map();
+  for (const row of rows) {
+    const list = children.get(row.ppid);
+    if (list) list.push(row.pid);
+    else children.set(row.ppid, [row.pid]);
+  }
+  const pids = [];
+  const stack = [root];
+  const seen = new Set();
+  while (stack.length) {
+    const pid = stack.pop();
+    if (!Number.isInteger(pid) || pid <= 1 || seen.has(pid)) continue;
+    seen.add(pid);
+    pids.push(pid);
+    for (const child of children.get(pid) ?? []) stack.push(child);
+  }
+  return pids;
+}
+
+function killRecordedTree(root) {
+  let rows = [];
+  try { rows = processRows(); } catch { rows = []; }
+  const pids = rows.length ? descendantPids(root, rows) : [root];
+  for (const pid of pids) {
+    try { process.kill(pid, 'SIGKILL'); }
+    catch (error) {
+      if (error.code !== 'ESRCH' && error.code !== 'EPERM') throw error;
+    }
+  }
+}
+
+async function waitGone(pids, ms = 4000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    if (pids.every((pid) => !pidAlive(pid))) return;
+    if (Date.now() >= end) return;
+    await delay(50);
+  }
+}
+
+async function within(promise, ms) {
+  let timer;
+  const limit = new Promise((resolve) => { timer = setTimeout(resolve, ms); });
+  try { await Promise.race([promise, limit]); }
+  finally { clearTimeout(timer); }
+}
+
+async function stopManager(manager) {
+  const roots = manager.supervisorPids();
+  await within(Promise.resolve(manager.shutdown()), 5000);
+  for (const pid of roots) if (pidAlive(pid)) killRecordedTree(pid);
+  await waitGone(roots);
+}
+
 const root = '/v1/terminals';
 const routes = [
   ['open', 'POST', root], ['list', 'GET', root], ['write', 'POST', root + '/{id}/input'],
@@ -20,6 +163,7 @@ const routes = [
 
 async function setup(t) {
   const home = mkdtempSync(join(tmpdir(), 'cortex-terminal-'));
+  homes.add(home);
   const cwd = realpathSync(join(home, '..'));
   const project = join(realpathSync(home), 'project');
   mkdirSync(project);
@@ -32,19 +176,45 @@ async function setup(t) {
   Object.assign(process.env, env);
   const host = createHost({ home });
   host.server.listen(0, '127.0.0.1');
-  const stop = () => new Promise((resolve, reject) => host.server.close((err) => err ? reject(err) : resolve()));
-  t.after(async () => {
+  const tracked = new Set();
+  let released = false;
+  async function release() {
+    if (released) return;
+    released = true;
+    const roots = [...host.terminals.supervisorPids(), ...tracked];
+    await within(host.terminals.shutdown(), 5000);
     if (host.server.listening) {
       host.server.closeAllConnections();
-      await stop();
+      await within(new Promise((resolve) => host.server.close(() => resolve())), 5000);
     }
-    for (const [key, value] of Object.entries(before)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-    rmSync(home, { recursive: true, force: true });
+    for (const pid of roots) if (pidAlive(pid)) killRecordedTree(pid);
+    await waitGone(roots);
+  }
+  const stop = () => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('host close timed out')), 15000);
+    host.server.close((error) => {
+      clearTimeout(timer);
+      if (error) reject(error);
+      else resolve();
+    });
   });
-  await once(host.server, 'listening');
+  const track = (child) => {
+    if (child?.pid) tracked.add(child.pid);
+    child?.once?.('exit', () => tracked.delete(child.pid));
+    return child;
+  };
+  t.after(async () => {
+    try { await release(); }
+    finally {
+      for (const [key, value] of Object.entries(before)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      rmSync(home, { recursive: true, force: true });
+      homes.delete(home);
+    }
+  });
+  await onceEvent(host.server, 'listening', 5000);
   const port = host.server.address().port;
   assert.ok(port > 7700);
   const base = `http://127.0.0.1:${port}`;
@@ -74,8 +244,30 @@ async function setup(t) {
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = '', output = '', replay, raw = Buffer.alloc(0), replayBytes, replayState;
     const decoder = new TextDecoder();
+    async function readChunk() {
+      const budget = deadline(20000);
+      const pending = reader.read();
+      let settled = false;
+      try {
+        return await new Promise((resolve, reject) => {
+          const finish = (fn, value) => {
+            if (settled) return;
+            settled = true;
+            budget.clear();
+            fn(value);
+          };
+          budget.signal.addEventListener('abort', () => {
+            finish(reject, Object.assign(new Error('terminal stream read timed out'), { name: 'AbortError' }));
+          }, { once: true });
+          pending.then((value) => finish(resolve, value), (error) => finish(reject, error));
+        });
+      } catch (error) {
+        if (error?.name === 'AbortError') await reader.cancel().catch(() => {});
+        throw error;
+      }
+    }
     async function pump() {
-      const { value, done } = await reader.read();
+      const { value, done } = await readChunk();
       if (done) return false;
       buffer += value;
       for (let end; (end = buffer.indexOf('\n\n')) >= 0;) {
@@ -100,10 +292,19 @@ async function setup(t) {
       replayState,
       currentBytes: () => raw,
       async until(pattern) {
-        while (!pattern.test(output)) assert.ok(await pump(), `stream closed waiting for ${pattern}`);
+        const end = Date.now() + 20000;
+        while (!pattern.test(output)) {
+          if (Date.now() >= end) assert.fail(`timed out waiting for ${pattern}`);
+          assert.ok(await pump(), `stream closed waiting for ${pattern}`);
+        }
         return output;
       },
-      async ended() { while (await pump()) { /* wait for EOF */ } },
+      async ended() {
+        const end = Date.now() + 20000;
+        while (await pump()) {
+          if (Date.now() >= end) throw new Error('terminal stream did not end');
+        }
+      },
       stop: () => reader.cancel(),
     };
   }
@@ -111,10 +312,10 @@ async function setup(t) {
   const write = (id, data) => ok('POST', `${root}/${id}/input`, { data });
   const pair = (scopes) => ok('POST', '/v1/devices/pairings', scopes ? { scopes } : {});
   const claim = (code) => ok('POST', '/v1/pair', { code }, null);
-  return { home, cwd, project, base, manager: host.terminals, token: host.token, request, ok, refuse, stream, stop, open, write, pair, claim };
+  return { home, cwd, project, base, manager: host.terminals, token: host.token, request, ok, refuse, stream, stop, open, write, pair, claim, release, track };
 }
 
-test('a terminal runs in its folder with a real TTY and streams live output', async (t) => {
+test('a terminal runs in its folder with a real TTY and streams live output', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const term = await h.open();
   assert.equal(term.cwd, h.project);
@@ -128,7 +329,7 @@ test('a terminal runs in its folder with a real TTY and streams live output', as
   await out.stop();
 });
 
-test('terminal shells do not inherit host-only environment variables', async (t) => {
+test('terminal shells do not inherit host-only environment variables', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   process.env.CORTEX_HOST_TOKEN = 'host-secret-marker';
   process.env.CORTEX_PRIVATE_MARKER = 'private-environment-marker';
@@ -142,7 +343,7 @@ test('terminal shells do not inherit host-only environment variables', async (t)
   assert.match(await out.until(/token:unset marker:unset/), /token:unset marker:unset/);
 });
 
-test('the default device lacks terminal scope on every terminal operation', async (t) => {
+test('the default device lacks terminal scope on every terminal operation', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const device = await h.claim((await h.pair()).code);
   assert.deepEqual(device.scopes, ['read', 'approve']);
@@ -168,7 +369,7 @@ async function gone(pid) {
   assert.fail(`process ${pid} still exists after terminal teardown`);
 }
 
-test('closing a terminal ends its shell, foreground job and background job', async (t) => {
+test('closing a terminal ends its shell, foreground job and background job', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const { id, pid } = await h.open();
   const out = await h.stream(id);
@@ -193,7 +394,7 @@ test('a terminal whose shell exits on its own closes and leaves no process behin
   await h.refuse(404, 'unknown_terminal', 'POST', `${root}/${id}/input`, { data: 'echo late\n' });
 });
 
-test('terminal requests refuse bad folders and oversized or invalid input', async (t) => {
+test('terminal requests refuse bad folders and oversized or invalid input', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const cwd = await h.refuse(422, 'terminal_bad_cwd', 'POST', root, { cwd: join(h.project, 'missing') });
   assert.equal(cwd.field, 'cwd');
@@ -252,7 +453,7 @@ test('the VT100 parser cancels escape strings and tracks application cursor mode
   assert.equal(parseTerminal(resumed, 'x').applicationCursor, true);
 });
 
-test('session-linked terminal input and output stay out of every session log', async (t) => {
+test('session-linked terminal input and output stay out of every session log', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const sessions = await Promise.all([h.project, h.cwd].map((cwd) => h.ok('POST', '/v1/sessions', { cwd, agent: 'mock' })));
   const { id, cwd } = await h.open({ session_id: sessions[0].id, cwd: h.cwd });
@@ -268,7 +469,7 @@ test('session-linked terminal input and output stay out of every session log', a
   await out.ended();
 });
 
-test('a caller folder with a symlink and dot-dot opens its physical directory', async (t) => {
+test('a caller folder with a symlink and dot-dot opens its physical directory', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const actual = join(h.home, 'actual');
   const child = join(actual, 'child');
@@ -281,7 +482,7 @@ test('a caller folder with a symlink and dot-dot opens its physical directory', 
   assert.match(await out.until(new RegExp(actual.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))), new RegExp(actual));
 });
 
-test('a replaced session folder is refused before terminal startup', async (t) => {
+test('a replaced session folder is refused before terminal startup', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const actual = join(h.home, 'actual');
   mkdirSync(actual);
@@ -293,7 +494,7 @@ test('a replaced session folder is refused before terminal startup', async (t) =
   assert.equal(error.field, 'cwd');
 });
 
-test('terminal output replays exactly the latest 256 KiB and closes on revocation', async (t) => {
+test('terminal output replays exactly the latest 256 KiB and closes on revocation', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const device = await h.claim((await h.pair(['terminal'])).code);
   const { id } = await h.open(undefined, device.token);
@@ -312,7 +513,7 @@ test('terminal output replays exactly the latest 256 KiB and closes on revocatio
   await live.stop();
 });
 
-test('terminal output transports non-UTF-8 bytes without server replacement', async (t) => {
+test('terminal output transports non-UTF-8 bytes without server replacement', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const { id } = await h.open();
   const live = await h.stream(id);
@@ -323,7 +524,7 @@ test('terminal output transports non-UTF-8 bytes without server replacement', as
   await live.stop();
 });
 
-test('terminal replay carries control state when its byte window starts inside a string', async (t) => {
+test('terminal replay carries control state when its byte window starts inside a string', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const { id } = await h.open();
   const live = await h.stream(id);
@@ -344,7 +545,7 @@ test('terminal replay carries control state when its byte window starts inside a
   await Promise.all([live.stop(), replay.stop()]);
 });
 
-test('terminal resize sets the PTY and records dimensions for future shells without input', async (t) => {
+test('terminal resize sets the PTY and records dimensions for future shells without input', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const first = await h.open({ cwd: h.project, cols: 81, rows: 25 });
   const out = await h.stream(first.id);
@@ -364,7 +565,7 @@ test('terminal resize sets the PTY and records dimensions for future shells with
   await Promise.all([out.stop(), next.stop()]);
 });
 
-test('stopping the host ends open terminals and their output connections', async (t) => {
+test('stopping the host ends open terminals and their output connections', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const { id, pid } = await h.open();
   const out = await h.stream(id);
@@ -375,7 +576,7 @@ test('stopping the host ends open terminals and their output connections', async
   await Promise.all([out.ended(), gone(pid), gone(child)]);
 });
 
-test('a missing script program refuses terminal open with a fix', async (t) => {
+test('a missing script program refuses terminal open with a fix', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const path = process.env.PATH;
   process.env.PATH = h.project;
@@ -385,7 +586,7 @@ test('a missing script program refuses terminal open with a fix', async (t) => {
   } finally { process.env.PATH = path; }
 });
 
-test('terminal startup tries a later compatible launcher', async (t) => {
+test('terminal startup tries a later compatible launcher', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const path = process.env.PATH;
   const shell = process.env.SHELL;
@@ -404,7 +605,7 @@ test('terminal startup tries a later compatible launcher', async (t) => {
   }
 });
 
-test('terminal startup refuses a shell that exits immediately', async (t) => {
+test('terminal startup refuses a shell that exits immediately', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const shell = process.env.SHELL;
   const dead = join(h.home, 'dead-shell');
@@ -448,7 +649,30 @@ test('terminal startup refuses a shell that exits and stays unreaped', { timeout
   } finally { process.env.PATH = path; }
 });
 
-test('terminal operations are documented over HTTP and callable from MCP and CLI where applicable', async (t) => {
+test('teardown after a failed terminal body leaves no supervisor or shell', { timeout: 60000 }, async (t) => {
+  const h = await setup(t);
+  const term = await h.open();
+  const out = await h.stream(term.id);
+  await h.write(term.id, 'sleep 1000 & echo child-$!\n');
+  const text = await out.until(/child-\d+/);
+  const child = Number(/child-(\d+)/.exec(text)[1]);
+  const supervisor = await supervisorPid(term.pid);
+  let failed = false;
+  try {
+    throw new Error('simulated failure');
+  } catch (error) {
+    assert.equal(error.message, 'simulated failure');
+    failed = true;
+  }
+  assert.equal(failed, true);
+  await out.stop().catch(() => {});
+  await h.release();
+  await gone(supervisor);
+  await gone(term.pid);
+  await gone(child);
+});
+
+test('terminal operations are documented over HTTP and callable from MCP and CLI where applicable', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const api = await h.ok('GET', '/openapi.json');
   const guide = await h.ok('GET', '/llms.txt');
@@ -481,7 +705,7 @@ test('terminal operations are documented over HTTP and callable from MCP and CLI
   await h.ok('DELETE', `${root}/${terminal.id}`);
 });
 
-test('the CLI accepts a literal terminal value beginning with two hyphens', async (t) => {
+test('the CLI accepts a literal terminal value beginning with two hyphens', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const terminal = await h.open();
   const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
@@ -595,7 +819,7 @@ async function supervisorPid(shellPid) {
   assert.fail('terminal supervisor was not in the shell parent chain');
 }
 
-test('terminal replay keeps application cursor mode set before the retained window', async (t) => {
+test('terminal replay keeps application cursor mode set before the retained window', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const { id } = await h.open();
   const live = await h.stream(id);
@@ -615,7 +839,7 @@ test('terminal replay keeps application cursor mode set before the retained wind
 const setsidProbe = spawnSync('setsid', ['true']);
 const setsidSkip = setsidProbe.error || setsidProbe.status !== 0 ? 'setsid is not available' : false;
 
-test('closing a terminal leaves a job that created its own session', { skip: setsidSkip }, async (t) => {
+test('closing a terminal leaves a job that created its own session', { timeout: 60000, skip: setsidSkip }, async (t) => {
   const h = await setup(t);
   let child = 0;
   t.after(() => { if (child) { try { process.kill(child, 'SIGKILL'); } catch { /* already gone */ } } });
@@ -633,7 +857,7 @@ test('closing a terminal leaves a job that created its own session', { skip: set
 // session there; README, CLAIMS C194 and terminals.close say this is Linux only.
 const sessionReap = process.platform === 'linux' ? false : 'BSD ps cannot identify the original PTY session after the shell or supervisor exits';
 
-test('killing the terminal supervisor still ends a normal background job', { skip: sessionReap }, async (t) => {
+test('killing the terminal supervisor still ends a normal background job', { timeout: 60000, skip: sessionReap }, async (t) => {
   const h = await setup(t);
   let child = 0;
   t.after(() => { if (child) { try { process.kill(child, 'SIGKILL'); } catch { /* already gone */ } } });
@@ -667,17 +891,17 @@ test('the terminal supervisor loads through the single-file Node entry', async (
   assert.ok(supervisorStopMs >= 4 * 1500 + 80 + 80 + 250);
 });
 
-test('a killed host leaves its terminal supervisor to reap the PTY', async (t) => {
+test('a killed host leaves its terminal supervisor to reap the PTY', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   await h.stop();
   const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
   const port = new URL(h.base).port;
-  const host = spawn(process.execPath, [cli, 'serve', '--port', port], {
+  const host = h.track(spawn(process.execPath, [cli, 'serve', '--port', port], {
     env: process.env, stdio: ['ignore', 'pipe', 'ignore'],
-  });
-  const exited = once(host, 'exit');
+  }));
+  const exited = childExit(host, 30000);
   try {
-    await once(host.stdout, 'data', { signal: AbortSignal.timeout(5000) });
+    await onceEvent(host.stdout, 'data', 5000);
     host.stdout.resume();
     const { id, pid } = await h.open();
     const out = await h.stream(id);
@@ -688,21 +912,21 @@ test('a killed host leaves its terminal supervisor to reap the PTY', async (t) =
     await Promise.all([out.ended().catch(() => {}), gone(pid), gone(child)]);
   } finally {
     if (host.exitCode === null && host.signalCode === null) host.kill('SIGKILL');
-    await exited;
+    await withDeadline(exited.catch(() => {}), 5000).catch(() => {});
   }
 });
 
-test('the serve command waits for terminal teardown on SIGTERM', async (t) => {
+test('the serve command waits for terminal teardown on SIGTERM', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   await h.stop(); // Reuse the selected loopback port and the temporary host home.
   const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
   const port = new URL(h.base).port;
-  const host = spawn(process.execPath, [cli, 'serve', '--port', port], {
+  const host = h.track(spawn(process.execPath, [cli, 'serve', '--port', port], {
     env: process.env, stdio: ['ignore', 'pipe', 'ignore'],
-  });
-  const exited = once(host, 'exit');
+  }));
+  const exited = childExit(host, 30000);
   try {
-    await once(host.stdout, 'data', { signal: AbortSignal.timeout(5000) });
+    await onceEvent(host.stdout, 'data', 5000);
     host.stdout.resume();
     const { id, pid } = await h.open();
     const out = await h.stream(id);
@@ -714,7 +938,7 @@ test('the serve command waits for terminal teardown on SIGTERM', async (t) => {
     await Promise.all([out.ended(), gone(pid), gone(child)]);
   } finally {
     if (host.exitCode === null && host.signalCode === null) host.kill('SIGTERM');
-    await exited;
+    await withDeadline(exited.catch(() => {}), 5000).catch(() => {});
   }
 });
 
@@ -737,7 +961,7 @@ function signalFixture(pid, name) {
   try { process.kill(pid, name); } catch (error) { if (error.code !== 'ESRCH') throw error; }
 }
 
-test('closing stays listed, ends streams, refuses new I/O and shares concurrent DELETE', async (t) => {
+test('closing stays listed, ends streams, refuses new I/O and shares concurrent DELETE', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const { id, pid } = await h.open();
   const path = `${root}/${id}`;
@@ -777,7 +1001,7 @@ test('closing stays listed, ends streams, refuses new I/O and shares concurrent 
   assert.deepEqual(await h.ok('GET', root), { terminals: [] });
 });
 
-test('failed fallback stays listed and can retry after supervisor exit', { skip: sessionReap }, async (t) => {
+test('failed fallback stays listed and can retry after supervisor exit', { timeout: 60000, skip: sessionReap }, async (t) => {
   const h = await setup(t);
   const { id, pid } = await h.open();
   const path = `${root}/${id}`;
@@ -807,11 +1031,14 @@ test('failed fallback stays listed and can retry after supervisor exit', { skip:
   assert.deepEqual(await h.ok('GET', root), { terminals: [] });
 });
 
-test('fallback rechecks membership and process identity immediately before signaling', { skip: sessionReap }, async (t) => {
+test('fallback rechecks membership and process identity immediately before signaling', { timeout: 60000, skip: sessionReap }, async (t) => {
   const h = await setup(t);
   const unrelated = spawn(process.execPath, ['-e', 'setInterval(() => {}, 5000)'], { detached: true, stdio: 'ignore' });
-  const ended = once(unrelated, 'exit');
-  t.after(async () => { unrelated.kill('SIGKILL'); await ended; });
+  const ended = childExit(unrelated, 10000);
+  t.after(async () => {
+    if (unrelated.exitCode === null && unrelated.signalCode === null) unrelated.kill('SIGKILL');
+    await withDeadline(ended.catch(() => {}), 5000).catch(() => {});
+  });
   const realExec = childProcess.execFile;
   const promisedExec = promisify(realExec);
   let shell;
@@ -829,7 +1056,7 @@ test('fallback rechecks membership and process identity immediately before signa
   t.after(() => { childProcess.execFile = realExec; syncBuiltinESMExports(); });
   const { Terminals } = await import('../src/terminals.js?pid-reuse-fixture');
   const manager = new Terminals();
-  t.after(() => manager.shutdown());
+  t.after(() => stopManager(manager));
   ({ pid: shell } = await manager.open({ cwd: h.project }));
 
   const read = fs.readFileSync;
@@ -859,7 +1086,7 @@ test('fallback rechecks membership and process identity immediately before signa
   await gone(shell);
 });
 
-test('a supervisor that reports unconfirmed cleanup can retry while still running', async (t) => {
+test('a supervisor that reports unconfirmed cleanup can retry while still running', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const realSpawn = childProcess.spawn;
   let worker;
@@ -889,7 +1116,7 @@ test('a supervisor that reports unconfirmed cleanup can retry while still runnin
   await gone(pid);
 });
 
-test('a folder swapped after validation gets the structured cwd refusal', async (t) => {
+test('a folder swapped after validation gets the structured cwd refusal', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const session = await h.ok('POST', '/v1/sessions', { cwd: h.project, agent: 'mock' });
   const access = fs.accessSync;
@@ -912,7 +1139,7 @@ test('a folder swapped after validation gets the structured cwd refusal', async 
   assert.deepEqual(await h.ok('GET', root), { terminals: [] });
 });
 
-test('a folder substituted between spawn and worker launch is a cwd refusal', async (t) => {
+test('a folder substituted between spawn and worker launch is a cwd refusal', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const spawnReal = childProcess.spawn;
   let swapped = false;
@@ -933,7 +1160,7 @@ test('a folder substituted between spawn and worker launch is a cwd refusal', as
   assert.deepEqual(await h.ok('GET', root), { terminals: [] });
 });
 
-test('a worker that never spawned is a failed open with the launcher refusal', async (t) => {
+test('a worker that never spawned is a failed open with the launcher refusal', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const spawnReal = childProcess.spawn;
   mockBuiltin(t, childProcess, 'spawn', (program, args, options) =>
@@ -944,7 +1171,7 @@ test('a worker that never spawned is a failed open with the launcher refusal', a
   assert.deepEqual(await h.ok('GET', root), { terminals: [] });
 });
 
-test('worker backpressure reaches the host with a stopped PTY launcher', async (t) => {
+test('worker backpressure reaches the host with a stopped PTY launcher', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const { id, pid } = await h.open();
   const { stdout } = await promisify(execFile)('/bin/ps', ['-o', 'ppid=', '-p', String(pid)], { timeout: 3000 });
@@ -968,18 +1195,18 @@ test('worker backpressure reaches the host with a stopped PTY launcher', async (
   }
 });
 
-test('worker reaps a PTY job after the shell exits and the host dies', { skip: sessionReap }, async (t) => {
+test('worker reaps a PTY job after the shell exits and the host dies', { timeout: 60000, skip: sessionReap }, async (t) => {
   const h = await setup(t);
   await h.stop();
   const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
   const port = new URL(h.base).port;
-  const host = spawn(process.execPath, [cli, 'serve', '--port', port], {
+  const host = h.track(spawn(process.execPath, [cli, 'serve', '--port', port], {
     env: process.env, stdio: ['ignore', 'pipe', 'ignore'],
-  });
-  const exited = once(host, 'exit');
+  }));
+  const exited = childExit(host, 30000);
   let worker, child;
   try {
-    await once(host.stdout, 'data', { signal: AbortSignal.timeout(5000) });
+    await onceEvent(host.stdout, 'data', 5000);
     host.stdout.resume();
     const { id, pid } = await h.open();
     const out = await h.stream(id);
@@ -1005,11 +1232,11 @@ test('worker reaps a PTY job after the shell exits and the host dies', { skip: s
     if (worker) signalFixture(worker, 'SIGCONT');
     if (child) signalFixture(child, 'SIGKILL');
     if (host.exitCode === null && host.signalCode === null) host.kill('SIGKILL');
-    await exited;
+    await withDeadline(exited.catch(() => {}), 5000).catch(() => {});
   }
 });
 
-test('UTF-8 in an evicted OSC never changes the replayed arrow mode', async (t) => {
+test('UTF-8 in an evicted OSC never changes the replayed arrow mode', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const { id } = await h.open();
   const live = await h.stream(id);
@@ -1026,7 +1253,7 @@ test('UTF-8 in an evicted OSC never changes the replayed arrow mode', async (t) 
   await Promise.all([live.stop(), replay.stop()]);
 });
 
-test('replay carries an unfinished UTF-8 control across the byte window boundary', async (t) => {
+test('replay carries an unfinished UTF-8 control across the byte window boundary', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const { id } = await h.open();
   const live = await h.stream(id);
@@ -1047,7 +1274,7 @@ test('replay carries an unfinished UTF-8 control across the byte window boundary
   await Promise.all([live.stop(), replay.stop()]);
 });
 
-test('reconnecting in alternate screen discards its replayed text on leave', async (t) => {
+test('reconnecting in alternate screen discards its replayed text on leave', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const { id } = await h.open();
   const live = await h.stream(id);
@@ -1078,7 +1305,7 @@ test('iPhone replay restores CSI discard and validates private-mode parameters',
   assert.match(swift, /sequence\.utf16\.count >= 128/);
 });
 
-test('terminal resize leaves an in-terminal stty size live and lists the opening dimensions', async (t) => {
+test('terminal resize leaves an in-terminal stty size live and lists the opening dimensions', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const { id } = await h.open({ cwd: h.project, cols: 81, rows: 25 });
   const out = await h.stream(id);
@@ -1094,7 +1321,7 @@ test('terminal resize leaves an in-terminal stty size live and lists the opening
   await out.stop();
 });
 
-test('public terminal words qualify close and macOS recovery across the site', async (t) => {
+test('public terminal words qualify close and macOS recovery across the site', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const api = await h.ok('GET', '/openapi.json');
   const guide = await h.ok('GET', '/llms.txt');

@@ -363,6 +363,15 @@ export class Terminals {
     return closing;
   }
 
+  supervisorPids() {
+    const pids = [];
+    for (const terminal of this.#active.values()) {
+      const pid = terminal.child.pid;
+      if (Number.isInteger(pid) && pid > 1) pids.push(pid);
+    }
+    return pids;
+  }
+
   shutdown() {
     this.#stopping = true;
     for (const terminal of this.#active.values()) this.#close(terminal).catch(() => {});
