@@ -5,6 +5,7 @@ import { closeSync, constants, fstatSync, openSync, readSync, readFileSync, writ
 import { resolve, relative, isAbsolute, dirname, basename, join, sep } from 'node:path';
 import { spawn } from 'node:child_process';
 import { stopChild } from './proc.js';
+import { requireSessionWorkspace } from '../session-workspace.js';
 import { APPROVAL_INPUT_LIMIT, clip } from '../util.js';
 
 export const LOCAL_PROVIDERS = [
@@ -176,6 +177,7 @@ class LocalRun {
   }
 
   async tool(call) {
+    requireSessionWorkspace(this.session);
     const name = call.function.name;
     let args;
     try { args = JSON.parse(call.function.arguments || '{}'); } catch { return 'Error: the tool arguments were not valid JSON. Send them again as one JSON object.'; }
@@ -183,7 +185,7 @@ class LocalRun {
     if (!kind) return `Error: there is no tool named ${name}. Use one of: ${Object.keys(KIND).join(', ')}.`;
     const title = `${name}: ${String(args.command || args.path || args.pattern || '').split('\n')[0].slice(0, 160)}`;
     this.io.emit('tool.started', { id: call.id, name, kind, title, input: clip(args, 16000) });
-    let output, status = 'completed';
+    let output, failure;
     try {
       if (kind !== 'read') {
         const run = this;
@@ -202,9 +204,14 @@ class LocalRun {
         });
         if (answer.decision === 'deny') throw new Error(`The person declined this action${answer.note ? `: ${answer.note}` : '.'}`);
       }
+      requireSessionWorkspace(this.session);
       output = await this[name](args);
-    } catch (err) { status = 'failed'; output = `Error: ${err.message}`; }
-    this.io.emit('tool.completed', { id: call.id, status, output: clip(output) });
+    } catch (err) {
+      failure = err;
+      output = `Error: ${err.message}`;
+    }
+    this.io.emit('tool.completed', { id: call.id, status: failure ? 'failed' : 'completed', output: clip(output) });
+    if (failure?.code === 'workspace_changed') throw failure;
     return clip(output, 24000);
   }
 
@@ -231,6 +238,7 @@ class LocalRun {
   run_command({ command }) { return this.exec('/bin/sh', ['-c', command], 120000); }
 
   exec(bin, args, timeout) {
+    requireSessionWorkspace(this.session);
     return new Promise((done) => {
       const grouped = process.platform !== 'win32';
       const child = this.child = spawn(bin, args, { cwd: this.session.cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: grouped });

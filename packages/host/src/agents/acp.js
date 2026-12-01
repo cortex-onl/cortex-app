@@ -2,7 +2,7 @@
 // Grok Build, Cursor Agent, Gemini CLI, OpenCode, and any other ACP agent named in the config.
 import { cliVersion, start, stopChild } from './proc.js';
 import { approvalInput, arrayOf, locationEntries, mergePreviews } from './acp-preview.js';
-import { requireWorkspace } from '../session-workspace.js';
+import { requireSessionWorkspace } from '../session-workspace.js';
 import { onLines, clip, VERSION } from '../util.js';
 
 export const ACP_AGENTS = [
@@ -58,6 +58,7 @@ class AcpRun {
 
   async #open(signal) {
     const s = this.session, def = this.def;
+    requireSessionWorkspace(s);
     const proc = this.proc = start(this.cfg.command || def.command, this.cfg.args || def.args, { cwd: s.cwd, env: this.cfg.env });
     onLines(proc.stdout, (line) => {
       if (this.proc !== proc) return;
@@ -82,14 +83,14 @@ class AcpRun {
     const caps = init.agentCapabilities || {};
     const params = { cwd: s.cwd, mcpServers: [] };
     const openSession = async () => {
-      if (s.parent) requireWorkspace(s.cwd, s.checkpoint_workspace);
+      requireSessionWorkspace(s);
       if (s.native.session_id && caps.loadSession) {
         try {
           const res = await this.request('session/load', { sessionId: s.native.session_id, ...params });
           this.sessionId = s.native.session_id;
           return res;
         } catch { signal.throwIfAborted(); /* the agent no longer has it; start fresh below */ }
-        if (s.parent) requireWorkspace(s.cwd, s.checkpoint_workspace);
+        requireSessionWorkspace(s);
       }
       const res = await this.request('session/new', params);
       signal.throwIfAborted();
@@ -287,8 +288,7 @@ class AcpRun {
         catch (err) { this.#kill(); throw err; }
       }
       if (turn.signal.aborted) return { stop_reason: 'cancelled' };
-      const { cwd, parent, checkpoint_workspace } = this.session;
-      if (parent) requireWorkspace(cwd, checkpoint_workspace);
+      requireSessionWorkspace(this.session);
       this.prompting = true;
       let res;
       try { res = await this.request('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text }] }); }

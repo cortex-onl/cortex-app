@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import { cliVersion, start, stopChild } from './proc.js';
 import { CodexAppServerRun } from './codex-app-server.js';
 import { checkCodexProtocol } from './codex-protocol.js';
+import { requireSessionWorkspace } from '../session-workspace.js';
 import { onLines, clip, which } from '../util.js';
 
 const SANDBOX = { ask: 'read-only', edits: 'workspace-write', full: 'danger-full-access' };
@@ -20,6 +21,7 @@ class CodexRun {
     else args.push('-c', `sandbox_mode="${SANDBOX[s.mode] || 'read-only'}"`);
     if (s.model) args.push('-m', s.model);
     args.push(...this.extra, ...(this.cfg.args || []), '--', '-');
+    requireSessionWorkspace(s);
     return new Promise((resolve, reject) => {
       let proc;
       try { proc = this.proc = start(this.cfg.command || 'codex', args, { cwd: s.cwd, env: this.cfg.env }); } catch (err) { reject(err); return; }

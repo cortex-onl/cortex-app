@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
+import { localAdapter } from '../src/agents/local.js';
 import { serveMcp } from '../src/mcp.js';
 import { createHost } from '../src/server.js';
 
@@ -24,7 +25,7 @@ async function setup(t) {
   const root = mkdtempSync(join(tmpdir(), 'cortex-plans-'));
   const home = join(root, 'host');
   const project = join(root, 'project');
-  mkdirSync(home);
+  mkdirSync(home, { mode: 0o700 });
   mkdirSync(project);
   const agents = Object.fromEntries(['claude', 'codex', 'codex-local', ...ACP_AGENTS.map((a) => a.id), ...ACP_REGISTRY_AGENTS.map((a) => a.id)]
     .map((id) => [id, { command: join(root, 'absent-agent') }]));
@@ -462,6 +463,135 @@ test('a plan checks its bound session workspace again after the start checkpoint
   assert.equal(result.error.code, 'workspace_changed');
   const { events } = await host.ok('GET', `/v1/sessions/${result.session_id}/events`);
   assert.ok(!events.some((e) => e.type === 'agent.ready'));
+});
+
+test('a plan refuses Codex when its folder changes during transport startup', async (t) => {
+  for (const stage of ['help', 'initialize']) {
+    await t.test(stage, async (t) => {
+      const host = await setup(t);
+      const ready = join(host.root, 'ready');
+      const released = join(host.root, 'released');
+      const opened = join(host.root, 'opened');
+      const executable = join(host.root, 'codex-fixture');
+      const protocol = fileURLToPath(new URL('./fixtures/codex-app-server.js', import.meta.url));
+      writeFileSync(executable, `#!/usr/bin/env node
+const fs = require('node:fs');
+const readline = require('node:readline');
+const [cmd, flag] = process.argv.slice(2);
+async function pause() {
+  fs.writeFileSync(${JSON.stringify(ready)}, '');
+  for (const deadline = Date.now() + 7000; !fs.existsSync(${JSON.stringify(released)}) && Date.now() < deadline;) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+async function run() {
+  if (cmd === 'app-server' && flag === 'generate-json-schema') {
+    require('node:child_process').execFileSync(process.execPath, [${JSON.stringify(protocol)}, ...process.argv.slice(2)], { stdio: 'inherit' });
+    return;
+  }
+  if (flag === '--help') {
+    if (${stage === 'help'}) {
+      await pause();
+      console.error("error: unrecognized subcommand 'app-server'");
+      process.exitCode = 2;
+    } else {
+      console.log('Usage: fixture app-server');
+    }
+    return;
+  }
+  function mark() { fs.writeFileSync(${JSON.stringify(opened)}, process.cwd()); }
+  if (cmd === 'exec') {
+    mark();
+    console.log(JSON.stringify({ type: 'turn.completed' }));
+    return;
+  }
+  for await (const line of readline.createInterface({ input: process.stdin })) {
+    const { id, method, params } = JSON.parse(line);
+    if (method === 'initialize') {
+      await pause();
+      console.log(JSON.stringify({ id, result: {} }));
+    } else if (method === 'thread/start' || method === 'thread/resume') {
+      mark();
+      console.log(JSON.stringify({ id, result: { thread: { id: 'fixture' }, cwd: params.cwd,
+        sandbox: { type: 'dangerFullAccess' }, approvalPolicy: 'never', approvalsReviewer: 'user' } }));
+    } else if (method === 'turn/start') {
+      console.log(JSON.stringify({ id, result: { turn: { id: 'turn' } } }));
+      console.log(JSON.stringify({ method: 'turn/completed', params: { threadId: 'fixture', turn: { id: 'turn', status: 'completed' } } }));
+    }
+  }
+}
+run().catch((error) => { console.error(error); process.exitCode = 1; });
+`, { mode: 0o700 });
+      const hub = host.events();
+      hub.config.agents = { ...hub.config.agents, codex: { command: executable } };
+      const plan = await host.create([{ ...step('A', 'fixture', [], 'full'), agent: 'codex' }]);
+      await host.run(plan.id);
+      try {
+        for (const deadline = Date.now() + 5000; !existsSync(ready) && Date.now() < deadline;) await delay(20);
+        assert.ok(existsSync(ready), 'Codex reached ' + stage);
+        renameSync(host.project, host.project + '-original');
+        mkdirSync(host.project);
+      } finally {
+        writeFileSync(released, '');
+      }
+      const attempt = byId(await host.until(plan.id, (p) => p.status === 'done')).A;
+      assert.equal(attempt.state, 'failed');
+      assert.equal(attempt.error.code, 'workspace_changed');
+      assert.equal(existsSync(opened), false);
+    });
+  }
+});
+
+test('a plan refuses a local tool after the model or edit approval waits', async (t) => {
+  for (const mode of ['full', 'ask']) {
+    await t.test(mode, { timeout: 20000 }, async (t) => {
+      const host = await setup(t);
+      const hub = host.events();
+      const adapter = localAdapter({ id: 'fixture-local', label: 'Fixture model' });
+      adapter.needs_model = false; // The completion fixture does not discover a model server.
+      const create = adapter.create;
+      const called = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      t.after(release.resolve);
+      adapter.create = (...args) => {
+        const run = create(...args);
+        let first = true;
+        run.complete = async () => {
+          if (!first) return { content: 'done', calls: [] };
+          first = false;
+          called.resolve();
+          await release.promise;
+          return {
+            content: '', calls: [{ id: 'edit-fixture', function: {
+              name: 'write_file', arguments: JSON.stringify({ path: 'marker.txt', content: 'fixture' }),
+            } }],
+          };
+        };
+        return run;
+      };
+      hub.adapters.set(adapter.id, adapter);
+      const plan = await host.create([{ ...step('A', 'fixture', [], mode), agent: adapter.id }]);
+      await host.run(plan.id);
+      await Promise.race([called.promise, delay(5000, undefined, { ref: false }).then(() => {
+        assert.fail('The local fixture did not reach completion');
+      })]);
+      if (mode === 'ask') {
+        release.resolve();
+        await host.until(plan.id, (p) => byId(p).A.state === 'needs_attention');
+      }
+      renameSync(host.project, host.project + '-original');
+      mkdirSync(host.project);
+      release.resolve();
+      if (mode === 'ask') {
+        const { permissions: [permission] } = await host.ok('GET', '/v1/permissions');
+        await host.ok('POST', '/v1/permissions/' + permission.id, { decision: 'allow' });
+      }
+      const attempt = byId(await host.until(plan.id, (p) => p.status === 'done')).A;
+      assert.equal(attempt.state, 'failed');
+      assert.equal(attempt.error.code, 'workspace_changed');
+      assert.equal(existsSync(join(host.project, 'marker.txt')), false);
+    });
+  }
 });
 
 test('failed Run persistence leaves the plan retryable', async (t) => {

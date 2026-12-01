@@ -8,7 +8,7 @@ import { Checkpoints } from './checkpoints.js';
 import { Profiles } from './profiles.js';
 import { bindWorkspace, overlaps } from './checkpoint-workspace.js';
 import { GitOps } from './gitops.js';
-import { requireWorkspace, sessionFolder } from './session-workspace.js';
+import { requireSessionWorkspace, requireWorkspace, sessionFolder } from './session-workspace.js';
 
 export const MODES = ['ask', 'edits', 'full'];
 const short = (session, title) => String(title ?? '').replaceAll(`${session.cwd}/`, '');
@@ -378,7 +378,7 @@ export class Hub extends EventEmitter {
       if (this.stopping || session.state === 'closed' || progress.interrupted) return { stop_reason: 'cancelled' };
       this.profiles.assertWorkspace(session);
       this.profiles.envFor(session.profile, session.agent);
-      if (session.parent) requireWorkspace(session.cwd, session.checkpoint_workspace);
+      requireSessionWorkspace(session);
       progress.started = true;
       return run.prompt(text);
     }).then(

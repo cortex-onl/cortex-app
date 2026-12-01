@@ -2,6 +2,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { start, stopChild } from './proc.js';
 import { commandChoices, commandPermission, filePermission, isWorkspaceChange, terminalRecipient, validChanges } from './codex-approval.js';
+import { requireSessionWorkspace } from '../session-workspace.js';
 import { APPROVAL_INPUT_LIMIT, clip, onLines, VERSION } from '../util.js';
 
 export const MODES = {
@@ -50,6 +51,7 @@ export class CodexAppServerRun {
   async #startTurn(turn, text) {
     if (!this.proc) await this.#open();
     if (this.turn !== turn) return;
+    requireSessionWorkspace(this.session);
     const { approvalPolicy, sandboxPolicy } = this.mode;
     await this.#request('turn/start', {
       threadId: this.threadId, input: [{ type: 'text', text, text_elements: [] }],
@@ -66,6 +68,7 @@ export class CodexAppServerRun {
       throw agentError('Cortex selects the app-server stdio transport. Remove the transport option from the Codex config args.');
     }
     const args = ['app-server', ...configArgs, ...this.transportArgs];
+    requireSessionWorkspace(s);
     const proc = this.proc = start(this.cfg.command || 'codex', args, { cwd: s.cwd, env: this.cfg.env });
     const disconnected = (err) => {
       if (this.proc === proc) this.#disconnect(err);
@@ -87,6 +90,7 @@ export class CodexAppServerRun {
     this.#write({ method: 'initialized' });
     const { approvalPolicy, sandbox, sandboxPolicy, config } = this.mode;
     const params = { cwd: s.cwd, model: s.model || undefined, approvalPolicy, approvalsReviewer: 'user', sandbox, config };
+    requireSessionWorkspace(s);
     const opened = s.native.thread_id
       ? await this.#request('thread/resume', { ...params, threadId: s.native.thread_id, excludeTurns: true })
       : await this.#request('thread/start', params);

@@ -16,3 +16,7 @@ export function requireWorkspace(cwd, expected) {
   throw new ApiError(409, 'workspace_changed', 'The recorded session or plan folder is missing, moved or replaced.',
     'Restore the original folder or create a new plan or session for the intended folder.', 'cwd');
 }
+
+export function requireSessionWorkspace(session) {
+  if (session.parent) requireWorkspace(session.cwd, session.checkpoint_workspace);
+}
