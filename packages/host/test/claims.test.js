@@ -56,6 +56,57 @@ test('the claims check refuses an Ahead or Level row without a dated T3 Code sou
   assert.match(result.stderr, /row 30 is in Ahead today without a dated T3 Code source/);
 });
 
+const row = (n) => new RegExp(`^\\| ${n} \\|.*$`, 'm');
+const cell = (line, index, value) => {
+  const cells = line.split(/(?<!\\)\|/);
+  cells[index + 1] = ` ${value} `;
+  return cells.join('|');
+};
+
+test('the claims check refuses a Level row without a dated T3 Code source', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(31), (line) => cell(line, 3, 'Not read.')));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /row 31 is in Level without a dated T3 Code source/);
+});
+
+test('the claims check refuses an impossible read date', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(30), (line) => line.replace(/Read \d{4}-\d{2}-\d{2}:/, 'Read 2026-13-45:')));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /row 30 is in Ahead today without a dated T3 Code source/);
+});
+
+test('the claims check refuses a T3 Code source with no document path', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(30),
+    (line) => cell(line, 3, 'Read 2026-12-01: https://github.com/pingdotgg/t3code/')));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /row 30 cites T3 Code without a document path/);
+});
+
+test('the claims check refuses a blank or unknown check', (t) => {
+  const blank = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(30), (line) => cell(line, 4, '')));
+  assert.equal(blank.status, 1, blank.stdout);
+  assert.match(blank.stderr, /row 30 is in Ahead today without a check/);
+  const unknown = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(30),
+    (line) => cell(line, 4, 'Test "nonexistent test with exact proposal-only argv" in `packages/host/test/memory.test.js`')));
+  assert.equal(unknown.status, 1, unknown.stdout);
+  assert.match(unknown.stderr, /row 30's check names a test that does not exist/);
+  const path = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(32), (line) => cell(line, 4, '`node --test packages/host/test/nothing.test.js`')));
+  assert.equal(path.status, 1, path.stdout);
+  assert.match(path.stderr, /row 32's check names a path that does not exist/);
+});
+
+test('the claims check reads scorecard rows as Markdown renders them', (t) => {
+  const bare = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(30), (line) => line.replace(/^\| /, '')));
+  assert.equal(bare.status, 0, bare.stderr);
+  const escaped = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(30), (line) => line.replace('On request', 'On request (a \\| b)')));
+  assert.equal(escaped.status, 0, escaped.stderr);
+  const unsourced = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(30),
+    (line) => cell(cell(line, 3, ''), 4, '').replace(/^\| /, '')).replace(/ahead on (\d+) rows/, (_, n) => `ahead on ${n - 1} rows`));
+  assert.equal(unsourced.status, 1, unsourced.stdout);
+  assert.match(unsourced.stderr, /row 30 is in Ahead today without a dated T3 Code source/);
+  assert.match(unsourced.stderr, /stale scorecard tally/);
+});
+
 test('the claims check counts scorecard rows regardless of cell spacing', (t) => {
   const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(/^\| 1 \|.+$/m,
     (line) => line.split('|').map((cell) => cell.trim()).join('|')));

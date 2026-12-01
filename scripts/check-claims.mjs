@@ -1,6 +1,6 @@
 // Check proof references and the annotations on the public pages. The host suite runs the tests.
 import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -82,10 +82,52 @@ function sourceLines(root, dir, suffix = '') {
     .reduce((sum, entry) => sum + readFileSync(join(path, entry.name), 'utf8').split('\n').length - 1, 0);
 }
 
-function sectionRows(markdown, heading) {
+// The body rows of the Markdown tables under one heading, read as GitHub renders them: the outer pipes are
+// optional, an escaped pipe stays inside its cell, and a table ends at a blank line or the next heading.
+function scorecardRows(markdown, heading) {
   const part = markdown.split(`## ${heading}\n`)[1];
-  if (!part) return null;
-  return (part.split('\n## ')[0].match(/^[ \t]*\|[ \t]*\d+[ \t]*\|/gm) || []).length;
+  if (part === undefined) return null;
+  const lines = part.split('\n## ')[0].split('\n');
+  const pipe = /(?<!\\)\|/;
+  const delimiter = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+  const cells = (line) => {
+    const text = line.trim();
+    const parts = text.split(pipe).map((cell) => cell.trim().replace(/\\\|/g, '|'));
+    if (text.startsWith('|')) parts.shift();
+    if (pipe.test(text.slice(-1)) && text.length > 1 && text.at(-2) !== '\\') parts.pop();
+    return parts;
+  };
+  const rows = [];
+  for (let i = 0; i + 1 < lines.length; i += 1) {
+    if (!pipe.test(lines[i]) || !delimiter.test(lines[i + 1])) continue;
+    let j = i + 2;
+    for (; j < lines.length && lines[j].trim() && !/^\s*#/.test(lines[j]); j += 1) rows.push(cells(lines[j]));
+    i = j;
+  }
+  return rows;
+}
+
+function realDate(text) {
+  const [y, m, d] = text.split('-').map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d && date.getTime() <= Date.now();
+}
+
+// What is wrong with a scorecard Check cell: every quoted test name outside code must exist, every repository
+// path inside code must exist, and the cell must name at least one test, path or claim this script can find.
+function checkCellProblems(root, cell, names, claimIds) {
+  const problems = [];
+  const prose = cell.replace(/`[^`]*`/g, ' ');
+  const tests = [...prose.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+  const paths = [...cell.matchAll(/`([^`]+)`/g)].flatMap((match) => match[1].split(/\s+/))
+    .map((token) => token.replace(/^['"]+|['"]+$/g, ''))
+    .filter((token) => /^(packages|scripts|apps|site|docs)\/\S+$/.test(token) || token === 'LICENSE');
+  const refs = [...prose.matchAll(/\bclaim (C\d+)\b/g)].map((match) => match[1]);
+  for (const test of tests) if (!names.has(test)) problems.push(`names a test that does not exist: "${test}"`);
+  for (const path of paths) if (!existsSync(join(root, path))) problems.push(`names a path that does not exist: ${path}`);
+  for (const id of refs) if (!claimIds.has(id)) problems.push(`names a claim that does not exist: ${id}`);
+  if (!tests.length && !paths.length && !refs.length) problems.push('names no test, repository path or claim');
+  return problems;
 }
 
 export async function checkClaims(directory = repo) {
@@ -108,25 +150,34 @@ export async function checkClaims(directory = repo) {
   const lineClaim = `The host source is ${count.format(hostLines)} lines and browser assets are ${count.format(webLines)} lines by \`wc -l\`.`;
   const weight = scorecard.split('\n').find((line) => /^\s*\|\s*7\s*\|\s*Weight\s*\|/.test(line));
   if (!weight?.includes(lineClaim)) errors.push(`docs/SUPERIORITY.md: stale source line counts. Expected: ${lineClaim}`);
-  const ahead = sectionRows(scorecard, 'Ahead today');
-  const level = sectionRows(scorecard, 'Level');
-  const behind = sectionRows(scorecard, 'Behind today');
+  const scored = Object.fromEntries(['Ahead today', 'Level', 'Behind today'].map((h) => [h, scorecardRows(scorecard, h)]));
+  const [ahead, level, behind] = Object.values(scored).map((rows) => rows?.length ?? null);
   const tally = `Cortex is ahead on ${ahead} rows, level on ${level} and behind on ${behind}.`;
   const [intro] = scorecard.split(/^## /m, 1);
   const summaries = intro.split(/(?<=[.!?])\s+/).filter((sentence) => sentence.startsWith('Cortex is ahead on '));
   if (ahead === null || level === null || behind === null || summaries.length !== 1 || summaries[0] !== tally) {
     errors.push(`docs/SUPERIORITY.md: stale scorecard tally. Expected: ${tally}`);
   }
-  // "How to change a row": a row counts as Ahead or Level only with a dated T3 Code source and a Cortex check.
+  // "How to change a row": a row counts as Ahead or Level only with a T3 Code source read on a real date, each
+  // source a document in T3 Code's repository, and a Cortex check this script can find.
+  const claimIds = new Set([...read('docs/CLAIMS.md').matchAll(/^\|\s*(C\d+)\b/gm)].map((match) => match[1]));
   for (const heading of ['Ahead today', 'Level']) {
-    const part = scorecard.split(`## ${heading}\n`)[1]?.split('\n## ')[0] || '';
-    for (const line of part.split('\n').filter((row) => /^[ \t]*\|[ \t]*\d+[ \t]*\|/.test(row))) {
-      const cells = line.split('|').map((cell) => cell.trim());
-      if (cells.length !== 7) { errors.push(`docs/SUPERIORITY.md: row ${cells[1]} does not have five cells`); continue; }
-      if (!/Read \d{4}-\d{2}-\d{2}: https:\/\/github\.com\/pingdotgg\/t3code\//.test(cells[4])) {
-        errors.push(`docs/SUPERIORITY.md: row ${cells[1]} is in ${heading} without a dated T3 Code source`);
+    for (const cells of scored[heading] || []) {
+      const row = cells[0] || '?';
+      if (cells.length !== 5) { errors.push(`docs/SUPERIORITY.md: row ${row} does not have five cells`); continue; }
+      const source = /Read (\d{4}-\d{2}-\d{2}): (.+)$/.exec(cells[3]);
+      if (!source || !realDate(source[1])) {
+        errors.push(`docs/SUPERIORITY.md: row ${row} is in ${heading} without a dated T3 Code source`);
+      } else {
+        const urls = (source[2].match(/https?:\/\/\S+/g) || []).map((url) => url.replace(/[.,;)]+$/, ''));
+        if (!urls.length || urls.some((url) => !/^https:\/\/github\.com\/pingdotgg\/t3code\/(blob|tree)\/[^/\s]+\/\S+$/.test(url))) {
+          errors.push(`docs/SUPERIORITY.md: row ${row} cites T3 Code without a document path`);
+        }
       }
-      if (!cells[5]) errors.push(`docs/SUPERIORITY.md: row ${cells[1]} is in ${heading} without a check`);
+      if (!cells[4]) { errors.push(`docs/SUPERIORITY.md: row ${row} is in ${heading} without a check`); continue; }
+      for (const problem of checkCellProblems(root, cells[4], names, claimIds)) {
+        errors.push(`docs/SUPERIORITY.md: row ${row}'s check ${problem}`);
+      }
     }
   }
 

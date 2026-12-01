@@ -645,8 +645,11 @@ async function pull(ctx, { title, body, base, draft }, home) {
       'Install GitHub CLI if needed, then run gh auth login on the host.');
   }
   if (!branch || !sha) throw new ApiError(409, 'pr_needs_branch', 'A pull request needs a checked-out branch with a commit.', 'Check out the branch to publish and push it first.');
-  if (!title.trim() || title.includes('\0') || body.includes('\0')) {
-    throw new ApiError(400, 'bad_field', 'A pull request needs a nonblank title and text without NUL characters.', 'Check the pull request title and body.');
+  if (!title.trim() || title.includes('\0')) {
+    throw new ApiError(400, 'bad_field', 'A pull request needs a nonblank title without NUL characters.', 'Send a nonblank pull request title.', 'title');
+  }
+  if (body.includes('\0')) {
+    throw new ApiError(400, 'bad_field', 'The pull request body cannot contain NUL characters.', 'Remove NUL characters from the pull request body.', 'body');
   }
   if (base) await branchRef(ctx, base, 'base');
   try {

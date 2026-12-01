@@ -2,7 +2,7 @@
 //   node --test packages/host/test
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, statSync, readFileSync, existsSync, chmodSync, symlinkSync, realpathSync, closeSync, openSync, lstatSync } from 'node:fs';
+import { mkdtempSync, readdirSync, mkdirSync, writeFileSync, statSync, readFileSync, existsSync, chmodSync, symlinkSync, realpathSync, closeSync, openSync, lstatSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
@@ -420,6 +420,32 @@ test('every refusal names the field and says how to fix it', async () => {
     if (field) assert.equal(r.json.error.field, field);
     assert.ok(r.json.error.message.length > 10 && r.json.error.fix.length > 10, 'message and fix are present');
   }
+});
+
+test('every bad_field refusal in the host names its field', () => {
+  const dir = new URL('../src/', import.meta.url);
+  const files = ['', 'agents/'].flatMap((sub) => readdirSync(new URL(sub, dir))
+    .filter((name) => name.endsWith('.js')).map((name) => new URL(sub + name, dir)));
+  let seen = 0;
+  for (const file of files) {
+    const source = readFileSync(file, 'utf8');
+    for (const match of source.matchAll(/new ApiError\(\s*\d+,\s*'bad_field',/g)) {
+      // Count the top-level arguments of this call: status, code, message, fix and field.
+      let depth = 0; let args = 1; let quote = null;
+      for (let i = match.index + 'new ApiError('.length; i < source.length; i += 1) {
+        const c = source[i];
+        if (quote) { if (c === '\\') i += 1; else if (c === quote) quote = null; continue; }
+        if (c === "'" || c === '"' || c === '`') quote = c;
+        else if ('([{'.includes(c)) depth += 1;
+        else if (')]}'.includes(c)) { if (depth === 0) break; depth -= 1; }
+        else if (c === ',' && depth === 0) args += 1;
+      }
+      seen += 1;
+      const line = source.slice(0, match.index).split('\n').length;
+      assert.equal(args, 5, `${file.pathname.split('/src/')[1]}:${line} must pass the field`);
+    }
+  }
+  assert.ok(seen > 10, 'the scan found the bad_field refusals');
 });
 
 test('the event stream replays from a sequence number and then stays open', async () => {
