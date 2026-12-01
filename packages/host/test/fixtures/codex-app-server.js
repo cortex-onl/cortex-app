@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // A stand-in for both Codex CLI transports. Only an accepted patch changes the test folder.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, realpathSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { onLines } from '../../src/util.js';
@@ -59,7 +60,13 @@ if (args[0] === '--version') {
   const prompt = Buffer.concat(chunks).toString();
   trace({ exec: args, stdin: prompt });
   assert.ok(args.includes('--json'));
-  if (prompt.includes('linked file')) {
+  if (prompt.includes('resistant web search')) {
+    process.on('SIGTERM', () => {});
+    const child = spawn(process.execPath, ['-e', 'process.on("SIGTERM",()=>{}); setInterval(()=>{}, 1e9);'], { stdio: 'ignore' });
+    trace({ exec: args, stdin: prompt, resist: true, pid: process.pid, child: child.pid });
+    send({ type: 'item.started', item: { id: 'network', type: 'web_search', query: 'example', tool: 'example' } });
+    setInterval(() => {}, 1e9);
+  } else if (prompt.includes('linked file')) {
     send({ type: 'item.completed', item: {
       id: 'file', type: 'file_change', status: 'completed',
       changes: [{ path: 'via/file.txt', kind: 'add', diff: '' }],

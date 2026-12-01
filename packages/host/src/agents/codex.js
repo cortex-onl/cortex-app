@@ -1,7 +1,7 @@
 // Codex uses its app server when available. The exec transport also serves Codex on Ollama.
 import { statSync } from 'node:fs';
 import { execFile } from 'node:child_process';
-import { cliVersion, start, stopChild } from './proc.js';
+import { cliVersion, start, retryableStop } from './proc.js';
 import { linkedFileTarget } from './codex-approval.js';
 import { CodexAppServerRun } from './codex-app-server.js';
 import { checkCodexProtocol } from './codex-protocol.js';
@@ -11,6 +11,8 @@ import { onLines, clip, which } from '../util.js';
 const SANDBOX = { ask: 'read-only', edits: 'workspace-write', full: 'danger-full-access' };
 
 class CodexRun {
+  #stopProcess = retryableStop();
+
   constructor(session, io, cfg, extra) { this.session = session; this.io = io; this.cfg = cfg; this.extra = extra; }
 
   prompt(text) {
@@ -31,13 +33,29 @@ class CodexRun {
         proc = this.proc = start(this.cfg.command || 'codex', args, { cwd: s.cwd, env: this.cfg.env });
       } catch (err) { reject(err); return; }
       proc.stdin.end(text);
-      let failure = null, finished = false, stoppedNetwork = false;
+      let failure = null, finished = false, stoppedNetwork = false, settled = false;
+      const policyError = () => Object.assign(new Error(failure), {
+        code: 'agent_error',
+        fix: 'Run `codex` in a terminal on this machine to check that it starts and is signed in, then send the message again.',
+      });
       const stopSeen = (item, message, kind, title) => {
         if (stoppedNetwork || s.mode === 'full') return false;
         stoppedNetwork = true;
         failure = message;
         this.io.emit('permission.skipped', { id: item.id, kind, title, note: failure });
-        try { proc.kill('SIGTERM'); } catch { /* The process may already have exited. */ }
+        // Keep this process handle until the process-group stop confirms. SIGKILL follows SIGTERM.
+        const stopping = this.#stopProcess(proc);
+        (stopping ?? Promise.resolve()).then(() => {
+          if (settled) return;
+          settled = true;
+          if (this.proc === proc) this.proc = null;
+          reject(policyError());
+        }, (stopErr) => {
+          this.io.emit('permission.skipped', {
+            id: 'codex-cleanup', kind: 'other', title: 'Codex process cleanup',
+            note: `Codex process cleanup failed: ${stopErr.message}`,
+          });
+        });
         return true;
       };
       const stopNetwork = (item) => {
@@ -49,6 +67,7 @@ class CodexRun {
         return stopSeen(item, 'Codex started a file change on a hard link or symbolic link. Codex may have written through that link before Cortex saw the change.', 'edit', 'Codex file change');
       };
       onLines(proc.stdout, (line) => {
+        if (stoppedNetwork) return;
         let ev; try { ev = JSON.parse(line); } catch { return; }
         const item = ev.item || {};
         switch (ev.type) {
@@ -84,7 +103,9 @@ class CodexRun {
         }
       });
       proc.on('exit', (code) => {
-        this.proc = null;
+        if (settled || stoppedNetwork) return;
+        settled = true;
+        if (this.proc === proc) this.proc = null;
         if (this.cancelled) { this.cancelled = false; resolve({ stop_reason: 'cancelled' }); return; }
         if (finished && !failure) { resolve({ stop_reason: 'end_turn' }); return; }
         const err = new Error(failure || `Codex exited (code ${code}). ${proc.stderrTail.trim().split('\n').slice(-3).join(' ')}`.trim());
@@ -94,7 +115,7 @@ class CodexRun {
     });
   }
   interrupt() { if (this.proc) { this.cancelled = true; this.proc.kill('SIGINT'); } }
-  close() { this.cancelled = true; return stopChild(this.proc); }
+  close() { this.cancelled = true; return this.#stopProcess(this.proc); }
 }
 
 const approvals = 'Cortex requests the mode’s Codex sandbox without approval prompts. Local Codex settings and configured arguments can override it.';

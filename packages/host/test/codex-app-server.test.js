@@ -303,6 +303,28 @@ test('Codex ask stops a web search first seen at completion without logging its 
   }
 });
 
+function notAlive(pid) {
+  try { process.kill(pid, 0); return false; }
+  catch (err) {
+    if (err.code === 'ESRCH' || err.code === 'EPERM') return true;
+    throw err;
+  }
+}
+
+test('Codex exec network stop ends a resistant process group and keeps the policy failure', { timeout: 20000 }, async (t) => {
+  const h = await setup(t, { legacy: true });
+  const s = await h.session('ask', 'resistant web search');
+  const end = await h.wait(s.id, 'turn_failed');
+  assert.match(end.session.last_error.message, /web search or MCP tool call/);
+  const marker = h.trace().find((row) => row.resist);
+  assert.equal(typeof marker?.pid, 'number');
+  assert.equal(typeof marker?.child, 'number');
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline && (!notAlive(marker.pid) || !notAlive(marker.child))) await delay(50);
+  assert.equal(notAlive(marker.pid), true);
+  assert.equal(notAlive(marker.child), true);
+});
+
 test('Codex exec fallback stops a web search or MCP tool call in ask and edits', async (t) => {
   const h = await setup(t, { legacy: true });
   for (const [mode, text] of [['ask', 'web search'], ['edits', 'mcp tool']]) {
