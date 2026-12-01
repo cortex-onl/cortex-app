@@ -231,6 +231,54 @@ test('a copied gitfile or a symlink to an unbound separate Git directory is refu
   }
 });
 
+test('a session folder swapped during the diff is discarded', async (t) => {
+  const root = rootDir(t);
+  const repo = join(root, 'repo');
+  repoWithCommit(repo, 'note.txt', 'safe-before\n');
+  writeFileSync(join(repo, 'note.txt'), 'safe-after\n');
+  const planted = join(root, 'planted');
+  mkdirSync(planted, { mode: 0o700 });
+  writeFileSync(join(planted, 'note.txt'), 'RACE-SECRET-FROM-SWAPPED-TREE\n');
+  const session = realpathSync(repo);
+  const away = join(root, 'away');
+  const found = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' });
+  assert.equal(found.status, 0, found.stderr);
+  const realGit = found.stdout.trim();
+  assert.equal(realGit.startsWith('/'), true, realGit);
+  const bin = join(root, 'bin');
+  const flag = join(root, 'swapped');
+  mkdirSync(bin, { mode: 0o700 });
+  writeFileSync(join(bin, 'git'), `#!/usr/bin/env node
+const { closeSync, openSync, renameSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+if (args.includes('diff')) {
+  try {
+    closeSync(openSync(${JSON.stringify(flag)}, 'wx'));
+    renameSync(${JSON.stringify(session)}, ${JSON.stringify(away)});
+    renameSync(${JSON.stringify(planted)}, ${JSON.stringify(session)});
+  } catch { /* A parallel diff already swapped the session folder. */ }
+}
+const result = spawnSync(${JSON.stringify(realGit)}, args, { stdio: 'inherit' });
+process.exit(result.status ?? 1);
+`, { mode: 0o700 });
+  const previous = process.env.PATH;
+  process.env.PATH = `${bin}:${previous}`;
+  let result;
+  try {
+    result = await changes(session);
+  } finally {
+    process.env.PATH = previous;
+  }
+  assert.equal(readFileSync(flag, 'utf8'), '');
+  assert.equal(readFileSync(join(session, 'note.txt'), 'utf8').includes('RACE-SECRET-FROM-SWAPPED-TREE'), true);
+  assert.equal(result.patch.includes('RACE-SECRET-FROM-SWAPPED-TREE'), false, result.patch);
+  assert.equal(result.git, false, result.summary);
+  assert.match(result.summary, /Git metadata changed while Cortex was reading/);
+  assert.equal(result.patch, '');
+  assert.equal(result.files.length, 0);
+});
+
 test('a quoted core.worktree with an inline comment reviews the edited file', async (t) => {
   const { gitDir, work } = await separateWork(rootDir(t), 'quoted');
   const file = join(gitDir, 'config');

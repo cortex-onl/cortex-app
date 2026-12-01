@@ -86,6 +86,20 @@ async function samePins(pins) {
   return true;
 }
 
+// The handle was opened on the verified path. fstat stays on that directory if the path is swapped.
+async function directoryHeld(handle, pins, path) {
+  const matched = pins.filter((item) => item.path === path);
+  if (!matched.length) return false;
+  try {
+    const current = await handle.stat({ bigint: true });
+    const again = await lstat(path, { bigint: true });
+    const same = (left, right) => left.dev === right.dev && left.ino === right.ino && left.mode === right.mode;
+    return same(current, again) && matched.every((item) => same(current, item));
+  } catch {
+    return false;
+  }
+}
+
 async function alternatesText(objects) {
   const altPath = join(objects, 'info', 'alternates');
   try {
@@ -433,6 +447,8 @@ export async function reviewGit(cwd, compare) {
 
   const directory = await mkdtemp(join(tmpdir(), 'cortex-review-')).catch(() => null);
   if (!directory) return incomplete();
+  let sessionHandle;
+  let rootHandle;
   try {
     const init = runGit(directory, env);
     // Index paths from ls-files --full-name are relative to the repository root.
@@ -460,9 +476,23 @@ export async function reviewGit(cwd, compare) {
     const base = head?.trim() || (await atRoot(['hash-object', '-w', '-t', 'tree', '--stdin']))?.trim();
     if (index === null || marked === null || !base) return incomplete();
     if (!(await metadataStable(pins, owned.objects, altText))) return reviewRefusal(CHANGED);
-    return await compare({ branch, base, git: atSession, others });
+    // Both paths come from realpath, so a symlink swapped in at the last component is refused.
+    const directoryFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+    try {
+      sessionHandle = await open(owned.session, directoryFlags);
+      rootHandle = await open(owned.root, directoryFlags);
+    } catch { return reviewRefusal(CHANGED); }
+    const reviewed = await compare({ branch, base, git: atSession, others });
+    if (!(await directoryHeld(sessionHandle, pins, owned.session))) return reviewRefusal(CHANGED);
+    if (!(await directoryHeld(rootHandle, pins, owned.root))) return reviewRefusal(CHANGED);
+    if (!(await metadataStable(pins, owned.objects, altText))) return reviewRefusal(CHANGED);
+    return reviewed;
   } catch (error) {
     if (error instanceof ReviewRefusal) return reviewRefusal(error.summary);
     return null;
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally {
+    if (sessionHandle) await sessionHandle.close().catch(() => {});
+    if (rootHandle) await rootHandle.close().catch(() => {});
+    await rm(directory, { recursive: true, force: true });
+  }
 }
