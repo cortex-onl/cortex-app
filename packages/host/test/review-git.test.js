@@ -256,6 +256,22 @@ test('an alternates file that names another repository is refused', async (t) =>
   assert.equal(JSON.stringify(result).includes('UNIQUE-SECRET-FROM-OTHER-REPO'), false);
 });
 
+test('a repository core.worktree outside the verified root is refused', async (t) => {
+  const root = rootDir(t);
+  const repo = join(root, 'repo');
+  const outside = join(root, 'outside');
+  repoWithCommit(repo, 'note.txt', 'inside\n');
+  mkdirSync(outside, { mode: 0o700 });
+  writeFileSync(join(outside, 'planted.txt'), 'UNIQUE-OUTSIDE-WORKTREE\n');
+  git(repo, ['config', 'core.worktree', realpathSync(outside)]);
+  const result = await changes(realpathSync(repo));
+  assert.equal(result.git, false, result.summary);
+  assert.match(result.summary, /core\.worktree/);
+  assert.doesNotMatch(result.summary, /not a git repository/);
+  assert.equal(result.patch, '');
+  assert.equal(JSON.stringify(result).includes('UNIQUE-OUTSIDE-WORKTREE'), false);
+});
+
 test('a registered linked worktree reviews its edited file', async (t) => {
   const root = rootDir(t);
   const main = join(root, 'main');

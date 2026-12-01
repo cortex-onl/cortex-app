@@ -44,6 +44,9 @@ async function readBounded(path, max) {
 
 const refused = (summary) => ({ refusal: summary });
 
+const WORKTREE = 'This repository\'s core.worktree points outside the work tree that contains this folder. Cortex will not review it. Unset core.worktree, or point it at this work tree, and review the folder again.';
+const EFFECTIVE = 'Git reports a different work tree or Git directory than the folder Cortex verified. Cortex will not review it. Check the .git entry and core.worktree, then review the folder again.';
+const CHANGED = 'Git metadata changed while Cortex was reading this repository. Cortex discarded the review. Review the folder again.';
 const LINKED = 'This linked worktree\'s commondir does not match the main repository that lists it under worktrees/. Cortex will not review it. Run git worktree repair in the main repository, or review a folder in the registered checkout.';
 const ALTERNATES = 'This repository\'s objects/info/alternates names an object directory outside the repository. Cortex will not review it. Remove that alternates entry so the repository keeps its objects in its own Git directory.';
 const OBJECT_LINK = 'This repository\'s object store links to a path outside the repository. Cortex will not review it. Remove the link so every object stays inside the Git directory.';
@@ -61,6 +64,46 @@ function inside(child, parent) {
 }
 
 const reviewRefusal = (summary) => ({ git: false, branch: null, summary, files: [], patch: '', truncated: false });
+
+function bound(result, root, gitDir, dot) {
+  if (!result || result.refusal) return result;
+  return { ...result, root, gitDir, dot };
+}
+
+async function pin(path) {
+  const stat = await lstat(path, { bigint: true });
+  return { path, dev: stat.dev, ino: stat.ino, mode: stat.mode };
+}
+
+async function samePins(pins) {
+  for (const item of pins) {
+    let stat;
+    try { stat = await lstat(item.path, { bigint: true }); }
+    catch { return false; }
+    if (stat.dev !== item.dev || stat.ino !== item.ino || stat.mode !== item.mode) return false;
+  }
+  return true;
+}
+
+async function alternatesText(objects) {
+  const altPath = join(objects, 'info', 'alternates');
+  try {
+    const stat = await lstat(altPath);
+    if (!stat.isFile()) return { error: true };
+  } catch (error) {
+    if (error.code === 'ENOENT') return { text: null };
+    return { error: true };
+  }
+  const text = await readBounded(altPath, 1_048_576);
+  if (text === null) return { error: true };
+  return { text };
+}
+
+async function metadataStable(pins, objects, text) {
+  if (!(await samePins(pins))) return false;
+  const again = await alternatesText(objects);
+  return !again.error && again.text === text;
+}
 const ODD_GIT = 'This folder\'s .git entry is not a Git directory or a gitfile, which Cortex does not review. Use a normal Git directory, a separate Git directory, or a registered linked worktree.';
 const BROKEN_WORKTREE = 'This separate Git directory sets core.worktree to a path Cortex cannot resolve. Cortex will not review it. Point core.worktree at this work tree, or unset it, and review the folder again.';
 
@@ -118,7 +161,13 @@ async function objectsOf(gitDir, dot) {
 // or a plain separate Git directory that is not another folder's .git.
 async function ownedObjects(dir, dot, stat) {
   const root = await realpath(dir);
-  if (stat.isDirectory()) return objectsInside(dot);
+  if (stat.isDirectory()) {
+    const gitDir = await realpath(dot);
+    const worktree = await configuredWorktree(gitDir);
+    if (worktree.error) return null;
+    if (worktree.missing || (worktree.path && worktree.path !== root)) return refused(WORKTREE);
+    return bound(await objectsInside(gitDir), root, gitDir, dot);
+  }
   if (stat.isFIFO()) return refused(FIFO_GIT);
   let gitDir;
   if (stat.isSymbolicLink()) {
@@ -137,20 +186,21 @@ async function ownedObjects(dir, dot, stat) {
   const back = (await readBounded(join(gitDir, 'gitdir'), 16_384))?.split('\n', 1)[0]?.replace(/\r$/, '').trim();
   if (back) {
     try {
-      if (await realpath(resolve(gitDir, back)) === await realpath(dot)) return objectsOf(gitDir, dot);
+      if (await realpath(resolve(gitDir, back)) === await realpath(dot)) return bound(await objectsOf(gitDir, dot), root, gitDir, dot);
     } catch { /* The back-pointer is not usable, so try the other bindings. */ }
   }
   const worktree = await configuredWorktree(gitDir);
   if (worktree.error) return null;
-  if (worktree.path === root) return objectsOf(gitDir, dot);
+  if (worktree.path === root) return bound(await objectsOf(gitDir, dot), root, gitDir, dot);
   if (worktree.missing) return refused(BROKEN_WORKTREE);
   if (worktree.path) return null;
   if (basename(gitDir) === '.git' && dirname(gitDir) !== root) return null;
-  return objectsOf(gitDir, dot);
+  return bound(await objectsOf(gitDir, dot), root, gitDir, dot);
 }
 
 async function findWorktreeObjects(cwd) {
   let dir = await realpath(cwd);
+  const session = dir;
   for (;;) {
     const dot = join(dir, '.git');
     let stat;
@@ -163,7 +213,9 @@ async function findWorktreeObjects(cwd) {
       continue;
     }
     // A .git entry that does not belong to this directory hides any parent repository.
-    return ownedObjects(dir, dot, stat);
+    const owned = await ownedObjects(dir, dot, stat);
+    if (!owned || owned.refusal) return owned;
+    return { ...owned, session };
   }
 }
 
@@ -328,19 +380,44 @@ export async function reviewGit(cwd, compare) {
   if (owned.refusal) return reviewRefusal(owned.refusal);
   const collected = await collectObjectDirs(owned.objects, owned.common);
   if (collected.refusal) return reviewRefusal(collected.refusal);
+  let pins;
+  let altText;
+  try {
+    pins = [];
+    for (const path of [owned.dot, owned.gitDir, owned.common, owned.objects, owned.root, owned.session]) {
+      pins.push(await pin(path));
+    }
+    const alt = await alternatesText(owned.objects);
+    if (alt.error) return reviewRefusal(CHANGED);
+    altText = alt.text;
+  } catch { return reviewRefusal(CHANGED); }
   const env = { ...gitEnv(), GIT_NO_LAZY_FETCH: '1', GIT_ALTERNATE_OBJECT_DIRECTORIES: '' };
-  const metadata = runGit(cwd, env);
-  const inside = await metadata(['rev-parse', '--is-inside-work-tree']);
-  if (inside?.trim() !== 'true') return null;
-  const [root, objects, format, head, branchName, others] = await Promise.all([
-    metadata(['rev-parse', '--show-toplevel']),
-    metadata(['rev-parse', '--path-format=absolute', '--git-path', 'objects']),
-    metadata(['rev-parse', '--show-object-format']),
-    metadata(['rev-parse', '--verify', '-q', 'HEAD']),
-    metadata(['branch', '--show-current']),
+  const discover = runGit(owned.session, env);
+  const [inside, top, gitDirText] = await Promise.all([
+    discover(['rev-parse', '--is-inside-work-tree']),
+    discover(['rev-parse', '--show-toplevel']),
+    discover(['rev-parse', '--absolute-git-dir']),
+  ]);
+  let topReal = null;
+  let gitReal = null;
+  try {
+    if (top && gitDirText) {
+      topReal = await realpath(top.replace(/\n$/, ''));
+      gitReal = await realpath(gitDirText.replace(/\n$/, ''));
+    }
+  } catch { topReal = null; gitReal = null; }
+  if (inside?.trim() !== 'true' || topReal !== owned.root || gitReal !== owned.gitDir) return reviewRefusal(EFFECTIVE);
+  const sourceEnv = { ...env, GIT_DIR: owned.gitDir, GIT_WORK_TREE: owned.root };
+  const metadata = runGit(owned.session, sourceEnv);
+  const sourceRoot = runGit(owned.root, sourceEnv);
+  const [objects, format, head, branchName, others] = await Promise.all([
+    sourceRoot(['rev-parse', '--path-format=absolute', '--git-path', 'objects']),
+    sourceRoot(['rev-parse', '--show-object-format']),
+    sourceRoot(['rev-parse', '--verify', '-q', 'HEAD']),
+    sourceRoot(['branch', '--show-current']),
     metadata(['ls-files', '--others', '--exclude-standard', '-z']),
   ]);
-  const indexRecords = await readCombinedIndex(metadata);
+  const indexRecords = await readCombinedIndex(sourceRoot);
   const branch = branchName?.trim() || null;
   const incomplete = () => compare({ branch, git: async () => null, others });
   const objectFormat = format?.trim();
@@ -348,7 +425,8 @@ export async function reviewGit(cwd, compare) {
   try { if (objects) reported = await realpath(objects.replace(/\n$/, '')); }
   catch { reported = null; }
   if (reported !== owned.objects) return null;
-  if (!root || !['sha1', 'sha256'].includes(objectFormat) || !indexRecords) return incomplete();
+  if (!['sha1', 'sha256'].includes(objectFormat) || !indexRecords) return incomplete();
+  if (!(await metadataStable(pins, owned.objects, altText))) return reviewRefusal(CHANGED);
   const entries = Buffer.concat(indexRecords.map((record) => record.info));
 
   const directory = await mkdtemp(join(tmpdir(), 'cortex-review-')).catch(() => null);
@@ -357,13 +435,12 @@ export async function reviewGit(cwd, compare) {
     const init = runGit(directory, env);
     // Index paths from ls-files --full-name are relative to the repository root.
     // Mark them there, then diff with the session directory so --relative stays in that folder.
-    const worktree = root.replace(/\n$/, '');
     const privateEnv = {
-      ...env, GIT_DIR: directory, GIT_WORK_TREE: worktree,
+      ...env, GIT_DIR: directory, GIT_WORK_TREE: owned.root,
       GIT_ALTERNATE_OBJECT_DIRECTORIES: '',
     };
-    const atRoot = runGit(worktree, privateEnv);
-    const atSession = runGit(cwd, privateEnv);
+    const atRoot = runGit(owned.root, privateEnv);
+    const atSession = runGit(owned.session, privateEnv);
     const initialized = await init(['init', '--bare', '--template=', '--object-format=' + objectFormat, '-q', directory]);
     if (initialized === null) return incomplete();
     await rm(join(directory, 'objects'), { recursive: true, force: true });
@@ -380,6 +457,7 @@ export async function reviewGit(cwd, compare) {
       : '';
     const base = head?.trim() || (await atRoot(['hash-object', '-w', '-t', 'tree', '--stdin']))?.trim();
     if (index === null || marked === null || !base) return incomplete();
+    if (!(await metadataStable(pins, owned.objects, altText))) return reviewRefusal(CHANGED);
     return await compare({ branch, base, git: atSession, others });
   } catch (error) {
     if (error instanceof ReviewRefusal) return reviewRefusal(error.summary);
