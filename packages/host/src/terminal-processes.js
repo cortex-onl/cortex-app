@@ -1,0 +1,202 @@
+// The Linux PTY session witness is a shell built-in blocked on two pipes. It
+// stays in the session while either the worker or the host can clean it up.
+import { execFile } from 'node:child_process';
+import { readFileSync, readdirSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+
+const exec = promisify(execFile);
+const validPid = (pid) => Number.isInteger(pid) && pid > 1 && pid <= 0x7fffffff;
+const sameProcess = (row, saved) => row && row.pid === saved?.pid && row.started === saved.started;
+const live = (row) => row && !row.zombie;
+const unverifiedSession = new Error('Could not confirm the original PTY session.');
+
+function signal(pid, name) {
+  try { process.kill(pid, name); }
+  catch (error) { if (error.code !== 'ESRCH' && error.code !== 'EPERM') throw error; }
+  // Check for remaining live processes independently. BSD may return EPERM
+  // when a group contains only exited, unreaped children.
+}
+
+async function until(check, ms) {
+  const end = Date.now() + ms;
+  do {
+    if (await check()) return true;
+    await delay(25);
+  } while (Date.now() < end);
+  return false;
+}
+
+export function linuxProcess(pid) {
+  if (!validPid(pid)) return null;
+  let stat;
+  try { stat = readFileSync(`/proc/${pid}/stat`, 'utf8'); }
+  catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ESRCH') return null;
+    throw error;
+  }
+  // comm can contain spaces and parentheses. Field 22 is the start tick.
+  const [state, parent, group, session, ...rest] = stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/);
+  if (!/^\d+$/.test(rest[15] ?? '')) throw new Error('Could not read process identity.');
+  return { pid, parent: Number(parent), group: Number(group), session: Number(session),
+    started: rest[15], zombie: state === 'Z' || state === 'X' };
+}
+
+export function captureLinuxPty(launcherPid, shellPid, keeperPid) {
+  const launcher = linuxProcess(launcherPid);
+  const shell = linuxProcess(shellPid);
+  const keeper = linuxProcess(keeperPid);
+  if (!live(launcher) || launcher.parent !== process.pid || launcher.session !== launcherPid
+    || !live(shell) || shell.parent !== launcherPid || shell.session !== shellPid
+    || !live(keeper) || keeper.parent !== shellPid || keeper.session !== shellPid) return null;
+  return { launcher, shell, keeper };
+}
+
+function requireKeeper(pty) {
+  const row = linuxProcess(pty.keeper.pid);
+  if (!live(row) || !sameProcess(row, pty.keeper) || row.session !== pty.shell.session) {
+    throw unverifiedSession;
+  }
+}
+
+function sessionMembers(pty) {
+  requireKeeper(pty);
+  const rows = [];
+  for (const entry of readdirSync('/proc')) {
+    if (!/^\d+$/.test(entry)) continue;
+    const row = linuxProcess(Number(entry));
+    if (live(row) && row.session === pty.shell.session && row.pid !== pty.keeper.pid) rows.push(row);
+  }
+  requireKeeper(pty);
+  return rows;
+}
+
+function signalSessionMember(pty, target, name) {
+  requireKeeper(pty);
+  const row = linuxProcess(target.pid);
+  if (live(row) && sameProcess(row, target) && row.session === pty.shell.session) {
+    requireKeeper(pty);
+    signal(row.pid, name);
+  }
+}
+
+function exactLive(target) {
+  const row = linuxProcess(target.pid);
+  return live(row) && sameProcess(row, target);
+}
+
+export async function stopLinuxPty(pty) {
+  try {
+    // Keep the shell and launcher around to reap their children where possible.
+    const jobs = () => sessionMembers(pty).filter(({ pid }) => pid !== pty.shell.pid);
+    if (!pty.releasing) {
+      for (const [name, ms] of [['SIGTERM', 100], ['SIGKILL', 600]]) {
+        for (const row of jobs()) signalSessionMember(pty, row, name);
+        if (await until(() => jobs().length === 0, ms)) break;
+      }
+      if (jobs().length) return 'Could not confirm cleanup because a job is still in the PTY session.';
+      signalSessionMember(pty, pty.shell, 'SIGKILL');
+      if (!await until(() => sessionMembers(pty).length === 0, 600)) return 'Could not confirm that the PTY session stopped.';
+      const launcherGone = () => !exactLive(pty.launcher);
+      if (!await until(launcherGone, 100)) {
+        if (exactLive(pty.launcher)) signal(pty.launcher.pid, 'SIGKILL');
+        if (!await until(launcherGone, 600)) return 'Could not confirm that the PTY launcher stopped.';
+      }
+      signalSessionMember(pty, pty.keeper, 'SIGKILL');
+      pty.releasing = true;
+    }
+    if (await until(() => !exactLive(pty.keeper), 600)) return null;
+    return 'Could not confirm that the PTY session keeper stopped.';
+  } catch (error) {
+    return error === unverifiedSession ? error.message : 'Could not confirm cleanup because terminal processes could not be inspected.';
+  }
+}
+
+async function macProcesses(end = Date.now() + 1500) {
+  if (Date.now() >= end) throw new Error('Timed out verifying terminal processes.');
+  const { stdout } = await exec('/bin/ps', ['-ax', '-o', 'pid=', '-o', 'ppid=', '-o', 'pgid=', '-o', 'stat=', '-o', 'tty=', '-o', 'lstart='], {
+    encoding: 'utf8', timeout: Math.min(1500, Math.max(1, end - Date.now())), maxBuffer: 4 * 1024 * 1024, env: { LC_ALL: 'C' },
+  });
+  const rows = new Map();
+  for (const line of stdout.trim().split('\n')) {
+    const [pid, parent, group, state, tty, ...started] = line.trim().split(/\s+/);
+    if (validPid(Number(pid)) && started.length) {
+      rows.set(Number(pid), { pid: Number(pid), parent: Number(parent), group: Number(group),
+        tty, started: started.join(' '), zombie: /^[ZX]/.test(state) });
+    }
+  }
+  return rows;
+}
+
+function inTree(row, root, rows) {
+  for (let depth = 0; row && row.pid > 1 && depth < rows.size; depth++) {
+    if (row.pid === root.pid || row.group === root.pid) return true;
+    row = rows.get(row.parent);
+  }
+  return false;
+}
+
+function macWrapper(pty, row) {
+  return sameProcess(row, pty.wrappers.get(row.pid));
+}
+
+function macMembers(pty, rows) {
+  const root = rows.get(pty.launcher.pid);
+  // A shell descendant that created its own session has lost the controlling
+  // terminal. Its ancestry alone is insufficient to treat it as a PTY job.
+  const owned = sameProcess(root, pty.launcher) && root.parent === process.pid
+    ? [...rows.values()].filter((row) => row.pid !== process.pid && inTree(row, root, rows)
+      && (row.group === root.pid || row.tty === pty.shell.tty || macWrapper(pty, row)))
+    : [];
+  for (const row of owned) pty.known.set(row.pid, row);
+  return owned.filter(live);
+}
+
+export async function captureMacPty(launcherPid, shellPid) {
+  const rows = await macProcesses();
+  const launcher = rows.get(launcherPid);
+  const shell = rows.get(shellPid);
+  if (!live(launcher) || launcher.parent !== process.pid || launcher.group !== launcherPid
+    || !live(shell) || /^\?+$/.test(shell.tty) || !inTree(shell, launcher, rows)) return null;
+  const wrappers = new Map([[launcher.pid, launcher], [shell.pid, shell]]);
+  const pty = { launcher, shell, known: new Map(), wrappers };
+  for (let row = rows.get(shell.parent); row && !wrappers.has(row.pid); row = rows.get(row.parent)) {
+    wrappers.set(row.pid, row);
+    if (!inTree(row, launcher, rows)) break;
+  }
+  macMembers(pty, rows);
+  return pty;
+}
+
+export async function stopMacPty(pty) {
+  if (!pty) return false;
+  const end = Date.now() + 5500;
+  const members = async () => macMembers(pty, await macProcesses(end));
+  const send = async (target, name) => {
+    if (Date.now() >= end) return;
+    const current = (await members()).find(({ pid }) => pid === target.pid);
+    if (sameProcess(current, target)) signal(target.pid, name);
+  };
+  const isJob = (row) => !macWrapper(pty, row) && row.group !== pty.launcher.pid;
+  try {
+    for (const name of ['SIGTERM', 'SIGKILL']) {
+      for (const row of (await members()).filter(isJob)) await send(row, name);
+      if (!name.endsWith('KILL')) await delay(80);
+    }
+    if (!await until(async () => !(await members()).some(isJob), 350)) return false;
+    await send(pty.shell, 'SIGKILL');
+    // Give BSD script and the input relay a chance to reap and exit normally.
+    if (!await until(async () => (await members()).length === 0, 250)) {
+      for (const row of await members()) {
+        if (row.group !== pty.launcher.pid) await send(row, 'SIGKILL');
+      }
+      const root = (await members()).find(({ pid }) => pid === pty.launcher.pid);
+      if (sameProcess(root, pty.launcher) && root.group === root.pid) signal(-root.pid, 'SIGKILL');
+    }
+    return await until(async () => {
+      const rows = await macProcesses(end);
+      return macMembers(pty, rows).length === 0
+        && ![...pty.known.values()].some((saved) => live(rows.get(saved.pid)) && sameProcess(rows.get(saved.pid), saved));
+    }, 600);
+  } catch { return false; }
+}

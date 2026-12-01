@@ -56,8 +56,9 @@ function erase(grid, from, to) {
 }
 
 function csi(grid, params, command) {
-  if ((command === 'h' || command === 'l') && /^\?(?:\d+;)*\d+$/.test(params)) {
+  if ((command === 'h' || command === 'l') && params.startsWith('?')) {
     const flags = params.slice(1).split(';');
+    if (flags.some((flag) => !flag || /[^0-9]/.test(flag))) return;
     if (flags.includes('1')) grid.applicationCursor = command === 'h';
     if (flags.some((flag) => ['47', '1047', '1049'].includes(flag))) alternate(grid, command === 'h');
     return;
@@ -177,6 +178,7 @@ function consume(grid, char) {
 
 export function terminalReplayState(previous, state) {
   const next = { ...previous, mode: state?.mode || 'text', sequence: state?.sequence || '' };
+  if (typeof state?.alternate === 'boolean') alternate(next, state.alternate);
   if (typeof state?.applicationCursor === 'boolean') next.applicationCursor = state.applicationCursor;
   return next;
 }

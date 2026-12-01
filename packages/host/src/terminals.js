@@ -1,19 +1,18 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { accessSync, constants, lstatSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, parse } from 'node:path';
 import * as sea from 'node:sea';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import { ApiError, newId } from './util.js';
+import { stopLinuxPty } from './terminal-processes.js';
+import { TerminalReplay } from './terminal-replay.js';
 
-const exec = promisify(execFile);
 const inputLimit = 64 * 1024;
 const replayLimit = 256 * 1024;
 const linux = process.platform === 'linux';
 const mac = process.platform === 'darwin';
-// stop() may run ps four times at 1.5s, then wait 80ms, 80ms and 250ms.
-// SIGKILL inside that window leaves ordinary background jobs in the PTY session.
+// Allow the worker to finish its bounded teardown before trying recovery.
 export const supervisorStopMs = 8000;
 const quote = (arg) => "'" + arg.replaceAll("'", "'\\''") + "'";
 const macRelay = 'exec 3<&0; /bin/cat <&3 3<&- | { "$0" -q /dev/null /bin/sh -c "$1" 3<&-; s=$?; /usr/bin/pkill -P $$ -x cat 2>/dev/null; exit "$s"; }';
@@ -22,54 +21,6 @@ const unavailable = () => new ApiError(501, 'terminal_unavailable', 'The system 
 
 function running(pid) {
   try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
-}
-
-function signal(pid, name) {
-  try { process.kill(pid, name); return true; }
-  catch (error) { return error.code === 'ESRCH'; }
-}
-
-let ownSession = 0;
-async function readSession(pid) {
-  try {
-    const { stdout } = await exec('/bin/ps', ['-o', 'sess=', '-p', String(pid)], { encoding: 'utf8', timeout: 1500 });
-    const session = Number(stdout.trim());
-    return Number.isInteger(session) && session > 1 ? session : null;
-  } catch { return null; }
-}
-
-async function hostSession() {
-  if (!ownSession) ownSession = await readSession(process.pid) || 0;
-  return ownSession;
-}
-
-async function sessionRows(sessionId) {
-  const { stdout } = await exec('/bin/ps', ['-ax', '-o', 'pid=', '-o', 'sess=', '-o', 'pgid=', '-o', 'stat='], {
-    encoding: 'utf8', timeout: 1500, maxBuffer: 4 * 1024 * 1024,
-  });
-  return stdout.trim().split('\n').filter(Boolean).map((line) => {
-    const [pid, session, group, stat] = line.trim().split(/\s+/);
-    return { pid: Number(pid), session: Number(session), group: Number(group), zombie: stat?.startsWith('Z') };
-  }).filter((row) => row.session === sessionId && row.pid > 1 && row.pid !== process.pid && !row.zombie);
-}
-
-// End processes that stayed in the terminal session after the supervisor died.
-// A different session, including one created with setsid, is left alone.
-async function reapSession(sessionId) {
-  const own = await hostSession();
-  if (!sessionId || !own || sessionId === own) return false;
-  for (const name of ['SIGTERM', 'SIGKILL']) {
-    let rows;
-    try { rows = await sessionRows(sessionId); }
-    catch { return false; }
-    if (!rows.length) return true;
-    const groups = new Set(rows.map((row) => row.group).filter((group) => group > 1));
-    if (![...groups].every((group) => signal(-group, name))) return false;
-    if (!rows.every((row) => signal(row.pid, name))) return false;
-    await delay(80);
-  }
-  try { return (await sessionRows(sessionId)).length === 0; }
-  catch { return false; }
 }
 
 export function terminalWorkerArgs(config, moduleUrl = import.meta.url) {
@@ -117,122 +68,111 @@ function shellEnv(cols, rows) {
   return { ...env, SHELL: '/bin/sh', TERM: 'xterm-256color', COLUMNS: String(cols), LINES: String(rows) };
 }
 
-function closeFailed(session) {
-  return session
-    ? new ApiError(409, 'terminal_close_failed', 'The terminal stopped but a process in its session is still running.',
-      'Retry terminals.close if it is still listed. A job that created its own session is left alone.', 'id')
-    : new ApiError(409, 'terminal_close_failed', 'The terminal supervisor did not stop.',
-      'Retry terminals.close while the terminal is still listed.', 'id');
+const badCwd = () => new ApiError(422, 'terminal_bad_cwd', 'The terminal needs the same existing folder that the host checked.',
+  'Send cwd as a folder path on this host, or send session_id for a session whose folder still exists.', 'cwd');
+
+function checkDirectory(cwd, checked) {
+  try {
+    if (directoryIdentity(cwd) === checked) return;
+  } catch { /* The folder was removed or became inaccessible. */ }
+  throw badCwd();
 }
 
-async function terminate(terminal) {
+function closeFailed(message, retry = true) {
+  return new ApiError(409, 'terminal_close_failed', message, retry
+    ? 'Retry terminals.close. If cleanup still cannot be verified, check the terminal jobs on the host.'
+    : 'Check for remaining terminal jobs on the host. This host has no verified session to retry.', 'id');
+}
+
+async function terminate(terminal, requestStop) {
   const { child } = terminal;
-  if (child.pid && !terminal.exited) {
-    child.kill('SIGTERM');
-    await Promise.race([terminal.done, delay(supervisorStopMs)]);
+  if (!child.pid) return; // spawn failed before there was a worker to stop
+  if (!terminal.exited) {
+    if (requestStop) child.kill('SIGTERM');
+    const failed = await Promise.race([terminal.done, terminal.workerFailure.promise,
+      delay(supervisorStopMs, undefined, { ref: false })]);
+    if (failed && !terminal.exited) throw closeFailed('The terminal supervisor could not confirm cleanup.');
     if (!terminal.exited) child.kill('SIGKILL');
-    await Promise.race([terminal.done, delay(500)]);
+    if (!terminal.exited) await Promise.race([terminal.done, delay(500)]);
   }
-  if (!terminal.exited) throw closeFailed(false);
-  const forced = child.signalCode != null || child.exitCode !== 0;
-  if (terminal.sessionId) {
-    if (!await reapSession(terminal.sessionId)) throw closeFailed(true);
-  } else if (forced) throw closeFailed(true);
-}
-
-function consumeControl(state, byte) {
-  const char = String.fromCharCode(byte);
-  const cancel = byte === 0x18 || byte === 0x1a;
-  if (state.mode === 'osc' || state.mode === 'string' || state.mode.endsWith('-escape')) {
-    if (cancel || byte === 0x9c || (state.mode.startsWith('osc') && byte === 7)
-      || (state.mode.endsWith('-escape') && char === '\\')) state.mode = 'text';
-    else if (byte === 0x1b) state.mode = state.mode.startsWith('osc') ? 'osc-escape' : 'string-escape';
-    else if (state.mode.endsWith('-escape')) state.mode = state.mode.split('-')[0];
-    return;
-  }
-  if (byte === 0x1b) { state.mode = 'escape'; return; }
-  if (state.mode === 'escape' && char === '[') { state.mode = 'csi'; state.sequence = ''; return; }
-  if (state.mode === 'escape' && char === ']') { state.mode = 'osc'; return; }
-  if (state.mode === 'escape' && 'PX^_'.includes(char)) { state.mode = 'string'; return; }
-  if (state.mode === 'escape' || state.mode === 'intermediate') {
-    state.mode = byte >= 0x20 && byte <= 0x2f ? 'intermediate' : 'text';
-    return;
-  }
-  if (state.mode === 'csi' || state.mode === 'csi-discard') {
-    if (byte >= 0x40 && byte <= 0x7e || cancel) {
-      if (state.mode === 'csi' && !cancel) noteCursor(state, char);
-      state.mode = 'text';
-    } else if (state.sequence.length >= 128) state.mode = 'csi-discard';
-    else if (state.mode === 'csi') state.sequence += char;
-  }
-}
-
-function noteCursor(state, command) {
-  if ((command !== 'h' && command !== 'l') || !/^\?(?:\d+;)*\d+$/.test(state.sequence)) return;
-  if (state.sequence.slice(1).split(';').includes('1')) state.applicationCursor = command === 'h';
+  if (!terminal.exited) throw closeFailed('Could not confirm that the terminal supervisor stopped.');
+  if (child.exitCode === 0) return;
+  if (!terminal.pty) throw closeFailed('Could not verify terminal cleanup after the supervisor stopped.', false);
+  const failure = await stopLinuxPty(terminal.pty);
+  if (failure) throw closeFailed(failure);
 }
 
 class Terminal {
   replay = Buffer.allocUnsafe(replayLimit);
   bytes = 0;
   startOffset = 0;
-  replayState = { mode: 'text', sequence: '', applicationCursor: false };
-  sessionId = null;
+  replayState = new TerminalReplay();
+  opened = false;
+  state = 'open';
+  workerClosing = false;
   listeners = new Set();
   exited = false;
 
   constructor(meta, child) {
     this.meta = meta;
     this.child = child;
-    this.done = new Promise((resolve) => child.once('close', resolve));
-    child.once('exit', () => { this.exited = true; });
+    this.done = new Promise((resolve) => {
+      child.once('exit', () => { this.exited = true; resolve(); });
+      child.on('error', () => { if (!child.pid) resolve(); });
+    });
     child.stdin.on('error', () => {}); // The PTY may exit while input is buffered.
+    for (const pipe of child.stdio.slice(3)) pipe.on('error', () => {});
+    child.stderr.resume();
   }
 
   start() {
-    // The quiet script dialects differ. This marker proves both sides are a TTY
-    // and identifies the shell before it runs user code.
     return new Promise((resolve, reject) => {
       let prefix = '';
+      let waiting = true;
       const finish = (error) => {
+        if (!waiting) return;
+        waiting = false;
         clearTimeout(timer);
-        this.child.off('error', finish);
+        this.child.off('error', onError);
         if (error) {
           this.child.stdout.off('data', read);
           this.child.stdout.resume();
-          reject(unavailable());
+          reject(error);
         } else resolve();
       };
       const read = (chunk) => {
         if (this.shellPid) return this.append(chunk);
         prefix += chunk.toString('latin1');
-        const match = /^cortex-pty:([1-9]\d*)\r?\n/.exec(prefix);
-        if (match) {
-          const pid = Number(match[1]);
-          if (pid < 2 || pid > 0x7fffffff || pid === process.pid || pid === this.child.pid) return finish(unavailable());
-          this.shellPid = pid;
-          this.append(Buffer.from(prefix.slice(match[0].length), 'latin1'));
-          prefix = '';
-          // The supervisor can take longer than the window to exit after the shell does (on macOS it
-          // relays through cat and lists processes first), so also ask whether the shell is still there.
-          Promise.race([this.done.then(() => false), delay(350).then(() => running(pid))])
-            .then((alive) => finish(alive ? undefined : unavailable()));
-        } else if (prefix.length > 1024 || prefix.includes('\n')) finish(unavailable());
+        const newline = prefix.indexOf('\n');
+        if (newline < 0 && prefix.length <= 1024) return;
+        const marker = 'cortex-pty:';
+        if (!prefix.startsWith(marker) || newline < 0 || newline > 1024) return finish(unavailable());
+        let startup;
+        try { startup = JSON.parse(prefix.slice(marker.length, newline)); }
+        catch { return finish(unavailable()); }
+        if (!startup || !Number.isInteger(startup.pid) || startup.pid < 2 || startup.pid > 0x7fffffff) return finish(unavailable());
+        this.shellPid = startup.pid;
+        this.pty = startup.pty;
+        this.append(Buffer.from(prefix.slice(newline + 1), 'latin1'));
+        prefix = '';
+        // An interactive shell that exits immediately is a failed open.
+        Promise.race([this.done.then(() => false), delay(350).then(() => running(this.shellPid))])
+          .then((alive) => finish(alive && !this.exited && !this.workerClosing ? undefined : unavailable()));
       };
+      const onError = () => finish(unavailable());
       const timer = setTimeout(() => finish(unavailable()), 3000);
       this.child.stdout.on('data', read);
-      this.child.stderr.resume();
-      this.child.once('error', finish);
-      this.done.then(() => { if (!this.shellPid) finish(unavailable()); });
+      this.child.once('error', onError);
+      this.done.then(() => finish(this.child.exitCode === 72 ? badCwd() : unavailable()));
     });
   }
 
   append(chunk) {
-    if (!chunk.length || this.closing) return;
+    if (!chunk.length || this.state !== 'open') return;
     let keep = chunk;
     if (chunk.length >= replayLimit) {
       this.#consumeReplay(this.bytes);
-      for (const byte of chunk.subarray(0, chunk.length - replayLimit)) consumeControl(this.replayState, byte);
+      this.replayState.consume(chunk.subarray(0, chunk.length - replayLimit));
       this.startOffset = 0;
       this.bytes = 0;
       keep = chunk.subarray(-replayLimit);
@@ -249,7 +189,9 @@ class Terminal {
   }
 
   #consumeReplay(count) {
-    for (let i = 0; i < count; i++) consumeControl(this.replayState, this.replay[(this.startOffset + i) % replayLimit]);
+    const first = Math.min(count, replayLimit - this.startOffset);
+    this.replayState.consume(this.replay.subarray(this.startOffset, this.startOffset + first));
+    if (first < count) this.replayState.consume(this.replay.subarray(0, count - first));
     this.startOffset = (this.startOffset + count) % replayLimit;
     this.bytes -= count;
   }
@@ -261,7 +203,7 @@ class Terminal {
     };
     this.listeners.add(listener);
     if (this.bytes) {
-      const state = { ...this.replayState };
+      const state = this.replayState.state();
       const first = Math.min(this.bytes, replayLimit - this.startOffset);
       send(this.replay.subarray(this.startOffset, this.startOffset + first), state);
       if (first < this.bytes) send(this.replay.subarray(0, this.bytes - first));
@@ -285,61 +227,94 @@ export class Terminals {
 
   async open({ cwd, session_id, workspace, cols = this.#defaults.cols, rows = this.#defaults.rows }) {
     if (this.#stopping) throw new ApiError(503, 'terminal_stopping', 'The host is stopping.', 'Start the host again, then retry.');
+    let identity;
     try {
       if (!cwd || !statSync(cwd).isDirectory()) throw new Error();
       cwd = physicalPath(cwd);
-      const identity = directoryIdentity(cwd);
+      identity = directoryIdentity(cwd);
       if (workspace && workspace !== identity) throw new Error();
     } catch {
-      throw new ApiError(422, 'terminal_bad_cwd', 'The terminal needs an existing folder.', 'Send cwd as a folder path on this host, or send session_id.', 'cwd');
+      throw badCwd();
     }
     const scripts = (linux || mac) ? systemScripts() : [];
+    checkDirectory(cwd, identity);
     if (!scripts.length) throw unavailable();
     const candidate = process.env.SHELL;
     const shell = candidate && isAbsolute(candidate) && executable(candidate) ? candidate : '/bin/sh';
-    const bootstrap = `test -t 0 && test -t 1 || exit 1; /bin/stty cols "$COLUMNS" rows "$LINES" || exit 1; printf 'cortex-pty:%s\\n' "$$"; export SHELL=${quote(shell)}; exec ${quote(shell)} -i`;
+    const keepSession = linux
+      ? `trap '' HUP INT QUIT TERM TSTP; (IFS= read -r word <&3 || :; IFS= read -r word <&4 || :) </dev/null >/dev/null 2>&1 & keeper=$!; trap - HUP INT QUIT TERM TSTP; exec 3>&- 4>&-; `
+      : '';
+    const marker = linux ? `printf 'cortex-pty:%s:%s\\n' "$$" "$keeper"` : `printf 'cortex-pty:%s\\n' "$$"`;
+    const bootstrap = `test -t 0 && test -t 1 || exit 1; /bin/stty cols "$COLUMNS" rows "$LINES" || exit 1; ${keepSession}${marker}; export SHELL=${quote(shell)}; exec ${quote(shell)} -i`;
     for (const script of scripts) {
       // BSD script stops unless reading terminal settings from its input fails with ENOTTY, and Node's
       // pipes are sockets (EOPNOTSUPP). On macOS, cat relays input through a real pipe.
       const [program, args] = linux ? [script, ['-qfec', bootstrap, '/dev/null']]
         : ['/bin/sh', ['-c', macRelay, script, bootstrap]];
-      const child = spawn(process.execPath, terminalWorkerArgs({
-        program, args, identity: directoryIdentity(cwd), env: shellEnv(cols, rows),
-      }), {
-        cwd, detached: true, stdio: ['pipe', 'pipe', 'pipe'], env: shellEnv(cols, rows),
+      checkDirectory(cwd, identity);
+      const env = shellEnv(cols, rows);
+      const child = spawn(process.execPath, terminalWorkerArgs({ program, args, identity, env }), {
+        cwd, detached: true, stdio: ['pipe', 'pipe', 'pipe', 'pipe', ...(linux ? ['pipe'] : [])], env,
       });
       const id = newId('term');
       const terminal = new Terminal({ id, cwd, shell, cols, rows, ...(session_id ? { session_id } : {}) }, child);
       this.#active.set(id, terminal);
-      child.once('close', () => this.#ended(terminal));
+      const workerClosing = () => {
+        terminal.workerClosing = true;
+        if (terminal.opened && terminal.state === 'open') this.#close(terminal, false).catch(() => {});
+      };
+      child.once('exit', workerClosing);
+      child.stdio.at(-1).on('data', (chunk) => {
+        for (const status of chunk.toString('ascii')) {
+          if (status === 'C') workerClosing();
+          else if (status === 'F') terminal.workerFailure?.resolve(true);
+        }
+      });
       try {
         await terminal.start();
-        terminal.sessionId = await readSession(terminal.shellPid);
-        if (terminal.sessionId && terminal.sessionId === await hostSession()) terminal.sessionId = null;
-        if (this.#stopping) {
-          await this.#close(terminal);
-          throw new ApiError(503, 'terminal_stopping', 'The host is stopping.', 'Start the host again, then retry.');
-        }
-        return { id, cwd, shell, pid: terminal.shellPid, cols, rows };
+        checkDirectory(cwd, identity);
       } catch (error) {
-        await this.#close(terminal);
-        if (error instanceof ApiError && error.code === 'terminal_stopping') throw error;
+        // A failed launch never publishes a terminal ID or a close error.
+        await this.#close(terminal).catch(() => {});
+        this.#active.delete(id);
+        for (const pipe of terminal.child.stdio.slice(3)) pipe.destroy();
+        if (error.code === 'terminal_bad_cwd') throw error;
+        checkDirectory(cwd, identity);
+        continue;
       }
+      if (this.#stopping) {
+        await this.#close(terminal).catch(() => {});
+        this.#active.delete(id);
+        for (const pipe of terminal.child.stdio.slice(3)) pipe.destroy();
+        throw new ApiError(503, 'terminal_stopping', 'The host is stopping.', 'Start the host again, then retry.');
+      }
+      terminal.opened = true;
+      return { id, cwd, shell, pid: terminal.shellPid, cols, rows };
     }
     throw unavailable();
   }
 
   #must(id) {
     const terminal = this.#active.get(id);
-    if (!terminal || !terminal.shellPid || terminal.exited) {
-      throw new ApiError(404, 'unknown_terminal', 'That terminal is not open.', 'Call terminals.list for open terminals or terminals.open to start one.', 'id');
+    if (!terminal?.opened) {
+      throw new ApiError(404, 'unknown_terminal', 'That terminal is not open.', 'Call terminals.list or terminals.open.', 'id');
+    }
+    return terminal;
+  }
+
+  #interactive(id) {
+    const terminal = this.#must(id);
+    if (terminal.state !== 'open' || terminal.exited) {
+      if (terminal.failure) throw terminal.failure;
+      throw new ApiError(409, 'terminal_closing', 'The terminal is closing.', 'Wait for terminals.close to finish, or call terminals.list to check its state.', 'id');
     }
     return terminal;
   }
 
   list() {
-    return { terminals: [...this.#active.values()].filter((t) => t.shellPid && !t.exited)
-      .map((t) => ({ ...t.meta, pid: t.shellPid })) };
+    return { terminals: [...this.#active.values()].filter((t) => t.opened)
+      .map((t) => ({ ...t.meta, pid: t.shellPid, state: t.state,
+        ...(t.failure ? { error: t.failure.toJSON().error } : {}) })) };
   }
 
   write({ id, data }) {
@@ -347,7 +322,7 @@ export class Terminals {
     if (bytes > inputLimit) {
       throw new ApiError(413, 'terminal_input_too_large', 'Terminal input exceeds 64 KiB.', 'Send at most 65536 UTF-8 bytes per call.', 'data');
     }
-    const { stdin } = this.#must(id).child;
+    const { stdin } = this.#interactive(id).child;
     if (!stdin.writable || stdin.writableLength + bytes > replayLimit) {
       throw new ApiError(429, 'terminal_input_busy', 'The terminal is not keeping up with input.', 'Wait for the shell to read its pending input before retrying.');
     }
@@ -355,10 +330,10 @@ export class Terminals {
     return { written: bytes };
   }
 
-  output(id) { return this.#must(id); }
+  output(id) { return this.#interactive(id); }
 
   resize({ id, cols, rows }) {
-    this.#must(id);
+    this.#interactive(id);
     this.#defaults = { cols, rows };
     return { cols, rows };
   }
@@ -368,31 +343,31 @@ export class Terminals {
     return { closed: true };
   }
 
-  #close(terminal) {
+  #close(terminal, requestStop = true) {
     if (terminal.closing) return terminal.closing;
+    terminal.state = 'closing';
+    terminal.failure = null;
     terminal.finish();
-    const closing = terminate(terminal).then(() => {
+    terminal.workerFailure = Promise.withResolvers();
+    const closing = terminate(terminal, requestStop).then(() => {
+      for (const pipe of terminal.child.stdio.slice(3)) pipe.destroy();
       this.#active.delete(terminal.meta.id);
-    }).finally(() => this.#closing.delete(closing));
+    }).catch((error) => {
+      terminal.state = 'close_failed';
+      terminal.failure = error instanceof ApiError ? error : closeFailed('Could not verify terminal cleanup.');
+      throw terminal.failure;
+    }).finally(() => {
+      terminal.closing = null;
+      this.#closing.delete(closing);
+    });
     terminal.closing = closing;
     this.#closing.add(closing);
     return closing;
   }
 
-  #ended(terminal) {
-    if (terminal.closing) return;
-    const closing = (async () => {
-      if (terminal.sessionId) await reapSession(terminal.sessionId);
-      this.#active.delete(terminal.meta.id);
-      terminal.finish();
-    })().finally(() => this.#closing.delete(closing));
-    terminal.closing = closing;
-    this.#closing.add(closing);
-  }
-
   shutdown() {
     this.#stopping = true;
-    for (const terminal of this.#active.values()) this.#close(terminal);
+    for (const terminal of this.#active.values()) this.#close(terminal).catch(() => {});
     return Promise.allSettled(this.#closing);
   }
 }

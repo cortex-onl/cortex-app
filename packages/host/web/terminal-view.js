@@ -78,11 +78,12 @@ export function terminalView({ h, api, sse, sessionId, signal }) {
   const buttons = touchKeys.map(([text, label, data]) => h('button', {
     class: 'btn quiet', type: 'button', 'aria-label': label, onclick: () => write(data.startsWith('Arrow') ? keyData(data) : data),
   }, text));
+  const interactive = () => active && (!active.state || active.state === 'open');
   function controls() {
     select.disabled = !terminals.length;
     close.disabled = reconnect.disabled = !active;
-    line.disabled = send.disabled = !active;
-    for (const key of buttons) key.disabled = !active;
+    line.disabled = send.disabled = !interactive();
+    for (const key of buttons) key.disabled = !interactive();
   }
 
   function attach(id) {
@@ -93,19 +94,27 @@ export function terminalView({ h, api, sse, sessionId, signal }) {
     grid = terminalGrid(active?.cols || 80, active?.rows || 24);
     paint();
     if (!active) { status.textContent = 'No terminal selected.'; return; }
+    if (!interactive()) {
+      if (active.error) error(active.error);
+      else status.textContent = 'The terminal is closing.';
+      return;
+    }
     const ctl = new AbortController();
     stream = ctl;
     status.textContent = 'Connecting…';
-    const decoder = new TextDecoder();
+    const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+    const decode = (data) => Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
     (async () => {
       try {
         for await (const data of sse(path(id, '/output'), ctl.signal)) {
           if (ctl.signal.aborted) break;
           if (data?.type === '_ready') status.textContent = 'Connected.';
           else if (data?.encoding === 'base64' && typeof data.data === 'string') {
-            if (data.state) grid = terminalReplayState(grid, data.state);
-            const bytes = Uint8Array.from(atob(data.data), (char) => char.charCodeAt(0));
-            const text = decoder.decode(bytes, { stream: true });
+            if (data.state) {
+              grid = terminalReplayState(grid, data.state);
+              if (data.state.utf8Prefix) decoder.decode(decode(data.state.utf8Prefix), { stream: true });
+            }
+            const text = decoder.decode(decode(data.data), { stream: true });
             if (text) { grid = parseTerminal(grid, text); paint(); }
           }
         }
@@ -123,7 +132,7 @@ export function terminalView({ h, api, sse, sessionId, signal }) {
 
   function write(data, done) {
     const id = active?.id;
-    if (!id) return;
+    if (!interactive()) return;
     writing = writing.then(async () => {
       if (signal.aborted) return;
       await api('POST', path(id, '/input'), { data });
@@ -145,7 +154,15 @@ export function terminalView({ h, api, sse, sessionId, signal }) {
     try {
       await api('DELETE', path(id));
       if (!signal.aborted) update(terminals.filter((terminal) => terminal.id !== id), active?.id !== id ? active?.id : undefined);
-    } catch (e) { error(e); controls(); }
+    } catch (e) {
+      if (!signal.aborted) {
+        if (e.code === 'terminal_close_failed') {
+          terminals = terminals.map((terminal) => terminal.id === id ? { ...terminal, state: 'close_failed', error: e } : terminal);
+          if (active?.id === id) attach(id);
+        } else error(e);
+        controls();
+      }
+    }
   });
   screen.addEventListener('keydown', (event) => {
     if (event.isComposing || event.altKey || event.metaKey || (event.shiftKey && event.key === 'Tab')) return;

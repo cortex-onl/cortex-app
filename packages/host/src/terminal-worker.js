@@ -1,110 +1,129 @@
-// Own one PTY launcher. The extra process keeps the terminal tied to the host's
-// pipe: if the host is killed, stdin closes and this worker tears the PTY down.
-import { execFile, spawn } from 'node:child_process';
+// Own one PTY launcher. If the host is killed, the lifetime pipe closes and the
+// worker tears the PTY down using the identity it verified at startup.
+import { spawn } from 'node:child_process';
 import { lstatSync } from 'node:fs';
+import { Socket } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
-import { promisify } from 'node:util';
+import { captureLinuxPty, captureMacPty, stopLinuxPty, stopMacPty } from './terminal-processes.js';
 
-const exec = promisify(execFile);
 const config = JSON.parse(Buffer.from(process.argv[2], 'base64url').toString());
 const linux = process.platform === 'linux';
-let stopping = false;
-let exited = false;
-let shellPid;
-let prefix = '';
-
-const identity = (stat) => `${stat.dev}:${stat.ino}`;
-if (identity(lstatSync('.', { bigint: true })) !== config.identity) process.exit(72);
+try {
+  const stat = lstatSync('.', { bigint: true });
+  if (`${stat.dev}:${stat.ino}` !== config.identity) process.exit(72);
+} catch { process.exit(72); }
 
 const child = spawn(config.program, config.args, {
   detached: true,
-  stdio: ['pipe', 'pipe', 'pipe'],
+  // FD 3 leads to the worker. FD 4 keeps the same session witness available
+  // to the host if the worker dies first. The interactive shell closes both.
+  stdio: ['pipe', 'pipe', 'pipe', ...(linux ? ['pipe', 3] : [])],
   env: config.env,
 });
-child.stdin.on('error', () => {});
-child.stdout.on('error', () => stop());
-child.stderr.on('error', () => {});
-process.stdout.on('error', () => stop());
+// This pipe reports host death even while input reads are paused. It also
+// carries one-byte worker status messages, separate from the shell's output.
+const hostLifetime = new Socket({ fd: linux ? 4 : 3 });
+let hostGone = false;
+let stopping = false;
+let cleaning = false;
+let exited = false;
+let startup = Promise.resolve(null);
+let ready = false;
+let prefix = '';
+
+function disconnected() {
+  hostGone = true;
+  stop();
+}
+hostLifetime.on('error', disconnected);
+hostLifetime.once('end', disconnected);
+hostLifetime.resume();
+
+function resumeInput() {
+  if (!stopping && child.stdin.writable) process.stdin.resume();
+}
+
 process.stdin.on('data', (chunk) => {
-  if (!stopping && child.stdin.writable) child.stdin.write(chunk);
-});
-child.stdout.on('data', (chunk) => {
-  if (!shellPid && prefix.length < 1024) {
-    prefix += chunk.toString('latin1');
-    const match = /^cortex-pty:([1-9]\d*)\r?\n/.exec(prefix);
-    if (match) shellPid = Number(match[1]);
+  if (!stopping && child.stdin.writable && !child.stdin.write(chunk)) {
+    process.stdin.pause();
+    child.stdin.once('drain', resumeInput);
   }
-  if (!stopping && process.stdout.writable) process.stdout.write(chunk);
 });
+child.stdin.on('error', stop);
+child.stdout.on('error', stop);
+process.stdout.on('error', stop);
 child.stderr.pipe(process.stderr);
 
-function signal(pid, name) {
-  try { process.kill(pid, name); }
-  catch (error) { if (error.code !== 'ESRCH') throw error; }
-}
-
-async function processes() {
-  const fields = ['pid=', 'ppid=', 'pgid=', ...(linux ? ['sid='] : []), 'stat='];
-  try {
-    const { stdout } = await exec('/bin/ps', ['-ax', ...fields.flatMap((field) => ['-o', field])], {
-      encoding: 'utf8', timeout: 1500, maxBuffer: 4 * 1024 * 1024,
-    });
-    const rows = stdout.trim().split('\n').map((line) => {
-      const [pid, parent, group, ...rest] = line.trim().split(/\s+/);
-      return {
-        pid: Number(pid), parent: Number(parent), group: Number(group),
-        session: linux ? Number(rest[0]) : null, zombie: rest.at(-1)?.startsWith('Z'),
-      };
-    });
-    const pids = new Set([child.pid]);
-    for (let size = -1; size !== pids.size;) {
-      size = pids.size;
-      for (const row of rows) {
-        if (pids.has(row.parent) || row.session === child.pid || row.group === child.pid) pids.add(row.pid);
-      }
-    }
-    return rows.filter((row) => pids.has(row.pid) && row.pid !== process.pid && !row.zombie);
-  } catch {
-    return child.pid ? [{ pid: child.pid, group: child.pid }] : [];
+function relay(chunk) {
+  if (process.stdout.writable && !process.stdout.write(chunk)) {
+    child.stdout.pause();
+    process.stdout.once('drain', () => child.stdout.resume());
   }
 }
+
+child.stdout.on('data', (chunk) => {
+  if (ready) return relay(chunk);
+  prefix += chunk.toString('latin1');
+  const match = /^cortex-pty:([1-9]\d*)(?::([1-9]\d*))?\r?\n/.exec(prefix);
+  if (!match) {
+    if (prefix.length > 1024 || prefix.includes('\n')) stop();
+    return;
+  }
+  // Read the PTY session and its witness before exposing the shell. Only the
+  // first line is internal. Bytes from the interactive shell remain opaque.
+  child.stdout.pause();
+  startup = (async () => {
+    const pid = Number(match[1]);
+    const pty = linux ? captureLinuxPty(child.pid, pid, Number(match[2])) : await captureMacPty(child.pid, pid);
+    if (!pty) return null;
+    ready = true;
+    relay(Buffer.concat([Buffer.from(`cortex-pty:${JSON.stringify({ pid, ...(linux ? { pty } : {}) })}\n`),
+      Buffer.from(prefix.slice(match[0].length), 'latin1')]));
+    prefix = '';
+    if (!process.stdout.writableNeedDrain) child.stdout.resume();
+    return pty;
+  })().catch(() => null);
+  startup.then((pty) => { if (!pty) stop(); });
+});
 
 async function stop() {
-  if (stopping) return;
+  if (cleaning) return;
+  cleaning = true;
   stopping = true;
   process.stdin.pause();
-  let rows = await processes();
-  const parents = new Map(rows.map(({ pid, parent }) => [pid, parent]));
-  const wrappers = new Set([child.pid, shellPid].filter(Boolean));
-  for (let pid = parents.get(shellPid); parents.has(pid) && !wrappers.has(pid); pid = parents.get(pid)) wrappers.add(pid);
-  for (const name of ['SIGTERM', 'SIGKILL']) {
-    rows = await processes();
-    const wrapperGroups = new Set(rows.filter(({ pid }) => wrappers.has(pid)).map(({ group }) => group));
-    const jobs = rows.filter(({ pid }) => !wrappers.has(pid));
-    const groups = new Set(jobs.map(({ group }) => group).filter((group) => group > 1 && !wrapperGroups.has(group)));
-    for (const group of groups) signal(-group, name);
-    for (const { pid } of jobs) signal(pid, name);
-    await delay(80);
+  if (!hostGone) hostLifetime.write('C');
+  const pty = await startup;
+  let clean = pty && (linux ? !await stopLinuxPty(pty) : await stopMacPty(pty));
+  if (!pty && child.pid && !exited) {
+    // This is the worker's direct child, before a PTY could be verified.
+    try { child.kill('SIGKILL'); } catch { /* It may have just exited. */ }
   }
-  child.stdin.end();
-  rows = await processes();
-  const wrapperGroups = new Set(rows.filter(({ pid }) => wrappers.has(pid)).map(({ group }) => group).filter((group) => group > 1));
-  for (const group of wrapperGroups) signal(-group, 'SIGKILL');
-  for (const { pid } of rows) if (wrappers.has(pid)) signal(pid, 'SIGKILL');
-  if (!exited) {
-    try { child.kill('SIGKILL'); } catch { /* it may have just exited */ }
-    await Promise.race([new Promise((resolve) => child.once('close', resolve)), delay(250)]);
+  if (!exited && child.pid) {
+    await Promise.race([new Promise((resolve) => child.once('exit', resolve)), delay(250)]);
+    clean &&= exited;
   }
-  process.exit(exited ? 0 : 1);
+  // Linux can hand an unconfirmed session to the host's verified fallback.
+  // On macOS, keep the worker's ancestry information available for a retry.
+  if (!clean && !linux && pty && !hostGone) {
+    cleaning = false;
+    hostLifetime.write('F');
+    return;
+  }
+  child.stdout.destroy();
+  child.stderr.destroy();
+  child.stdin.destroy();
+  child.stdio[3]?.destroy();
+  hostLifetime.destroy();
+  process.stdin.destroy();
+  process.exitCode = clean ? 0 : 1;
 }
 
-process.stdin.once('end', stop);
+process.stdin.once('end', disconnected);
+process.stdin.once('close', disconnected);
 process.once('SIGINT', stop);
-process.once('SIGTERM', stop);
-child.once('error', stop);
-child.once('close', (code) => {
+process.on('SIGTERM', stop);
+child.on('error', stop);
+child.once('exit', () => {
   exited = true;
-  if (stopping) return;
-  process.exitCode = code || 0;
   stop();
 });

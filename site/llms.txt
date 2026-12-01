@@ -44,7 +44,9 @@ Applying that branch requires approval and can stop on checkout conflicts.
 
 The clients can commit named files, push one fixed branch ref, and open a pull request after the published head matches.
 
-The browser and iPhone can open a terminal on the host. The browser draws a VT100 subset. Closing the terminal ends its managed PTY process group. A job that creates its own session can outlive that close.
+The browser and iPhone can open a terminal on the host. The browser draws a VT100 subset.
+
+If cleanup cannot be confirmed, the terminal stays listed for retry. On macOS, a background job can outlive a supervisor that died first or survive after its ancestry can no longer be verified. A job that creates its own session can outlive that close.
 
 Chrome on Android can install the host page as a web app over HTTPS. Native Android source and tests are in the repository. A native build was not run here.
 

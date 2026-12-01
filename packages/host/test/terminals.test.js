@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { execFile, spawn, spawnSync } from 'node:child_process';
+import childProcess, { execFile, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -48,7 +49,7 @@ async function setup(t) {
   assert.ok(port > 7700);
   const base = `http://127.0.0.1:${port}`;
   const request = (method, path, body, token = host.token) => fetch(base + path, {
-    method, signal: AbortSignal.timeout(5000),
+    method, signal: AbortSignal.timeout(12000),
     headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -110,7 +111,7 @@ async function setup(t) {
   const write = (id, data) => ok('POST', `${root}/${id}/input`, { data });
   const pair = (scopes) => ok('POST', '/v1/devices/pairings', scopes ? { scopes } : {});
   const claim = (code) => ok('POST', '/v1/pair', { code }, null);
-  return { home, cwd, project, base, token: host.token, request, ok, refuse, stream, stop, open, write, pair, claim };
+  return { home, cwd, project, base, manager: host.terminals, token: host.token, request, ok, refuse, stream, stop, open, write, pair, claim };
 }
 
 test('a terminal runs in its folder with a real TTY and streams live output', async (t) => {
@@ -159,7 +160,7 @@ test('the default device lacks terminal scope on every terminal operation', asyn
 });
 
 async function gone(pid) {
-  for (let retry = 0; retry < 50; retry++) {
+  for (const end = Date.now() + 5000; Date.now() < end;) {
     try { process.kill(pid, 0); }
     catch (err) { if (err.code === 'ESRCH') return; throw err; }
     await delay(20);
@@ -479,7 +480,7 @@ test('the iPhone terminal cancels strings and follows application cursor mode', 
 
 test('terminal close documents its managed-process limit', async () => {
   const { summary } = (await import('../src/ops.js')).OPS.find(({ name }) => name === 'terminals.close');
-  assert.match(summary, /managed PTY process group/);
+  assert.match(summary, /managed PTY processes stopped/);
   assert.match(summary, /independent session may outlive/);
 });
 
@@ -597,7 +598,7 @@ test('closing a terminal leaves a job that created its own session', { skip: set
 
 // macOS ps has no session id column (`ps -o sess=` prints 0), so the host cannot find a dead supervisor's
 // session there; README, CLAIMS C194 and terminals.close say this is Linux only.
-const sessionReap = process.platform === 'linux' ? false : 'the host finds a dead supervisor\'s session by id only on Linux';
+const sessionReap = process.platform === 'linux' ? false : 'BSD ps cannot identify the original PTY session after the shell or supervisor exits';
 
 test('killing the terminal supervisor still ends a normal background job', { skip: sessionReap }, async (t) => {
   const h = await setup(t);
@@ -611,6 +612,7 @@ test('killing the terminal supervisor still ends a normal background job', { ski
   assert.equal(process.kill(await supervisorPid(pid), 'SIGKILL'), true);
   await Promise.all([out.ended().catch(() => {}), gone(pid), gone(child)]);
   child = 0;
+  await waitFor(async () => (await h.ok('GET', root)).terminals.length === 0, 'terminal to leave the list');
   assert.deepEqual(await h.ok('GET', root), { terminals: [] });
 });
 
@@ -626,7 +628,9 @@ test('the terminal supervisor loads through the single-file Node entry', async (
   assert.equal(JSON.parse(Buffer.from(packaged[1], 'base64url').toString()).program, '/usr/bin/script');
   assert.match(seaMain, /--cortex-terminal-worker/);
   assert.match(seaMain, /cortex-sea:\/src\/terminal-worker\.js/);
-  assert.match(worker, /timeout: 1500/);
+  assert.match(worker, /from '\.\/terminal-processes\.js'/);
+  const processes = readFileSync(fileURLToPath(new URL('../src/terminal-processes.js', import.meta.url)), 'utf8');
+  assert.match(processes, /timeout: Math.min\(1500/);
   assert.ok(supervisorStopMs >= 4 * 1500 + 80 + 80 + 250);
 });
 
@@ -678,5 +682,395 @@ test('the serve command waits for terminal teardown on SIGTERM', async (t) => {
   } finally {
     if (host.exitCode === null && host.signalCode === null) host.kill('SIGTERM');
     await exited;
+  }
+});
+
+async function waitFor(condition, description) {
+  for (const end = Date.now() + 5000; Date.now() < end;) {
+    const result = await condition();
+    if (result) return result;
+    await delay(20);
+  }
+  assert.fail(`Timed out waiting for ${description}`);
+}
+
+function mockBuiltin(t, object, key, method) {
+  const mock = t.mock.method(object, key, method);
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+}
+
+function signalFixture(pid, name) {
+  try { process.kill(pid, name); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+}
+
+test('closing stays listed, ends streams, refuses new I/O and shares concurrent DELETE', async (t) => {
+  const h = await setup(t);
+  const { id, pid } = await h.open();
+  const path = `${root}/${id}`;
+  const outputs = await Promise.all([h.stream(id), h.stream(id)]);
+  const worker = await supervisorPid(pid);
+  process.kill(worker, 'SIGSTOP');
+  const secondArrived = Promise.withResolvers();
+  const close = h.manager.close.bind(h.manager);
+  let calls = 0;
+  t.mock.method(h.manager, 'close', (terminalId) => {
+    const result = close(terminalId);
+    if (++calls === 2) secondArrived.resolve();
+    return result;
+  });
+  const first = h.request('DELETE', path);
+  let second;
+  try {
+    await Promise.all(outputs.map((out) => out.ended()));
+    const late = await h.request('GET', path + '/output');
+    if (late.ok) await late.body.cancel();
+    assert.equal(late.status, 409);
+    assert.equal((await late.json()).error.code, 'terminal_closing');
+    assert.equal((await h.ok('GET', root)).terminals[0].state, 'closing');
+    assert.equal(process.kill(pid, 0), true);
+    await h.refuse(409, 'terminal_closing', 'POST', path + '/input', { data: 'echo late\n' });
+    await h.refuse(409, 'terminal_closing', 'POST', path + '/size', { cols: 80, rows: 24 });
+    second = h.request('DELETE', path);
+    await Promise.race([secondArrived.promise, delay(5000, undefined, { ref: false }).then(() => assert.fail('Second DELETE did not reach the manager.'))]);
+  } finally {
+    signalFixture(worker, 'SIGCONT');
+    for (const reply of await Promise.all([first, ...(second ? [second] : [])])) {
+      assert.equal(reply.status, 200);
+      assert.deepEqual(await reply.json(), { closed: true });
+    }
+  }
+  await gone(pid);
+  assert.deepEqual(await h.ok('GET', root), { terminals: [] });
+});
+
+test('failed fallback stays listed and can retry after supervisor exit', { skip: sessionReap }, async (t) => {
+  const h = await setup(t);
+  const { id, pid } = await h.open();
+  const path = `${root}/${id}`;
+  const out = await h.stream(id);
+  await h.write(id, 'sleep 1000 & echo child-$!\n');
+  let child = Number(/child-(\d+)/.exec(await out.until(/child-\d+/))[1]);
+  t.after(() => { if (child) signalFixture(child, 'SIGKILL'); });
+  let refuseEnumeration = true;
+  const read = fs.readdirSync;
+  mockBuiltin(t, fs, 'readdirSync', (path, ...args) => {
+    if (path === '/proc' && refuseEnumeration) throw Object.assign(new Error('fixture proc enumeration failure'), { code: 'EIO' });
+    return read(path, ...args);
+  });
+  process.kill(await supervisorPid(pid), 'SIGKILL');
+  await out.ended();
+  const failed = (await h.ok('GET', root)).terminals.find((terminal) => terminal.id === id);
+  assert.equal(failed?.state, 'close_failed');
+  assert.equal(failed.error.code, 'terminal_close_failed');
+  assert.match(failed.error.message, /could not confirm/i);
+  assert.deepEqual(await h.refuse(409, 'terminal_close_failed', 'DELETE', path), failed.error);
+  await h.refuse(409, 'terminal_close_failed', 'GET', path + '/output');
+  assert.equal(process.kill(child, 0), true);
+  refuseEnumeration = false;
+  assert.deepEqual(await h.ok('DELETE', path), { closed: true });
+  await Promise.all([gone(pid), gone(child)]);
+  child = undefined;
+  assert.deepEqual(await h.ok('GET', root), { terminals: [] });
+});
+
+test('fallback rechecks membership and process identity immediately before signaling', { skip: sessionReap }, async (t) => {
+  const h = await setup(t);
+  const unrelated = spawn(process.execPath, ['-e', 'setInterval(() => {}, 5000)'], { detached: true, stdio: 'ignore' });
+  const ended = once(unrelated, 'exit');
+  t.after(async () => { unrelated.kill('SIGKILL'); await ended; });
+  const realExec = childProcess.execFile;
+  const promisedExec = promisify(realExec);
+  let shell;
+  // Feed the same stale candidate to the base's ps scan and the current proc scan.
+  const exec = (...args) => realExec(...args);
+  Object.defineProperty(exec, promisify.custom, { value: async (file, args, options) => {
+    const result = await promisedExec(file, args, options);
+    if (file === '/bin/ps' && args.includes('-ax') && args.includes('sess=')) {
+      result.stdout += `\n${unrelated.pid} ${shell} ${unrelated.pid} S\n`;
+    }
+    return result;
+  } });
+  childProcess.execFile = exec;
+  syncBuiltinESMExports();
+  t.after(() => { childProcess.execFile = realExec; syncBuiltinESMExports(); });
+  const { Terminals } = await import('../src/terminals.js?pid-reuse-fixture');
+  const manager = new Terminals();
+  t.after(() => manager.shutdown());
+  ({ pid: shell } = await manager.open({ cwd: h.project }));
+
+  const read = fs.readFileSync;
+  const statFile = `/proc/${unrelated.pid}/stat`;
+  let reads = 0;
+  mockBuiltin(t, fs, 'readFileSync', (path, ...args) => {
+    const value = read(path, ...args);
+    if (path !== statFile || ++reads !== 1) return value;
+    const end = value.lastIndexOf(')') + 2;
+    const fields = value.slice(end).trim().split(/\s+/);
+    fields[3] = String(shell);
+    fields[19] = String(BigInt(fields[19]) - 1n);
+    return value.slice(0, end) + fields.join(' ');
+  });
+  const kill = process.kill;
+  const staleSignals = [];
+  t.mock.method(process, 'kill', (pid, signal) => {
+    if (Math.abs(pid) !== unrelated.pid || !signal) return kill(pid, signal);
+    staleSignals.push(`${pid < 0 ? 'group' : 'pid'} ${signal}`);
+    return true;
+  });
+  process.kill(await supervisorPid(shell), 'SIGKILL');
+  await waitFor(() => staleSignals.length || (reads > 1 && !manager.list().terminals.length), 'fallback verification');
+  assert.deepEqual(staleSignals, []);
+  assert.ok(reads > 1, 'the fallback must re-read the candidate after enumeration');
+  assert.equal(process.kill(unrelated.pid, 0), true);
+  await gone(shell);
+});
+
+test('a supervisor that reports unconfirmed cleanup can retry while still running', async (t) => {
+  const h = await setup(t);
+  const realSpawn = childProcess.spawn;
+  let worker;
+  mockBuiltin(t, childProcess, 'spawn', (...args) => {
+    const child = realSpawn(...args);
+    if (args[1][0]?.endsWith('/terminal-worker.js')) worker = child;
+    return child;
+  });
+  const { id, pid } = await h.open();
+  assert.ok(worker);
+  const realKill = worker.kill.bind(worker);
+  let attempts = 0;
+  t.mock.method(worker, 'kill', (name) => {
+    if (name === 'SIGTERM' && ++attempts === 1 && worker.stdio.length > 3) {
+      // Use the worker's private status channel to force a retryable result.
+      queueMicrotask(() => worker.stdio.at(-1).emit('data', Buffer.from('CF')));
+      return true;
+    }
+    return realKill(name);
+  });
+  const path = `${root}/${id}`;
+  await h.refuse(409, 'terminal_close_failed', 'DELETE', path);
+  assert.equal((await h.ok('GET', root)).terminals[0].state, 'close_failed');
+  assert.equal(process.kill(pid, 0), true);
+  assert.deepEqual(await h.ok('DELETE', path), { closed: true });
+  assert.equal(attempts, 2);
+  await gone(pid);
+});
+
+test('a folder swapped after validation gets the structured cwd refusal', async (t) => {
+  const h = await setup(t);
+  const session = await h.ok('POST', '/v1/sessions', { cwd: h.project, agent: 'mock' });
+  const access = fs.accessSync;
+  let swapped = false;
+  mockBuiltin(t, fs, 'accessSync', (path, ...args) => {
+    if (!swapped && path.endsWith('/script')) {
+      swapped = true;
+      renameSync(h.project, h.project + '-original');
+      mkdirSync(h.project);
+    }
+    return access(path, ...args);
+  });
+  const response = await h.request('POST', root, { session_id: session.id });
+  // Clean up a successful launch on the old implementation too.
+  const body = await response.json();
+  if (response.ok) await h.ok('DELETE', `${root}/${body.id}`);
+  assert.equal(response.status, 422);
+  assert.equal(body.error?.code, 'terminal_bad_cwd');
+  assert.equal(body.error?.field, 'cwd');
+  assert.deepEqual(await h.ok('GET', root), { terminals: [] });
+});
+
+test('a folder substituted between spawn and worker launch is a cwd refusal', async (t) => {
+  const h = await setup(t);
+  const spawnReal = childProcess.spawn;
+  let swapped = false;
+  mockBuiltin(t, childProcess, 'spawn', (program, args, options) => {
+    if (!swapped && args[0]?.endsWith('/terminal-worker.js')) {
+      swapped = true;
+      renameSync(h.project, h.project + '-original');
+      mkdirSync(h.project);
+    }
+    return spawnReal(program, args, options);
+  });
+  const response = await h.request('POST', root, { cwd: h.project });
+  const body = await response.json();
+  if (response.ok) await h.ok('DELETE', `${root}/${body.id}`);
+  assert.equal(response.status, 422);
+  assert.equal(body.error?.code, 'terminal_bad_cwd');
+  assert.equal(body.error?.field, 'cwd');
+  assert.deepEqual(await h.ok('GET', root), { terminals: [] });
+});
+
+test('a worker that never spawned is a failed open with the launcher refusal', async (t) => {
+  const h = await setup(t);
+  const spawnReal = childProcess.spawn;
+  mockBuiltin(t, childProcess, 'spawn', (program, args, options) =>
+    spawnReal(program, args, args[0]?.endsWith('/terminal-worker.js')
+      ? { ...options, cwd: join(h.home, 'missing-at-spawn') }
+      : options));
+  await h.refuse(501, 'terminal_unavailable', 'POST', root, { cwd: h.project });
+  assert.deepEqual(await h.ok('GET', root), { terminals: [] });
+});
+
+test('worker backpressure reaches the host with a stopped PTY launcher', async (t) => {
+  const h = await setup(t);
+  const { id, pid } = await h.open();
+  const { stdout } = await promisify(execFile)('/bin/ps', ['-o', 'ppid=', '-p', String(pid)], { timeout: 3000 });
+  const launcher = Number(stdout.toString().trim());
+  assert.ok(launcher > 1);
+  process.kill(launcher, 'SIGSTOP');
+  try {
+    let rejection;
+    const payload = { data: 'x'.repeat(64 * 1024) };
+    const deadline = Date.now() + 5000;
+    for (let sent = 0; sent < 64 && Date.now() < deadline; sent++) {
+      const res = await h.request('POST', `${root}/${id}/input`, payload);
+      const body = await res.json();
+      if (res.status === 429) { rejection = body.error; break; }
+      assert.equal(res.status, 200, JSON.stringify(body));
+      assert.equal(body.written, 64 * 1024);
+    }
+    assert.equal(rejection?.code, 'terminal_input_busy');
+  } finally {
+    signalFixture(launcher, 'SIGCONT');
+  }
+});
+
+test('worker reaps a PTY job after the shell exits and the host dies', { skip: sessionReap }, async (t) => {
+  const h = await setup(t);
+  await h.stop();
+  const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+  const port = new URL(h.base).port;
+  const host = spawn(process.execPath, [cli, 'serve', '--port', port], {
+    env: process.env, stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  const exited = once(host, 'exit');
+  let worker, child;
+  try {
+    await once(host.stdout, 'data', { signal: AbortSignal.timeout(5000) });
+    host.stdout.resume();
+    const { id, pid } = await h.open();
+    const out = await h.stream(id);
+    await h.write(id, 'sleep 1000 </dev/null >/dev/null 2>&1 & echo child-$!\n');
+    child = Number(/child-(\d+)/.exec(await out.until(/child-\d+/))[1]);
+    // Queue an exit that the shell can execute without any more worker I/O.
+    const release = join(h.home, 'exit-shell');
+    await h.write(id, 'echo gate-$((1+1)); while test ! -f ../exit-shell; do sleep 0.05; done; exit\n');
+    await out.until(/gate-2/);
+    worker = await supervisorPid(pid);
+    process.kill(worker, 'SIGSTOP');
+    writeFileSync(release, '');
+    await gone(pid);
+    assert.equal(process.kill(child, 0), true);
+    assert.equal(host.kill('SIGKILL'), true);
+    assert.deepEqual(await exited, [null, 'SIGKILL']);
+    process.kill(worker, 'SIGCONT');
+    await gone(worker);
+    worker = undefined;
+    await gone(child);
+    child = undefined;
+  } finally {
+    if (worker) signalFixture(worker, 'SIGCONT');
+    if (child) signalFixture(child, 'SIGKILL');
+    if (host.exitCode === null && host.signalCode === null) host.kill('SIGKILL');
+    await exited;
+  }
+});
+
+test('UTF-8 in an evicted OSC never changes the replayed arrow mode', async (t) => {
+  const h = await setup(t);
+  const { id } = await h.open();
+  const live = await h.stream(id);
+  await h.write(id, 'stty -echo; echo quiet-$((1+1))\n');
+  await live.until(/quiet-2/);
+  await h.write(id, "printf '\\033]0;\\304\\234\\033[?1h\\007'; printf '%0270000d' 0; printf 'utf8-end\\n'\n");
+  await live.until(/utf8-end/);
+  const replay = await h.stream(id);
+  const { parseTerminal, terminalGrid, terminalReplayState } = await import('../web/terminal-grid.js');
+  const continuouslyAttached = parseTerminal(terminalGrid(), new TextDecoder().decode(live.currentBytes()));
+  const reconnected = parseTerminal(terminalReplayState(terminalGrid(), replay.replayState), replay.replay);
+  assert.equal(continuouslyAttached.applicationCursor, false);
+  assert.equal(reconnected.applicationCursor, continuouslyAttached.applicationCursor);
+  await Promise.all([live.stop(), replay.stop()]);
+});
+
+test('replay carries an unfinished UTF-8 control across the byte window boundary', async (t) => {
+  const h = await setup(t);
+  const { id } = await h.open();
+  const live = await h.stream(id);
+  await h.write(id, 'stty -echo; echo quiet-$((1+1))\n');
+  await live.until(/quiet-2/);
+  const code = "process.stdout.write('\u009b?1h'.padEnd(262135, 'x') + 'split-end');process.stdin.resume()";
+  await h.write(id, JSON.stringify(process.execPath) + ' -e ' + JSON.stringify(code) + '\n');
+  await live.until(/split-end/);
+  const replay = await h.stream(id);
+  assert.equal(replay.replayBytes.length, 256 * 1024);
+  assert.equal(replay.replayBytes[0], 0x9b);
+  assert.equal(replay.replayState.utf8Prefix, Buffer.from([0xc2]).toString('base64'));
+  const { parseTerminal, terminalGrid, terminalReplayState } = await import('../web/terminal-grid.js');
+  const decoder = new TextDecoder();
+  assert.equal(decoder.decode(Buffer.from(replay.replayState.utf8Prefix, 'base64'), { stream: true }), '');
+  const grid = parseTerminal(terminalReplayState(terminalGrid(), replay.replayState), decoder.decode(replay.replayBytes));
+  assert.equal(grid.applicationCursor, true);
+  await Promise.all([live.stop(), replay.stop()]);
+});
+
+test('reconnecting in alternate screen discards its replayed text on leave', async (t) => {
+  const h = await setup(t);
+  const { id } = await h.open();
+  const live = await h.stream(id);
+  await h.write(id, 'stty -echo; echo quiet-$((1+1))\n');
+  await live.until(/quiet-2/);
+  await h.write(id, "printf '\\033[?1049h'; printf '%0270000d' 0; printf '\\r\\nalt-only\\r\\n'\n");
+  await live.until(/alt-only/);
+  const replay = await h.stream(id);
+  const { parseTerminal, terminalGrid, terminalReplayState } = await import('../web/terminal-grid.js');
+  let grid = parseTerminal(terminalReplayState(terminalGrid(), replay.replayState), replay.replay);
+  const cells = () => grid.cells.flat().map((cell) => cell?.text).join('');
+  assert.match(cells(), /alt-only/);
+  assert.equal(replay.replayState.alternate, true);
+  await h.write(id, "printf '\\033[?1049lback-on-main\\n'\n");
+  const bytes = await replay.until(/back-on-main/);
+  grid = parseTerminal(grid, bytes.slice(replay.replay.length));
+  assert.match(cells(), /back-on-main/);
+  assert.doesNotMatch(cells(), /alt-only/);
+  await Promise.all([live.stop(), replay.stop()]);
+});
+
+test('iPhone replay restores CSI discard and validates private-mode parameters', () => {
+  const swift = readFileSync(new URL('../../../apps/ios/Cortex/Views/TerminalView.swift', import.meta.url), 'utf8');
+  assert.match(swift, /"csi-discard": \.csiDiscard/);
+  assert.match(swift, /case \.csi, \.csiDiscard:/);
+  assert.match(swift, /if mode == \.csi, \(code == 0x68 \|\| code == 0x6c\)/);
+  assert.match(swift, /sequence\.range\(of: #".*\[0-9\]\+;.*\[0-9\]\+.*"#, options: \.regularExpression\)/);
+  assert.match(swift, /sequence\.utf16\.count >= 128/);
+});
+
+test('terminal resize leaves an in-terminal stty size live and lists the opening dimensions', async (t) => {
+  const h = await setup(t);
+  const { id } = await h.open({ cwd: h.project, cols: 81, rows: 25 });
+  const out = await h.stream(id);
+  await h.write(id, "stty cols 93 rows 31; printf 'before:%s\\n' \"$(stty size)\"\n");
+  await out.until(/before:31 93/);
+  await h.ok('POST', `${root}/${id}/size`, { cols: 100, rows: 40 });
+  await h.write(id, "printf 'after:%s\\n' \"$(stty size)\"\n");
+  await out.until(/after:31 93/);
+  assert.deepEqual((await h.ok('GET', root)).terminals.map(({ cols, rows }) => [cols, rows]), [[81, 25]]);
+  const spec = (await h.ok('GET', '/openapi.json')).paths[`${root}/{id}/size`].post;
+  assert.match(spec.summary, /live PTY is unchanged/);
+  assert.match(spec.summary, /List reports the opening dimensions/);
+  await out.stop();
+});
+
+test('public terminal words qualify close and macOS recovery across the site', async (t) => {
+  const h = await setup(t);
+  const api = await h.ok('GET', '/openapi.json');
+  const guide = await h.ok('GET', '/llms.txt');
+  const close = api.paths[`${root}/{id}`].delete.summary;
+  assert.ok(guide.includes(close));
+  for (const path of ['README.md', 'docs/CLAIMS.md', 'docs/SUPERIORITY.md', 'site/index.html', 'site/index.md', 'site/llms.txt',
+    'site/openapi.json', 'site/cortex-host.llms.txt']) {
+    const source = readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
+    assert.match(source, /on macOS, a background job can outlive (?:a|its) supervisor/i, path);
+    assert.match(source, /cleanup cannot be confirmed/i, path);
   }
 });

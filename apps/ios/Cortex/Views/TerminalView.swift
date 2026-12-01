@@ -11,7 +11,10 @@ struct TerminalView: View {
         let cwd: String
         let pid: Int
         let sessionID: String?
-        enum CodingKeys: String, CodingKey { case id, cwd, pid; case sessionID = "session_id" }
+        let state: String?
+        let error: ApiFailure?
+        var interactive: Bool { state == nil || state == "open" }
+        enum CodingKeys: String, CodingKey { case id, cwd, pid, state, error; case sessionID = "session_id" }
     }
     private struct TerminalList: Decodable { let terminals: [Terminal] }
 
@@ -75,7 +78,7 @@ struct TerminalView: View {
                     .onSubmit { write(input + "\r", clearInput: true) }
                 Button("Send") { write(input + "\r", clearInput: true) }.buttonStyle(HouseButton(look: .primary))
             }
-            .disabled(selected == nil || busy)
+            .disabled(selected?.interactive != true || busy)
             ScrollView(.horizontal) {
                 HStack(spacing: HouseTheme.Space.xxs) {
                     ForEach(keys.indices, id: \.self) { index in
@@ -86,7 +89,7 @@ struct TerminalView: View {
                     }
                 }
             }
-            .disabled(selected == nil || busy)
+            .disabled(selected?.interactive != true || busy)
         }
         .padding(HouseTheme.Space.sm)
         .background(HouseTheme.Palette.bg)
@@ -94,7 +97,7 @@ struct TerminalView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await reload() }
         .task(id: scene == .active ? connection : nil) {
-            if scene == .active, let terminal = selected { await follow(terminal) }
+            if scene == .active, let terminal = selected, terminal.interactive { await follow(terminal) }
         }
     }
 
@@ -102,14 +105,21 @@ struct TerminalView: View {
         selected = terminal
         connection = UUID()
         output = ""
-        status = terminal == nil ? "Choose or open a terminal." : "Connecting…"
+        applicationCursor = false
+        if let terminal {
+            if terminal.interactive { status = "Connecting…" }
+            else if let error = terminal.error { status = [error.message, error.fix].compactMap { $0 }.joined(separator: " ") }
+            else { status = "The terminal is closing." }
+        } else { status = "Choose or open a terminal." }
     }
 
     private func reload() async {
         let list: TerminalList? = await model.attempt { try await $0.send("GET", "/v1/terminals") }
         guard let list, !Task.isCancelled else { return }
         terminals = list.terminals.filter { sessionID == nil || $0.sessionID == sessionID }
-        if !terminals.contains(where: { $0.id == selected?.id }) { select(terminals.first) }
+        if let current = terminals.first(where: { $0.id == selected?.id }) {
+            if current.state != selected?.state || current.error != selected?.error { select(current) }
+        } else { select(terminals.first) }
     }
 
     private func open() async {
@@ -129,11 +139,11 @@ struct TerminalView: View {
         if reply != nil {
             terminals.removeAll { $0.id == terminal.id }
             if selected?.id == terminal.id { select(terminals.first) }
-        }
+        } else { await reload() }
     }
 
     private func write(_ data: String, clearInput: Bool = false) {
-        guard let terminal = selected, !busy else { return }
+        guard let terminal = selected, terminal.interactive, !busy else { return }
         busy = true
         let draft = input
         Task {
@@ -161,9 +171,10 @@ struct TerminalView: View {
                 guard !Task.isCancelled else { return }
                 switch item {
                 case .ready: status = "Connected."
-                case .output(let data, let mode, let sequence, let applicationCursor):
+                case .output(let data, let mode, let sequence, let applicationCursor, let utf8Prefix):
                     if let mode {
-                        plain.beginReplay(mode: mode, sequence: sequence ?? "", applicationCursor: applicationCursor)
+                        plain.beginReplay(mode: mode, sequence: sequence ?? "",
+                                          applicationCursor: applicationCursor, utf8Prefix: utf8Prefix)
                     }
                     output += plain.strip(data)
                     self.applicationCursor = plain.applicationCursor
@@ -182,18 +193,20 @@ struct TerminalView: View {
 
 // Strip CSI and string controls even when an escape spans two output events.
 private struct PlainTerminalOutput {
-    private enum Mode { case text, escape, intermediate, csi, osc, string, oscEnd, stringEnd }
+    private enum Mode { case text, escape, intermediate, csi, csiDiscard, osc, string, oscEnd, stringEnd }
     private var mode = Mode.text
     private var sequence = ""
     private var pending = Data()
     private(set) var applicationCursor = false
 
-    mutating func beginReplay(mode value: String, sequence: String, applicationCursor cursor: Bool? = nil) {
+    mutating func beginReplay(mode value: String, sequence: String, applicationCursor cursor: Bool?, utf8Prefix: Data?) {
         mode = [
             "text": .text, "escape": .escape, "intermediate": .intermediate, "csi": .csi,
-            "osc": .osc, "string": .string, "osc-escape": .oscEnd, "string-escape": .stringEnd
+            "csi-discard": .csiDiscard, "osc": .osc, "string": .string, "osc-escape": .oscEnd, "string-escape": .stringEnd
         ][value] ?? .text
         self.sequence = sequence
+        if let utf8Prefix, utf8Prefix.count <= 3 { pending = utf8Prefix }
+        else { pending = Data() }
         if let cursor { applicationCursor = cursor }
     }
 
@@ -201,11 +214,17 @@ private struct PlainTerminalOutput {
         pending.append(data)
         var cut = pending.count
         var continuation = 0
-        while continuation < min(3, cut), pending[cut - continuation - 1] & 0xc0 == 0x80 { continuation += 1 }
+        func byteFromEnd(_ offset: Int) -> UInt8 { pending[pending.endIndex - offset - 1] }
+        while continuation < min(3, cut), byteFromEnd(continuation) & 0xc0 == 0x80 { continuation += 1 }
         if continuation < cut {
-            let lead = pending[cut - continuation - 1]
-            let needed = lead & 0xe0 == 0xc0 ? 1 : lead & 0xf0 == 0xe0 ? 2 : lead & 0xf8 == 0xf0 ? 3 : 0
-            if needed > continuation { cut -= continuation + 1 }
+            let lead = byteFromEnd(continuation)
+            let needed = (0xc2...0xdf).contains(lead) ? 1 : (0xe0...0xef).contains(lead) ? 2 : (0xf0...0xf4).contains(lead) ? 3 : 0
+            let second = continuation > 0 ? byteFromEnd(continuation - 1) : nil
+            let validSecond = second.map {
+                !(lead == 0xe0 && $0 < 0xa0 || lead == 0xed && $0 > 0x9f ||
+                  lead == 0xf0 && $0 < 0x90 || lead == 0xf4 && $0 > 0x8f)
+            } ?? true
+            if needed > continuation && validSecond { cut -= continuation + 1 }
         }
         let text = String(decoding: pending.prefix(cut), as: UTF8.self)
         pending.removeFirst(cut)
@@ -236,16 +255,19 @@ private struct PlainTerminalOutput {
                         default: mode = .text
                         }
                     case .intermediate: if !(0x20...0x2f).contains(code) { mode = .text }
-                    case .csi:
+                    case .csi, .csiDiscard:
                         if (0x40...0x7e).contains(code) {
-                            if sequence.hasPrefix("?"), (code == 0x68 || code == 0x6c) {
+                            if mode == .csi, (code == 0x68 || code == 0x6c),
+                               sequence.range(of: #"^\?(?:[0-9]+;)*[0-9]+\z"#, options: .regularExpression) != nil {
                                 let flags = sequence.dropFirst().split(separator: ";").map(String.init)
                                 if flags.contains("1") { applicationCursor = code == 0x68 }
                             }
                             mode = .text
                         } else if code == 0x18 || code == 0x1a {
                             mode = .text
-                        } else if sequence.count < 128 {
+                        } else if sequence.utf16.count >= 128 {
+                            mode = .csiDiscard
+                        } else if mode == .csi {
                             sequence.unicodeScalars.append(scalar)
                         }
                     case .text:

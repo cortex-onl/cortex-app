@@ -171,7 +171,7 @@ enum StreamItem {
 
 enum TerminalStreamItem {
     case ready
-    case output(Data, mode: String?, sequence: String?, applicationCursor: Bool?)
+    case output(Data, mode: String?, sequence: String?, applicationCursor: Bool?, utf8Prefix: Data?)
 }
 
 struct HostClient {
@@ -300,7 +300,8 @@ struct HostClient {
                         let state = object["state"] as? [String: Any]
                         continuation.yield(.output(data, mode: state?["mode"] as? String,
                                                    sequence: state?["sequence"] as? String,
-                                                   applicationCursor: state?["applicationCursor"] as? Bool))
+                                                   applicationCursor: state?["applicationCursor"] as? Bool,
+                                                   utf8Prefix: (state?["utf8Prefix"] as? String).flatMap { Data(base64Encoded: $0) }))
                         }
                     continuation.finish()
                 } catch { continuation.finish(throwing: error) }
