@@ -24,7 +24,7 @@ async function readBounded(path, max) {
   try {
     const stat = await lstat(path, { bigint: true });
     if (!stat.isFile() || stat.size > max) return null;
-    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const current = await handle.stat({ bigint: true });
     if (!current.isFile() || current.dev !== stat.dev || current.ino !== stat.ino || current.size !== stat.size) return null;
     const bytes = Buffer.alloc(Number(current.size));
