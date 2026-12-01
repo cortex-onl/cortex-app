@@ -10,6 +10,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
+import { removeOnExit } from './temp-cleanup.js';
 import { runInNewContext } from 'node:vm';
 import { acpAdapter } from '../src/agents/acp.js';
 import { codex } from '../src/agents/codex.js';
@@ -30,9 +31,7 @@ function tempDir(prefix) {
   temps.push(dir);
   return dir;
 }
-process.on('exit', () => {
-  for (const dir of temps) try { rmSync(dir, { recursive: true, force: true }); } catch {}
-});
+removeOnExit(temps);
 
 function setup() {
   const root = tempDir('cortex-wtree-');

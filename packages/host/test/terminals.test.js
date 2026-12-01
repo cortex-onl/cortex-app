@@ -12,13 +12,10 @@ import { promisify } from 'node:util';
 import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
 import { createHost } from '../src/server.js';
 import { shellAlive } from '../src/terminal-processes.js';
+import { removeOnExit } from './temp-cleanup.js';
 
 const homes = new Set();
-process.on('exit', () => {
-  for (const home of homes) {
-    try { rmSync(home, { recursive: true, force: true }); } catch { /* already removed */ }
-  }
-});
+removeOnExit(homes);
 
 function deadline(ms) {
   const controller = new AbortController();

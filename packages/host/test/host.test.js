@@ -9,6 +9,7 @@ import http from 'node:http';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { decodeStringLiteral, javascriptTokens } from '../../../scripts/javascript-source.mjs';
+import { removeOnExit } from './temp-cleanup.js';
 
 process.env.CORTEX_HOST_MOCK = '1';
 const { createHost } = await import('../src/server.js');
@@ -17,8 +18,8 @@ const { ACP_AGENTS, ACP_REGISTRY_AGENTS } = await import('../src/agents/acp.js')
 const CLI = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 
 const root = mkdtempSync(join(tmpdir(), 'cortex-host-test-'));
-// Removed when the test process exits, after the shared host has closed.
-process.on('exit', () => { try { rmSync(root, { recursive: true, force: true }); } catch {} });
+// Removed when the test process exits, after the shared host has closed, or when a signal stops it.
+removeOnExit([root]);
 const home = join(root, 'home');
 const project = join(root, 'project');
 mkdirSync(home); mkdirSync(project);
