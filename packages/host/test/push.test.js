@@ -3,7 +3,7 @@ import { createDecipheriv, createECDH, createHash, createHmac, createPublicKey, 
 import { channel } from 'node:diagnostics_channel';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { chmodSync, chownSync, mkdtempSync, writeFileSync, existsSync, statSync, mkdirSync, rmSync, readFileSync, symlinkSync } from 'node:fs';
+import { chmodSync, chownSync, mkdtempSync, writeFileSync, existsSync, statSync, mkdirSync, rmSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -36,7 +36,7 @@ const close = (server) => new Promise((resolve) => {
   server.closeAllConnections();
 });
 
-async function fixture(t, push = {}) {
+async function fixture(t, push = {}, codex) {
   const home = mkdtempSync(join(tmpdir(), 'cortex-push-test-'));
   const previousHome = process.env.CORTEX_HOST_HOME;
   process.env.CORTEX_HOST_HOME = home;
@@ -67,8 +67,10 @@ async function fixture(t, push = {}) {
   const path = '/deliver?device=fixture';
   const endpoint = origin + path;
   const agentIds = ['claude', 'codex', 'codex-local', ...[...ACP_AGENTS, ...ACP_REGISTRY_AGENTS].map((a) => a.id)];
+  const agents = Object.fromEntries(agentIds.map((id) => [id, { command: join(home, 'missing-cli') }]));
+  if (codex) agents.codex = { command: codex };
   writeFileSync(join(home, 'config.json'), JSON.stringify({
-    agents: Object.fromEntries(agentIds.map((id) => [id, { command: join(home, 'missing-cli') }])),
+    agents,
     providers: ['ollama', 'lmstudio'].map((id) => ({ id, base_url: 'invalid-for-test' })),
     push: { extra_endpoints: [endpoint, origin + '/second', origin + '/redirect-target'], ...push },
   }));
@@ -1127,12 +1129,21 @@ test('credential changes retire the worker enrollment and retry cleanup with the
   assert.equal(await readPushState(), undefined);
 });
 
-test('Codex push carries only review identifiers and always opens the exact approval', async (t) => {
-  const f = await fixture(t);
+test('Codex patch push carries only review identifiers and opens the full patch and folder', async (t) => {
+  const f = await fixture(t, {}, fileURLToPath(new URL('./fixtures/codex-app-server.js', import.meta.url)));
   const client = device();
   await f.sub(client);
-  const session_id = 'ses_0123456789ab', permission_id = 'perm_abcdef123456';
-  f.emit({ type: 'permission.requested', session_id, data: { id: permission_id, agent: 'codex', input: 'PRIVATE' } });
+  mkdirSync(join(f.home, 'project'));
+  const cwd = realpathSync(join(f.home, 'project'));
+  const change = { path: 'edited.txt', kind: { type: 'add' }, diff: 'private fixture preview' };
+  const session = await f.ok('POST', '/v1/sessions', {
+    agent: 'codex', mode: 'ask', cwd, prompt: 'fixture patch ' + JSON.stringify({ change, update: true }),
+  });
+  const session_id = session.id;
+  const { reason, pending_permissions } = await f.ok('GET', `/v1/sessions/${session_id}/wait?timeout_s=15`);
+  assert.equal(reason, 'permission_requested');
+  const [{ id: permission_id }] = pending_permissions;
+  const { permissions } = await f.ok('GET', '/v1/permissions');
   await expectRequests(f.requests, 1);
   const payload = JSON.parse(decrypt(f.requests[0].body, client));
   const listeners = new Map(), shown = [], requests = [], opened = [];
@@ -1161,4 +1172,22 @@ test('Codex push carries only review identifiers and always opens the exact appr
   assert.deepEqual(requests, []);
   assert.deepEqual(opened, Array(4).fill('https://example.invalid/#/approval/' + session_id + '/' + permission_id));
   assert.deepEqual(payload, { type: 'approval_review', session_id, permission_id });
+
+  const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+  const [, route, id, permission] = new URL(opened[0]).hash.split('/');
+  assert.equal(route, 'approval');
+  const renderer = app.slice(app.indexOf('function permBody('), app.indexOf('// ---- the session timeline'))
+    + app.slice(app.indexOf('function renderApproval('), app.indexOf('function changeDetails('));
+  let review;
+  runInNewContext(renderer + '\nrenderApproval(session, permission)', {
+    h: (tag, attrs, ...children) => [tag, attrs, children],
+    folder: (path) => path.split('/').at(-1),
+    state: { permissions }, session: id, permission, main: { replaceChildren: (...nodes) => { review = nodes; } },
+  });
+  const text = review.flat(Infinity).join(' ');
+  assert.ok(text.includes(cwd));
+  assert.ok(text.includes(change.path));
+  assert.ok(text.includes(change.diff));
+  assert.match(text, /Allow .*Deny/);
+  assert.doesNotMatch(text, /Allow for this session/);
 });

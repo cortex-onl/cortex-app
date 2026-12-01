@@ -67,6 +67,22 @@ final class CortexTests: XCTestCase {
         XCTAssertEqual(t.items.count, 3)
     }
 
+    @MainActor
+    func testCodexPatchReplayKeepsFullPreviewAndEffectiveDecline() throws {
+        let timeline = TimelineModel()
+        timeline.apply(try event(#"{"session_id":"s","seq":1,"type":"permission.requested","data":{"id":"perm_1","session_id":"s","agent":"codex","cwd":"/work/one/project","tool":"apply_patch","title":"edit: a.txt","kind":"edit","decisions":["allow","deny"],"input":{"changes":[{"path":"a.txt","diff":"+preview","kind":{"type":"add"}}]}}}"#))
+        timeline.apply(try event(#"{"session_id":"s","seq":2,"type":"permission.resolved","data":{"id":"perm_1","decision":"deny","requested_decision":"allow","note":"The patch path changed."}}"#))
+        let item = try XCTUnwrap(timeline.items.first)
+        guard case .approval(let permission, let answer) = item.entry else { return XCTFail("expected an approval") }
+        XCTAssertEqual(permission.cwd, "/work/one/project")
+        XCTAssertEqual(permission.input?["changes"]?.array?.first?["path"]?.string, "a.txt")
+        XCTAssertEqual(permission.input?["changes"]?.array?.first?["diff"]?.string, "+preview")
+        XCTAssertTrue(permission.offers("allow"))
+        XCTAssertTrue(permission.offers("deny"))
+        XCTAssertFalse(permission.offers("allow_session"))
+        XCTAssertEqual(answer, "Declined by Cortex. The patch path changed.")
+    }
+
     func testSessionDecodesWhatTheHostSends() throws {
         let json = #"{"id":"ses_1","agent":"claude","agent_label":"Claude Code","cwd":"/Users/a/project","model":null,"mode":"ask","title":"Fix the bug","state":"waiting","seq":9,"turns":1,"created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","usage":{"input_tokens":10,"output_tokens":5,"cost_usd":0},"last_prompt":"x","last_message":null,"last_turn":null,"last_error":null,"race_id":null,"pending_permissions":1}"#
         let s = try JSONDecoder().decode(Session.self, from: Data(json.utf8))

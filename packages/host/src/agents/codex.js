@@ -77,7 +77,7 @@ const approvals = 'Cortex requests the mode’s Codex sandbox without approval p
 const execTransport = { transport: 'codex exec --json', approvals };
 const appTransport = {
   transport: 'codex app-server (stdio)',
-  approvals: 'Cortex relays Codex approval requests it can show in full. Ask starts read-only. Edits allows sandboxed workspace writes. Cortex declines explicit patches in both modes. Codex can run trusted commands without asking in either mode. Full runs unrestricted without approval prompts.',
+  approvals: 'Cortex relays Codex approval requests it can show in full. Ask starts read-only. In ask, Codex asks once for each in-folder patch with a complete preview. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Edits allows sandboxed workspace writes. Cortex declines explicit patch requests in edits. Codex can run trusted commands without asking in either mode. Full runs unrestricted without approval prompts.',
 };
 const probes = new WeakMap();
 const defaultConfig = {};

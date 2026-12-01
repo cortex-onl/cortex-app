@@ -624,7 +624,7 @@ function renderNew() {
   const agentNotes = { local: 'Local option', hosted: 'Configured model server', test: 'Scripted test agent' };
   const pick = (a, type) => h('label', { class: 'pick' }, h('input', { type, name: 'agent', value: a.id, disabled: !a.available }), h('b', null, a.label), h('span', null, a.available ? (agentNotes[a.runs] || 'Uses the agent’s own login') : 'Unavailable on this host'));
   const modes = [
-    ['ask', 'Ask', 'The local tool loop asks about edits and commands. The Codex app server starts read-only. Cortex declines explicit patch requests and shows supported command approvals. Trusted Codex commands can run without asking.'],
+    ['ask', 'Ask', 'The local tool loop asks about edits and commands. The Codex app server starts read-only. Cortex shows complete in-folder patches for one-time approval and rechecks their paths on Allow. Cortex shows supported command approvals. Trusted Codex commands can run without asking.'],
     ['edits', 'Edits', 'The host allows local edit requests. The Codex app server can write in the sandboxed workspace. Cortex declines explicit patch requests and shows supported command approvals. Trusted commands can run without asking.'],
     ['full', 'Full', 'The host skips approval prompts. Codex runs unrestricted.'],
   ];

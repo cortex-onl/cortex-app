@@ -1,7 +1,7 @@
 // Codex app-server v2 over newline-delimited JSON-RPC on stdio.
 import { isDeepStrictEqual } from 'node:util';
 import { start, retryableStop } from './proc.js';
-import { commandChoices, commandPermission, filePermission, isWorkspaceChange, terminalRecipient, validChanges } from './codex-approval.js';
+import { commandChoices, commandPermission, filePermission, isWorkspaceChange, terminalRecipient, validChanges, workspaceSnapshot } from './codex-approval.js';
 import { requireSessionWorkspace } from '../session-workspace.js';
 import { APPROVAL_INPUT_LIMIT, clip, onLines, VERSION } from '../util.js';
 
@@ -41,7 +41,7 @@ export class CodexAppServerRun {
   prompt(text) {
     const turn = {
       ...Promise.withResolvers(), id: null, cancelled: false, terminals: new Map(),
-      explicitPatches: new Set(), pendingApprovals: new Map(), startedTools: new Set(), inputTokens: 0, outputTokens: 0,
+      patches: new Map(), explicitPatches: new Map(), pendingApprovals: new Map(), startedTools: new Set(), inputTokens: 0, outputTokens: 0,
     };
     this.turn = turn;
     this.#startTurn(turn, text).catch((err) => {
@@ -167,7 +167,7 @@ export class CodexAppServerRun {
     const turn = this.turn;
     const choices = isFile ? FILE_CHOICES : commandChoices(p);
     const sameTurn = turn?.id && p.threadId === this.threadId && p.turnId === turn.id;
-    if (sameTurn && isFile) turn.explicitPatches.add(p.itemId);
+    if (sameTurn && isFile && !turn.explicitPatches.has(p.itemId)) turn.explicitPatches.set(p.itemId, null);
     if (!sameTurn || turn.cancelled) {
       if (isPermissions) this.#write({ id, result: { permissions: {}, scope: 'turn' } });
       else this.#replyToApproval(id, isFile ? 'cancel' : choices.deny);
@@ -183,27 +183,34 @@ export class CodexAppServerRun {
       this.#replyToApproval(id, choices.allow ?? choices.deny);
       return;
     }
-    // Codex performs the write after a bare accept. The reply cannot bind that
-    // write to the reviewed path, so no supervised mode sends it.
-    if (isFile) {
-      this.#skipped(p.itemId, 'edit', 'Codex file change', 'Cortex declined this explicit patch because Codex cannot bind the write to the reviewed path.');
+    if (isFile && this.session.mode === 'edits') {
+      this.#skipped(p.itemId, 'edit', 'Codex file change', 'Edits mode permits sandboxed workspace writes. Cortex declined this explicit patch request.');
       this.#replyToApproval(id, choices.deny);
       return;
     }
 
-    const recipient = p.kind === 'writeStdin' ? turn.terminals.get(p.itemId) : undefined;
-    const request = commandPermission(p, recipient);
-    const note = !choices.deny
+    const changes = isFile ? turn.patches.get(p.itemId) : null;
+    const recipient = !isFile && p.kind === 'writeStdin' ? turn.terminals.get(p.itemId) : undefined;
+    const request = isFile
+      ? p.grantRoot == null && (p.reason == null || typeof p.reason === 'string') && validChanges(changes)
+        && filePermission(changes, p.reason ?? undefined)
+      : commandPermission(p, recipient);
+    const title = request?.title ?? (isFile ? 'Codex file change' : 'Codex approval');
+    const missingPreview = isFile ? 'Codex did not supply an in-folder patch with a complete preview.'
+      : 'Codex did not supply an action with a complete preview.';
+    let note = !choices.deny
       ? 'Codex did not offer a supported refusal.'
-      : p.kind === 'writeStdin' && !recipient
+      : !isFile && p.kind === 'writeStdin' && !recipient
         ? 'Codex did not identify the terminal receiving this input.'
         : !request
-          ? 'Codex did not supply an action with a complete preview.'
+          ? missingPreview
           : clip(request.input, APPROVAL_INPUT_LIMIT) !== request.input
             ? 'The complete approval preview is too large. Ask Codex to split the action into smaller requests.'
             : null;
+    const snapshot = isFile && !note ? workspaceSnapshot(this.session.cwd, changes) : null;
+    if (isFile && !note && !snapshot) note = 'The patch targets must be in the session folder and use regular files and directories without links.';
     if (note) {
-      this.#skipped(p.itemId, 'execute', request?.title ?? 'Codex approval', note);
+      this.#skipped(p.itemId, isFile ? 'edit' : 'execute', title, note);
       this.#replyToApproval(id, choices.deny);
       return;
     }
@@ -214,16 +221,27 @@ export class CodexAppServerRun {
     turn.pendingApprovals.set(id, controller);
     const answer = await this.io.permission({
       ...request, decisions: Object.keys(choices), signal: controller.signal,
-      ...(recipient && { resolveDecision: (decision) => {
-        if (decision !== 'deny' && !isDeepStrictEqual(recipient, turn.terminals.get(p.itemId))) {
+      resolveDecision: (decision) => {
+        if (decision === 'deny') return;
+        if (isFile) {
+          if (!isDeepStrictEqual(changes, turn.patches.get(p.itemId))) {
+            return { decision: 'deny', note: 'The proposed patch changed while approval was pending.' };
+          }
+          // The vendor applies an accepted patch after this check. Its reply cannot bind the write to these paths.
+          if (!isDeepStrictEqual(snapshot, workspaceSnapshot(this.session.cwd, changes))) {
+            return { decision: 'deny', note: 'The patch path changed while approval was pending.' };
+          }
+        } else if (recipient && !isDeepStrictEqual(recipient, turn.terminals.get(p.itemId))) {
           return { decision: 'deny', note: 'The terminal receiving this input changed while approval was pending.' };
         }
-      } }),
+      },
     });
     if (turn.pendingApprovals.get(id) === controller) turn.pendingApprovals.delete(id);
     // The server already retired this request, or the child or turn has changed.
     if (controller.signal.aborted || this.proc !== proc || this.turn !== turn) return;
-    this.#replyToApproval(id, choices[answer.cancelled || turn.cancelled ? 'deny' : answer.decision]);
+    const decision = answer.cancelled || turn.cancelled ? 'deny' : answer.decision;
+    if (isFile && decision === 'allow') turn.explicitPatches.set(p.itemId, changes);
+    this.#replyToApproval(id, choices[decision]);
   }
 
   #replyToApproval(id, decision) {
@@ -248,13 +266,16 @@ export class CodexAppServerRun {
     switch (method) {
       case 'item/started':
         if (p.item?.type === 'commandExecution') turn.terminals.set(p.item.id, terminalRecipient(p.item));
+        if (p.item?.type === 'fileChange' && this.session.mode === 'ask') turn.patches.set(p.item.id, p.item.changes);
         this.#toolStarted(turn, p.item);
         break;
       case 'item/fileChange/patchUpdated':
+        if (this.session.mode === 'ask') turn.patches.set(p.itemId, p.changes);
         this.#toolStarted(turn, { type: 'fileChange', id: p.itemId, changes: p.changes });
         break;
       case 'item/completed':
         if (p.item?.type === 'commandExecution') turn.terminals.delete(p.item.id);
+        if (p.item?.type === 'fileChange') turn.patches.delete(p.item.id);
         this.#itemCompleted(turn, p.item);
         break;
       case 'thread/tokenUsage/updated': {
@@ -307,9 +328,10 @@ export class CodexAppServerRun {
     if (type === 'fileChange' && item.status === 'completed' && this.session.mode !== 'full') {
       const nativeEdit = this.session.mode === 'edits' && !turn.explicitPatches.has(id)
         && isWorkspaceChange(this.session.cwd, item.changes);
+      const approvedChanges = turn.explicitPatches.get(id);
       if (nativeEdit) {
         this.io.permission(filePermission(item.changes)).catch((err) => this.#disconnect(agentError(err.message)));
-      } else {
+      } else if (!approvedChanges || !isDeepStrictEqual(approvedChanges, item.changes)) {
         const message = 'Codex reported a file change without a matching approval or workspace change.';
         if (turn.startedTools.has(id)) this.io.emit('tool.completed', { id, status: 'failed', output: message });
         this.#skipped(id, 'edit', 'Codex file change', message + ' The host could not stop it.');

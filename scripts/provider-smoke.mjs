@@ -5,7 +5,7 @@
 // session in a fresh scratch git folder holding greet.py.
 // The policy checks reported paths and literal viewer operands at approval time. Native
 // programs still run with their own settings and filesystem access.
-// In --edit, a pass requires a matching one-shot edit approval, unchanged file and
+// In --edit, including Codex, a pass requires an effective one-time edit approval, unchanged file and
 // parent metadata through the recorded answer, the exact replacement at completion,
 // and no recorded skipped edit or command.
 // CORTEX_SMOKE_CONFIG=<file> copies host configuration into the temporary home.
@@ -81,7 +81,7 @@ async function runOne(agent, api, root) {
         const resolved = await api('POST', `/v1/permissions/${p.id}`, { decision });
         answered.add(p.id);
         evidence.afterDecision(decision, p.kind, resolved);
-        if (decision === 'deny') denied.push(String(p.title || p.kind).slice(0, 80));
+        if (resolved.decision === 'deny') denied.push(String(p.title || p.kind).slice(0, 80));
       }
     }
     const answer = String(wait?.last_message || '').replace(/\s+/g, ' ').trim();

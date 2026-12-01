@@ -2,8 +2,10 @@
 // A stand-in for both Codex CLI transports. Only an accepted patch changes the test folder.
 import assert from 'node:assert/strict';
 import { appendFileSync, existsSync, mkdirSync, realpathSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { onLines } from '../../src/util.js';
+import { EXPECTED, ORIGINAL } from '../../../../scripts/provider-smoke-policy.mjs';
+import { replacementDiff } from '../../src/agents/local.js';
 
 const args = process.argv.slice(2);
 const trace = (value) => {
@@ -133,25 +135,28 @@ function serve() {
     }, 10);
     timer.unref();
   }
-  function patch({ then, native = false, unsafe, update = false, change = {}, stale, resolved, swapAfterReply }) {
+  function patch({ then, native = false, unsafe, update = false, change = {}, extraChanges = [], extraReportedChange, contents, stale, resolved, swapAfterReply }) {
     const paths = { outside: '../outside.txt', symlink: 'escape/test.txt', metadata: '.git/config' };
     const kind = unsafe === 'move' ? { type: 'update', move_path: '../outside.txt' } : { type: 'add' };
     const item = {
       id: 'patch', type: 'fileChange', status: 'inProgress',
-      changes: [{ path: paths[unsafe] || 'edited.txt', kind, diff: 'fixture edit\n', ...change }],
+      changes: [{ path: paths[unsafe] || 'edited.txt', kind, diff: 'fixture edit\n', ...change }, ...extraChanges],
     };
-    const apply = (result) => {
+    const apply = async (result) => {
       if (result.decision === 'cancel') return;
       const accepted = ['accept', 'acceptForSession'].includes(result.decision);
       if (accepted) {
-        const target = join(process.cwd(), item.changes[0].path);
+        const target = resolve(process.cwd(), item.changes[0].path);
         if (swapAfterReply) {
           rmdirSync(dirname(target));
           symlinkSync(dirname(process.cwd()), dirname(target), 'dir');
         }
-        writeFileSync(target, item.changes[0].diff);
+        // Keep the smoke fixture write after the millisecond timestamp of the recorded answer.
+        if (contents !== undefined) await new Promise((resolve) => setTimeout(resolve, 20));
+        writeFileSync(target, contents ?? item.changes[0].diff);
       }
-      itemEvent('item/completed', { ...item, status: accepted ? 'completed' : 'declined' });
+      const changes = accepted && extraReportedChange ? [...item.changes, extraReportedChange] : item.changes;
+      itemEvent('item/completed', { ...item, changes, status: accepted ? 'completed' : 'declined' });
       if (then) then();
       else done('completed', accepted ? 'Patch accepted' : 'Patch declined');
     };
@@ -233,6 +238,13 @@ function serve() {
           itemId: 'permissions', startedAtMs: 0, environmentId: null, cwd: realpathSync(process.cwd()), reason: 'Ask for additional network permissions',
           permissions: { network: { enabled: true }, fileSystem: null },
         }, () => done('completed', 'Permission request answered'));
+        else if (input.text === 'In greet.py in this folder, change the greeting word from "Hello" to "Hi". Change nothing else.') {
+          patch({
+            update: true,
+            change: { path: join(process.cwd(), 'greet.py'), kind: { type: 'update' }, diff: replacementDiff('greet.py', ORIGINAL, EXPECTED) },
+            contents: EXPECTED,
+          });
+        }
         else if (input.text === 'patch updated') patch({ update: true });
         else if (input.text.startsWith('unsafe ')) patch({ unsafe: input.text.slice(7) });
         else patch({});

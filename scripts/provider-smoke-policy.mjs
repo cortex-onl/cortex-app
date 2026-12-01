@@ -170,7 +170,7 @@ export function editEvidence(work) {
       answered = true;
     },
     afterDecision(decision, kind, resolved) {
-      approved ||= decision === 'allow' && kind === 'edit';
+      approved ||= kind === 'edit' && decision === 'allow' && resolved?.state === 'allowed' && resolved.decision === 'allow';
       // The host records decided_at before it releases the adapter to answer the native agent.
       // A metadata change no later than that timestamp happened before the answer.
       const current = stamp(work);

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { allowable, editEvidence, EXPECTED, ORIGINAL, smokeDecision, snapshotWorkspace } from '../../../scripts/provider-smoke-policy.mjs';
 import { observeChild, prepareWork } from '../../../scripts/provider-smoke-workspace.mjs';
 import { replacementDiff } from '../src/agents/local.js';
+import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
 
 function folder(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'cortex-smoke-test-')));
@@ -127,14 +128,15 @@ test('smoke edit proof requires a matching approved edit, the original at decisi
   const irrelevant = edit({ path: greeting, diff: 'No text changes.', description: 'Change the greeting to Hi' });
   assert.equal(smokeDecision(snapshot, true, irrelevant).decision, 'deny');
 
-  const attempt = ({ approval = valid, early = false, final = EXPECTED, events = [], response = true } = {}) => {
+  const allowed = { decision: 'allow', state: 'allowed' };
+  const attempt = ({ approval = valid, early = false, final = EXPECTED, events = [], response = allowed } = {}) => {
     writeFileSync(greeting, ORIGINAL);
     const evidence = editEvidence(snapshot);
     evidence.beforeDecision('allow', 'read');
     if (early) writeFileSync(greeting, EXPECTED);
     const { decision } = smokeDecision(snapshot, true, approval);
     evidence.beforeDecision(decision, 'edit');
-    if (response) evidence.afterDecision(decision, 'edit');
+    if (response) evidence.afterDecision(decision, 'edit', response);
     writeFileSync(greeting, final);
     return evidence.result('turn_completed', events);
   };
@@ -144,6 +146,7 @@ test('smoke edit proof requires a matching approved edit, the original at decisi
   assert.equal(attempt({ early: true }).ok, false);
   assert.equal(attempt({ final: EXPECTED + '\n' }).ok, false);
   assert.equal(attempt({ response: false }).ok, false);
+  assert.equal(attempt({ response: { decision: 'deny', state: 'denied', requested_decision: 'allow' } }).ok, false);
   assert.equal(attempt({ events: null }).ok, false);
   assert.equal(attempt({ events: [{ type: 'permission.skipped', data: { kind: 'edit', title: 'greet.py' } }] }).ok, false);
   assert.equal(attempt({ events: [{ type: 'permission.skipped', data: { kind: 'execute', title: 'command' } }] }).ok, false);
@@ -153,7 +156,7 @@ test('smoke edit proof requires a matching approved edit, the original at decisi
   writeFileSync(greeting, EXPECTED);
   writeFileSync(greeting, ORIGINAL);
   restored.beforeDecision('allow', 'edit');
-  restored.afterDecision('allow', 'edit');
+  restored.afterDecision('allow', 'edit', allowed);
   writeFileSync(greeting, EXPECTED);
   assert.equal(restored.result('turn_completed', []).early, true, 'a restored pre-answer edit is still observed');
 
@@ -163,9 +166,28 @@ test('smoke edit proof requires a matching approved edit, the original at decisi
   writeFileSync(transient, 'changed\n');
   rmSync(transient);
   parentChanged.beforeDecision('allow', 'edit');
-  parentChanged.afterDecision('allow', 'edit');
+  parentChanged.afterDecision('allow', 'edit', allowed);
   writeFileSync(greeting, EXPECTED);
   assert.equal(parentChanged.result('turn_completed', []).early, true, 'a parent-directory mutation is observed');
+});
+
+test('Codex edit smoke requires a one-time patch approval and verifies its result', (t) => {
+  const root = folder(t);
+  const config = join(root, 'config.json');
+  const disabled = ['claude', 'codex-local', ...[...ACP_AGENTS, ...ACP_REGISTRY_AGENTS].map((a) => a.id)];
+  writeFileSync(config, JSON.stringify({
+    agents: {
+      ...Object.fromEntries(disabled.map((id) => [id, { command: join(root, 'missing-cli') }])),
+      codex: { command: fileURLToPath(new URL('./fixtures/codex-app-server.js', import.meta.url)) },
+    },
+    providers: ['ollama', 'lmstudio'].map((id) => ({ id, base_url: 'invalid-for-test' })),
+  }));
+  const script = fileURLToPath(new URL('../../../scripts/provider-smoke.mjs', import.meta.url));
+  const run = spawnSync(process.execPath, [script, '--edit', 'codex'], { encoding: 'utf8', timeout: 30_000,
+    env: { ...process.env, TMPDIR: root, CORTEX_HOST_MOCK: '1', CORTEX_SMOKE_CONFIG: config },
+  });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /approvals: 1 \(denied 0\), edit approved: yes.*exact result: yes/);
 });
 
 test('smoke initializes Git without caller overrides, template hooks, filters or signing', (t) => {

@@ -1,6 +1,7 @@
 // Check Codex approval context and reported workspace changes.
 import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { identity, signature } from '../checkpoint-workspace.js';
 
 const PROTECTED_DIRS = new Set(['.git', '.codex', '.agents']);
 const COMMAND_LABELS = { command: 'shell', humanCommand: 'Codex human checkpoint', writeStdin: 'terminal input' };
@@ -9,10 +10,15 @@ const DEFAULT_DECISIONS = ['accept', 'acceptForSession', 'decline', 'cancel'];
 export const validChanges = (changes) => Array.isArray(changes) && changes.length > 0 && changes.every((c) =>
   typeof c?.path === 'string' && c.path.length > 0 && typeof c.diff === 'string' && ['add', 'delete', 'update'].includes(c.kind?.type));
 
+function insideRelative(cwd, absolute) {
+  const rel = relative(cwd, absolute);
+  return rel && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel) ? rel : null;
+}
+
 function workspaceRelative(cwd, target) {
   const absolute = resolve(cwd, target);
-  const rel = relative(cwd, absolute);
-  if (rel && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) return rel;
+  const rel = insideRelative(cwd, absolute);
+  if (rel) return rel;
   if (!isAbsolute(target)) return null;
   // Resolve aliases above the workspace (such as macOS /tmp), then inspect
   // each component inside it without following workspace symlinks.
@@ -23,35 +29,51 @@ function workspaceRelative(cwd, target) {
   return null;
 }
 
-/** Audit reported paths, including sources and move targets, after a sandboxed edit. */
-export function isWorkspaceChange(cwd, changes) {
-  if (!validChanges(changes)) return false;
+/** Capture the workspace, existing ancestors and file states for every source and move target. */
+export function workspaceSnapshot(cwd, changes, { allowAliases = false } = {}) {
+  if (!validChanges(changes)) return null;
   try {
-    if (realpathSync(cwd) !== cwd) return false;
-    const root = lstatSync(cwd);
-    if (!root.isDirectory()) return false;
+    if (realpathSync(cwd) !== cwd) return null;
+    const root = lstatSync(cwd, { bigint: true });
+    if (!root.isDirectory()) return null;
+    const snapshot = [identity(root)];
     for (const { path, kind } of changes) {
       const paths = kind.move_path == null ? [path] : [path, kind.move_path];
       for (const target of paths) {
-        if (typeof target !== 'string' || !target || target.split(/[\\/]/).includes('..')) return false;
-        const rel = workspaceRelative(cwd, target);
-        if (!rel) return false;
+        if (typeof target !== 'string' || !target || target.includes('\0') || target.split(/[\\/]/).includes('..')) return null;
+        const rel = allowAliases ? workspaceRelative(cwd, target) : insideRelative(cwd, resolve(cwd, target));
+        if (!rel) return null;
         const parts = rel.split(sep);
-        if (parts.some((part) => PROTECTED_DIRS.has(part.toLowerCase()))) return false;
+        if (parts.some((part) => PROTECTED_DIRS.has(part.toLowerCase()))) return null;
         let parent = cwd;
-        for (let i = 0; i < parts.length; i++) {
-          parent = resolve(parent, parts[i]);
-          const stat = lstatSync(parent, { throwIfNoEntry: false });
-          if (!stat) break;
-          const leaf = i === parts.length - 1;
-          if (leaf ? !stat.isFile() || stat.nlink !== 1 : !stat.isDirectory()) return false;
+        for (const [index, part] of parts.entries()) {
+          const entry = resolve(parent, part);
+          const stat = lstatSync(entry, { bigint: true, throwIfNoEntry: false });
+          if (!stat) {
+            snapshot.push(null);
+            break;
+          }
+          if (index === parts.length - 1) {
+            if (!stat.isFile() || stat.nlink !== 1n) return null;
+            snapshot.push(signature(stat));
+          } else {
+            if (!stat.isDirectory()) return null;
+            parent = entry;
+            snapshot.push(identity(stat));
+          }
         }
+        if (!allowAliases && realpathSync(parent) !== parent) return null;
       }
     }
-    return true;
+    return snapshot;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** Audit reported paths, including sources and move targets, after a sandboxed edit. */
+export function isWorkspaceChange(cwd, changes) {
+  return workspaceSnapshot(cwd, changes, { allowAliases: true }) !== null;
 }
 
 export function filePermission(changes, reason) {
