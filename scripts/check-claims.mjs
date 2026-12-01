@@ -1,7 +1,7 @@
 // Check proof references and the annotations on the public pages. The host suite runs the tests.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, realpathSync } from 'node:fs';
-import { isAbsolute, join, posix, resolve, sep } from 'node:path';
+import { extname, isAbsolute, join, posix, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
@@ -259,10 +259,10 @@ function checkCellProblems(root, cell, names, claimIds) {
     }
     from = mark.at;
   }
-  const paths = [...cell.matchAll(/`([^`]+)`/g)].flatMap((match) => match[1].split(/\s+/))
+  const paths = [...cell.matchAll(/`([^`]+)`/g)].flatMap((match) => match[1].match(/(?:[^\s'"]+|'[^']*'|"[^"]*")+/g) || [])
     .map((token) => token.replace(/^['"]+|['"]+$/g, ''))
-    .filter((token) => /^(packages|scripts|apps|site|docs)\/\S+$/.test(token) || token === 'LICENSE'
-      || /^(?:\/|\.{1,2}\/|~)/.test(token) || /(?:^|\/)\.\.(?:\/|$)/.test(token));
+    .filter((token) => token === 'LICENSE' || (/^(?!-)[\w./~\-]+$/.test(token)
+      && (token.includes('/') || extname(token).length > 1)));
   const refs = [...prose.matchAll(/\bclaim (C\d+)\b/g)].map((match) => match[1]);
   for (const test of tests) if (!names.has(test)) problems.push(`names a test that does not exist: "${test}"`);
   for (const path of paths) {

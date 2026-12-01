@@ -273,3 +273,24 @@ test('the claims check resolves parent segments after following directory links'
   assert.equal(result.status, 1, result.stdout);
   assert.ok(result.stderr.includes("row 8's check names a path that does not exist in this repository: " + path), result.stderr);
 });
+
+test('the claims check recognizes a root file as evidence', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+    (line) => cell(line, 4, '`README.md`')));
+  assert.equal(result.status, 0, result.stderr);
+});
+
+function assertMissingCheckPath(t, path) {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+    (line) => cell(line, 4, checkOf(line) + ' `"' + path + '"`')));
+  assert.equal(result.status, 1, result.stdout);
+  assert.ok(result.stderr.includes("row 8's check names a path that does not exist in this repository: " + path), result.stderr);
+}
+
+test('the claims check refuses a missing root Check file beside valid evidence', (t) => {
+  assertMissingCheckPath(t, 'MISSING.md');
+});
+
+test('the claims check refuses a missing Check file in a dot directory', (t) => {
+  assertMissingCheckPath(t, '.github/MISSING.md');
+});
