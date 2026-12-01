@@ -205,10 +205,15 @@ export async function reviewGit(cwd, compare) {
   if (!directory) return incomplete();
   try {
     const init = runGit(directory, env);
-    const git = runGit(cwd, {
-      ...env, GIT_DIR: directory, GIT_WORK_TREE: root.replace(/\n$/, ''),
+    // Index paths from ls-files --full-name are relative to the repository root.
+    // Mark them there, then diff with the session directory so --relative stays in that folder.
+    const worktree = root.replace(/\n$/, '');
+    const privateEnv = {
+      ...env, GIT_DIR: directory, GIT_WORK_TREE: worktree,
       GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(owned),
-    });
+    };
+    const atRoot = runGit(worktree, privateEnv);
+    const atSession = runGit(cwd, privateEnv);
     const initialized = await init(['init', '--bare', '--template=', '--object-format=' + objectFormat, '-q', directory]);
     if (initialized === null) return incomplete();
     // Disabling templates also omits info/ on some Git versions.
@@ -216,13 +221,13 @@ export async function reviewGit(cwd, compare) {
       await mkdir(join(directory, 'info'), { recursive: true, mode: 0o700 });
       await writeFile(join(directory, 'info', 'attributes'), rawAttributes, { mode: 0o600 });
     } catch { return incomplete(); }
-    const index = await git(['update-index', '-z', '--index-info'], { input: entries });
+    const index = await atRoot(['update-index', '-z', '--index-info'], { input: entries });
     const skipped = skipPaths(indexRecords);
     const marked = skipped.length
-      ? await git(['update-index', '--skip-worktree', '-z', '--stdin'], { input: Buffer.concat(skipped.map((path) => Buffer.concat([path, Buffer.from([0])]))) })
+      ? await atRoot(['update-index', '--skip-worktree', '-z', '--stdin'], { input: Buffer.concat(skipped.map((path) => Buffer.concat([path, Buffer.from([0])]))) })
       : '';
-    const base = head?.trim() || (await git(['hash-object', '-w', '-t', 'tree', '--stdin']))?.trim();
+    const base = head?.trim() || (await atRoot(['hash-object', '-w', '-t', 'tree', '--stdin']))?.trim();
     if (index === null || marked === null || !base) return incomplete();
-    return await compare({ branch, base, git, others });
+    return await compare({ branch, base, git: atSession, others });
   } finally { await rm(directory, { recursive: true, force: true }); }
 }

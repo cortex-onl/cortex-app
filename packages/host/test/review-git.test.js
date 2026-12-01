@@ -141,3 +141,28 @@ process.exit(result.status ?? 1);
   assert.ok(indexReads[0].includes('--stage'));
   assert.ok(indexReads[0].includes('-v') || indexReads[0].includes('-t'));
 });
+
+test('a nested sparse checkout reviews the edited file in the session folder', async (t) => {
+  const root = rootDir(t);
+  const repo = join(root, 'repo');
+  mkdirSync(join(repo, 'keep'), { recursive: true, mode: 0o700 });
+  mkdirSync(join(repo, 'skip'), { mode: 0o700 });
+  chmodSync(repo, 0o700);
+  git(repo, ['init', '-q', '-b', 'main']);
+  writeFileSync(join(repo, 'keep', 'note.txt'), 'keep\n');
+  writeFileSync(join(repo, 'skip', 'note.txt'), 'skip\n');
+  git(repo, ['add', '.']);
+  git(repo, ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base']);
+  const sparse = spawnSync('git', ['-C', repo, 'sparse-checkout', 'set', '--cone', 'keep'], { encoding: 'utf8' });
+  if (sparse.status !== 0) {
+    t.skip('git sparse-checkout set --cone is not available');
+    return;
+  }
+  writeFileSync(join(repo, 'keep', 'note.txt'), 'keep\nedited\n');
+  const result = await changes(realpathSync(join(repo, 'keep')));
+  assert.equal(result.git, true, result.summary);
+  assert.equal(result.truncated, false, `${result.summary}\n${result.patch}`);
+  assert.deepEqual(result.files.map((file) => [file.path, file.change]), [['note.txt', 'modified']]);
+  assert.match(result.patch, /\n\+edited\n/);
+  assert.equal(result.patch.includes('skip'), false);
+});
