@@ -448,7 +448,9 @@ function countArgs(source, start) {
 }
 
 function* badFieldCalls(source) {
-  const tokens = [...javascriptTokens(source)];
+  // Ask for tokens inside ${...}. Argument counting starts a new scan at the call, so this does not
+  // change the argument count of a call that is already outside a template.
+  const tokens = [...javascriptTokens(source, 0, true)];
   for (const [index, token] of tokens.entries()) {
     if (token.text !== 'new') continue;
     const [, constructor, open, status, comma, code, afterCode] = tokens.slice(index, index + 7);
@@ -486,6 +488,19 @@ test('the bad_field scan finds double-quoted codes', () => {
   const calls = [...badFieldCalls(source)];
   assert.equal(calls.length, 1);
   assert.equal(countArgs(source, calls[0].start), 4);
+});
+
+test('the bad_field scan finds a call inside a template interpolation', () => {
+  const inside = 'const x = `${new ApiError(400, \'bad_field\', \'m\', \'f\')}`;';
+  const calls = [...badFieldCalls(inside)];
+  assert.equal(calls.length, 1);
+  assert.equal(countArgs(inside, calls[0].start), 4);
+  const nested = 'const y = `${`${new ApiError(400, \'bad_field\', \'m\', \'f\')}`}`;';
+  const nestedCalls = [...badFieldCalls(nested)];
+  assert.equal(nestedCalls.length, 1);
+  assert.equal(countArgs(nested, nestedCalls[0].start), 4);
+  const text = 'const z = `new ApiError(400, \'bad_field\', \'m\', \'f\')`;';
+  assert.deepEqual([...badFieldCalls(text)], []);
 });
 
 test('every bad_field refusal in the host names its field', () => {

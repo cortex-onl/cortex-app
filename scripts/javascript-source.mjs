@@ -15,25 +15,56 @@ function at(pattern, source, start) {
   return pattern.exec(source)?.[0];
 }
 
+// Index of the character after the } that closes the interpolation opened at ${.
+function interpolationClose(source, open) {
+  let depth = 1;
+  let end = source.length;
+  for (const { text, end: next } of javascriptTokens(source, open + 2)) {
+    if (text === '{') depth += 1;
+    if (text === '}' && --depth === 0) { end = next; break; }
+  }
+  return end;
+}
+
 function templateEnd(source, start) {
   let index = start + 1;
   while (index < source.length) {
     if (source[index] === '`') return index + 1;
     if (source[index] === '\\') { index += 2; continue; }
-    if (source.startsWith('${', index)) {
-      let depth = 1;
-      let end = source.length;
-      for (const { text, end: next } of javascriptTokens(source, index + 2)) {
-        if (text === '{') depth += 1;
-        if (text === '}' && --depth === 0) { end = next; break; }
-      }
-      index = end;
-    } else index += 1;
+    if (source.startsWith('${', index)) index = interpolationClose(source, index);
+    else index += 1;
   }
   return source.length;
 }
 
-export function* javascriptTokens(source, start = 0) {
+// Tokens of the expression inside each ${...}, including an expression nested in another template.
+// Brace matching above treats a nested template as one token, so these yields do not change where a template ends.
+function* interpolationTokens(source, templateStart, templateStop) {
+  let index = templateStart + 1;
+  while (index < templateStop - 1) {
+    if (source[index] === '\\') { index += 2; continue; }
+    if (source[index] === '`') return;
+    if (source.startsWith('${', index)) {
+      const close = interpolationClose(source, index);
+      yield* tokensUntil(source, index + 2, close - 1);
+      index = close;
+      continue;
+    }
+    index += 1;
+  }
+}
+
+function* tokensUntil(source, start, end) {
+  for (const token of javascriptTokens(source, start)) {
+    if (token.start >= end) return;
+    yield token;
+    if (token.kind === 'template') yield* interpolationTokens(source, token.start, token.end);
+  }
+}
+
+// Pass yieldInterpolations to also walk the code inside ${...}. Test-name indexing leaves it off so a
+// template literal stays one token, which is what the scorecard says.
+export function* javascriptTokens(source, start = 0, yieldInterpolations = false) {
   let index = start;
   let previous;
   let acceptsRegexp = true;
@@ -65,6 +96,7 @@ export function* javascriptTokens(source, start = 0) {
     if (text === '(') parens.push(control.test(previous));
     const end = index + text.length;
     yield { text, kind, start: index, end };
+    if (yieldInterpolations && kind === 'template') yield* interpolationTokens(source, index, end);
     acceptsRegexp = text === ')' ? Boolean(parens.pop())
       : kind === 'identifier' ? regexAfterWord.test(text)
       : kind === 'punctuation' && /^(?:[([{,=:+*/%!&|?;~^<>-]|=>)$/.test(text);
