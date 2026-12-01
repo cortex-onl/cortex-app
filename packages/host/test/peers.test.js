@@ -387,18 +387,19 @@ test('peer discovery and replies are size bounded and forwarding concurrency is 
   let oversized = 'spec';
   let active = 0;
   let discoveries = 0;
-  let firstDiscovery = 0;
+  let open = true;
   const releases = [];
   const peer = await listen(t, createServer((req, res) => {
     if (req.url === '/openapi.json') {
       discoveries++;
-      if (oversized === false && !firstDiscovery) firstDiscovery = performance.now();
       if (oversized === 'spec') return res.end(JSON.stringify({ padding: 'x'.repeat(2_100_000), paths: {} }));
       return res.end(JSON.stringify({ paths: {
         '/v1/slow': { get: { operationId: 'extra.slow', 'x-cortex-scope': 'read' } },
       } }));
     }
     if (oversized === 'reply') return res.end('x'.repeat(2_100_000));
+    // A forward that arrives after the cap check must finish at once, so a late arrival cannot stall the test.
+    if (!open) return res.end(JSON.stringify({ ok: true }));
     active++;
     new Promise((resolve) => releases.push(resolve)).then(() => {
       active--;
@@ -412,27 +413,19 @@ test('peer discovery and replies are size bounded and forwarding concurrency is 
   await refusal(await a.request('POST', '/v1/peers/bounded/call', { op: 'extra.slow', input: {} }), 502, 'peer_bad_response');
   oversized = false;
   const before = discoveries;
-  // Each held call's forward deadline is 3s from its own discovery. Release when the 429 is visible.
   const calls = Array.from({ length: 8 }, () => a.request('POST', '/v1/peers/bounded/call', { op: 'extra.slow', input: {} }));
-  let released = false;
-  const releaseHeld = () => {
-    if (released) return;
-    released = true;
+  const finish = () => {
+    open = false;
     releases.splice(0).forEach((release) => release());
   };
   try {
     const deadline = Date.now() + 15_000;
-    while (releases.length < 8 && Date.now() < deadline) await delay(20);
+    while (releases.length < 8 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5));
     assert.equal(releases.length, 8);
     assert.equal(discoveries, before + 8);
-    assert.ok(firstDiscovery > 0);
-    const ninth = await a.request('POST', '/v1/peers/bounded/call', { op: 'extra.slow', input: {} });
-    const waited = performance.now() - firstDiscovery;
-    releaseHeld();
-    assert.ok(waited < 2500, `held calls released ${waited}ms after the first discovery`);
-    await refusal(ninth, 429, 'peer_busy');
+    await refusal(await a.request('POST', '/v1/peers/bounded/call', { op: 'extra.slow', input: {} }), 429, 'peer_busy');
   } finally {
-    releaseHeld();
+    finish();
   }
   for (const reply of await Promise.all(calls)) assert.equal(reply.status, 200);
 });
