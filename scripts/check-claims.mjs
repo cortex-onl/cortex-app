@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { decodeStringLiteral, javascriptTokens } from './javascript-source.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const inline = new Set(['b', 'code', 'em', 'i', 'strong']);
@@ -64,58 +65,6 @@ function checkMarkdown(markdown, reference, missing) {
   }
 }
 
-// Blank the comments of a JavaScript source, keeping strings, template text and regular expressions, so a
-// test call inside a comment is not indexed. Offsets and line breaks stay where they were.
-function activeSource(source) {
-  let out = '';
-  let i = 0;
-  let last = '';
-  const regexAfter = /[(,=:[!&|?{};+\-*%<>~^]$/;
-  while (i < source.length) {
-    const c = source[i];
-    const next = source[i + 1];
-    if (c === '/' && next === '/') {
-      const end = source.indexOf('\n', i);
-      const stop = end < 0 ? source.length : end;
-      out += ' '.repeat(stop - i); i = stop; continue;
-    }
-    if (c === '/' && next === '*') {
-      const end = source.indexOf('*/', i + 2);
-      const stop = end < 0 ? source.length : end + 2;
-      out += source.slice(i, stop).replace(/[^\n]/g, ' '); i = stop; continue;
-    }
-    if (c === "'" || c === '"' || c === '`') {
-      let j = i + 1;
-      while (j < source.length && source[j] !== c) j += source[j] === '\\' ? 2 : 1;
-      out += source.slice(i, j + 1); i = j + 1; last = c; continue;
-    }
-    if (c === '/' && (last === '' || regexAfter.test(last) || /\b(?:return|typeof|case|in|of)$/.test(out.trimEnd()))) {
-      let j = i + 1; let klass = false;
-      while (j < source.length && source[j] !== '\n' && (klass || source[j] !== '/')) {
-        if (source[j] === '\\') j += 1;
-        else if (source[j] === '[') klass = true;
-        else if (source[j] === ']') klass = false;
-        j += 1;
-      }
-      out += source.slice(i, j + 1); i = j + 1; last = '/'; continue;
-    }
-    out += c;
-    if (!/\s/.test(c)) last = c;
-    i += 1;
-  }
-  return out;
-}
-
-// The value of a quoted JavaScript string literal's body.
-function decodeLiteral(body) {
-  const simple = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0' };
-  return body.replace(/\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[\s\S])/g, (_, e) => {
-    if (e[0] === 'u') return String.fromCodePoint(parseInt(e.replace(/[u{}]/g, ''), 16));
-    if (e[0] === 'x' && e.length === 3) return String.fromCharCode(parseInt(e.slice(1), 16));
-    return simple[e] ?? (e === '\n' ? '' : e);
-  });
-}
-
 // Let the filesystem resolve links before parent segments, and return the canonical in-tree path.
 function repositoryPath(root, path) {
   try {
@@ -139,11 +88,17 @@ function testNames(root) {
     const key = `packages/host/test/${file}`;
     const path = repositoryPath(root, key);
     if (!path) { outside.push(key); continue; }
-    const source = activeSource(readFileSync(path, 'utf8'));
+    const source = readFileSync(path, 'utf8');
+    const tokens = [...javascriptTokens(source)];
     const own = new Set();
-    for (const match of source.matchAll(/^\s*test\(\s*(['"])((?:\\[\s\S]|(?!\1)[^\\\n])*)\1\s*,/gm)) {
-      const name = decodeLiteral(match[2]);
-      names.add(name); own.add(name);
+    for (const [index, token] of tokens.entries()) {
+      if (token.text !== 'test') continue;
+      if (index && !/[\r\n\u2028\u2029]/.test(source.slice(tokens[index - 1].end, token.start))) continue;
+      const [, open, name, comma] = tokens.slice(index, index + 4);
+      if (open?.text !== '(' || name?.kind !== 'string' || comma?.text !== ',') continue;
+      const decoded = decodeStringLiteral(name.text);
+      names.add(decoded);
+      own.add(decoded);
     }
     byFile.set(path, own);
   }

@@ -414,3 +414,43 @@ test('the claims check allows the T3 Code server manifest only in row 7', (t) =>
     assert.ok(result.stderr.includes('row ' + id + ' cites the T3 Code server manifest, which is allowed only for row 7'), result.stderr);
   }
 });
+
+test('the claims check does not index a test-shaped line inside a template literal', (t) => {
+  const name = 'a fixture test inside template text';
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8), (line) => cell(line, 4, 'Test "' + name + '"')),
+    (temp) => writeFileSync(join(temp, 'packages/host/test/template.test.js'),
+      ['const template = `', "test('" + name + "', () => {});", '`;', ''].join('\n')));
+  assert.equal(result.status, 1, result.stdout);
+  assert.ok(result.stderr.includes('names a test that does not exist: "' + name + '"'), result.stderr);
+});
+
+test('the claims check skips test-shaped text in nested templates', (t) => {
+  const name = 'a fixture test inside nested template text';
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8), (line) => cell(line, 4, 'Test "' + name + '"')),
+    (temp) => writeFileSync(join(temp, 'packages/host/test/template.test.js'),
+      ['const template = `outer ${{ value: `inner', "test('" + name + "', () => {});", '`}.value}`;', ''].join('\n')));
+  assert.equal(result.status, 1, result.stdout);
+  assert.ok(result.stderr.includes('names a test that does not exist: "' + name + '"'), result.stderr);
+});
+
+test('the claims check indexes a CRLF-continued test name as Node shows it', (t) => {
+  assertContinuedName(t, '\r\n');
+});
+
+test('the claims check decodes the other JavaScript line continuations too', (t) => {
+  for (const continuation of ['\r', '\u2028', '\u2029', '\n']) assertContinuedName(t, continuation);
+});
+
+function assertContinuedName(t, continuation) {
+  const file = 'packages/host/test/continuation.test.js';
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+    (line) => cell(line, 4, 'Test "joinedname" in `' + file + '`')), (temp) => {
+    writeFileSync(join(temp, file), "import { test } from 'node:test';\n" + "test('joined\\" + continuation + "name', () => {});\n");
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const actual = spawnSync(process.execPath, ['--test', '--test-reporter=tap', file], { cwd: temp, env, encoding: 'utf8' });
+    assert.equal(actual.status, 0, actual.stderr);
+    assert.match(actual.stdout, /ok 1 - joinedname/);
+  });
+  assert.equal(result.status, 0, result.stderr);
+}
