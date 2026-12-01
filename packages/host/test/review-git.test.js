@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { constants } from 'node:fs';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -28,6 +28,7 @@ test('a metadata file replaced by a fifo is refused before the review can block'
   const work = join(root, 'work');
   mkdirSync(work, { mode: 0o700 });
   execFileSync('git', ['init', '-q', '--separate-git-dir', gitDir, '-b', 'main', work]);
+  execFileSync('git', ['config', '--file', join(gitDir, 'config'), 'core.worktree', realpathSync(work)]);
   writeFileSync(join(work, 'note.txt'), 'before\n');
   git(work, ['add', 'note.txt']);
   git(work, ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base']);
@@ -188,11 +189,46 @@ function assertOneEdit(result) {
   assert.match(result.patch, /\n\+edited\n/);
 }
 
-test('a plain separate Git directory reviews the edited file', async (t) => {
+test('a plain separate Git directory is refused until core.worktree names the work folder', async (t) => {
   const { gitDir, work } = await separateWork(rootDir(t), 'plain');
   const listed = spawnSync('git', ['config', '--file', join(gitDir, 'config'), '--get', 'core.worktree'], { encoding: 'utf8' });
   assert.equal(listed.status, 1, listed.stdout);
+  const unbound = await changes(work);
+  assert.equal(unbound.git, false, unbound.summary);
+  assert.match(unbound.summary, /separate Git directory that does not record this folder as its work tree/);
+  assert.match(unbound.summary, /git --git-dir=<that directory> config core\.worktree <this folder>/);
+  assert.doesNotMatch(unbound.summary, /not a git repository/);
+  assert.equal(unbound.patch, '');
+  execFileSync('git', ['config', '--file', join(gitDir, 'config'), 'core.worktree', work]);
   assertOneEdit(await changes(work));
+});
+
+test('a copied gitfile or a symlink to an unbound separate Git directory is refused', async (t) => {
+  const root = rootDir(t);
+  const gitDir = join(root, 'plain2.git');
+  const work = join(root, 'plain2-work');
+  mkdirSync(work, { mode: 0o700 });
+  execFileSync('git', ['init', '-q', '--separate-git-dir', gitDir, '-b', 'main', work]);
+  const marker = 'SYMLINK-SECRET';
+  writeFileSync(join(work, 'secret.txt'), `${marker}\n`);
+  git(work, ['add', 'secret.txt']);
+  git(work, ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base']);
+  const copied = join(root, 'file2');
+  mkdirSync(copied, { mode: 0o700 });
+  writeFileSync(join(copied, '.git'), readFileSync(join(work, '.git')));
+  const linked = join(root, 'link2');
+  mkdirSync(linked, { mode: 0o700 });
+  symlinkSync(gitDir, join(linked, '.git'));
+  for (const folder of [copied, linked]) {
+    const result = await changes(realpathSync(folder));
+    assert.equal(result.git, false, result.summary);
+    assert.match(result.summary, /separate Git directory that does not record this folder as its work tree/);
+    assert.match(result.summary, /git --git-dir=<that directory> config core\.worktree <this folder>/);
+    assert.doesNotMatch(result.summary, /not a git repository/);
+    assert.equal(result.patch, '');
+    assert.equal(result.files.length, 0);
+    assert.equal(JSON.stringify(result).includes(marker), false);
+  }
 });
 
 test('a quoted core.worktree with an inline comment reviews the edited file', async (t) => {

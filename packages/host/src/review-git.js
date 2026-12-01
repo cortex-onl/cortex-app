@@ -45,6 +45,7 @@ async function readBounded(path, max) {
 const refused = (summary) => ({ refusal: summary });
 
 const WORKTREE = 'This repository\'s core.worktree points outside the work tree that contains this folder. Cortex will not review it. Unset core.worktree, or point it at this work tree, and review the folder again.';
+const UNBOUND = 'This folder\'s .git names a separate Git directory that does not record this folder as its work tree. Cortex will not review it. Set core.worktree in that Git directory to this folder (for example git --git-dir=<that directory> config core.worktree <this folder>), then review the folder again.';
 const EFFECTIVE = 'Git reports a different work tree or Git directory than the folder Cortex verified. Cortex will not review it. Check the .git entry and core.worktree, then review the folder again.';
 const CHANGED = 'Git metadata changed while Cortex was reading this repository. Cortex discarded the review. Review the folder again.';
 const LINKED = 'This linked worktree\'s commondir does not match the main repository that lists it under worktrees/. Cortex will not review it. Run git worktree repair in the main repository, or review a folder in the registered checkout.';
@@ -157,8 +158,9 @@ async function objectsOf(gitDir, dot) {
 }
 
 // Objects are used only when this directory is the work tree of its Git directory:
-// the parent of a normal .git directory, core.worktree, a linked worktree gitdir file,
-// or a plain separate Git directory that is not another folder's .git.
+// the parent of a normal .git directory, core.worktree naming this folder, or a
+// linked worktree gitdir file. A separate Git directory with no such record is
+// refused by name, unless it is another folder's .git directory.
 async function ownedObjects(dir, dot, stat) {
   const root = await realpath(dir);
   if (stat.isDirectory()) {
@@ -195,7 +197,7 @@ async function ownedObjects(dir, dot, stat) {
   if (worktree.missing) return refused(BROKEN_WORKTREE);
   if (worktree.path) return refused(WORKTREE);
   if (basename(gitDir) === '.git' && dirname(gitDir) !== root) return null;
-  return bound(await objectsOf(gitDir, dot), root, gitDir, dot);
+  return refused(UNBOUND);
 }
 
 async function findWorktreeObjects(cwd) {
