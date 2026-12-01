@@ -535,6 +535,23 @@ test('the claims check does not index a test call inside a string that contains 
   }
 });
 
+test('the claims check names the unescaped pipe rule for a paragraph', (t) => {
+  const paragraph = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace('## Not assessed',
+    'A paragraph with a pipe | in it.\n\n## Not assessed'));
+  assert.equal(paragraph.status, 1, paragraph.stdout);
+  assert.match(paragraph.stderr, /docs\/SUPERIORITY\.md:\d+: a line outside a table must not contain an unescaped \|/);
+  assert.doesNotMatch(paragraph.stderr, /table header must be exactly/);
+  for (const line of ['A paragraph with a pipe `|` in it.', 'A paragraph with a pipe \\| in it.']) {
+    const allowed = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace('## Not assessed', line + '\n\n## Not assessed'));
+    assert.equal(allowed.status, 0, line + '\n' + allowed.stderr);
+  }
+});
+
+test('the scorecard publishes the unescaped pipe rule', () => {
+  const md = readFileSync(join(repo, 'docs/SUPERIORITY.md'), 'utf8');
+  assert.match(md, /A line outside a table must not contain an unescaped `\|`/);
+});
+
 test('the claims check refuses a missing Check file outside Ahead today and Level', (t) => {
   for (const id of [14, 30]) {
     const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(id),

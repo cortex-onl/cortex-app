@@ -220,7 +220,13 @@ function scorecardRows(markdown, errors) {
       rows.push({ section: scorecardSections[heading], cells, line: index + 1 });
       continue;
     }
-    if (cellSeparator.test(line.replace(/`[^`]*`/g, ''))) return fail(index, `table header must be exactly "${tableHeader}"`);
+    // A pipe inside a single-backtick span is part of that span. A backslash before a pipe escapes it.
+    // A line that starts with a pipe is a bad table header. Any other pipe is a paragraph.
+    const outsideSpans = line.replace(/`[^`]*`/g, '');
+    if (cellSeparator.test(outsideSpans)) {
+      if (line.startsWith('|')) return fail(index, `table header must be exactly "${tableHeader}"`);
+      return fail(index, 'a line outside a table must not contain an unescaped |');
+    }
     if (/^(?:[-+*](?:[ \t]|$)|[0-9]{1,9}[.)](?:[ \t]|$)|\[[^\]]+\]:|(?:[-*_][ \t]*){3,}$)/.test(line)) {
       return fail(index, 'use a plain paragraph outside a scorecard table');
     }
