@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { createHost } from '../src/server.js';
 import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
+import { procHooks } from '../src/agents/proc.js';
 
 const command = fileURLToPath(new URL('./fixtures/codex-app-server.js', import.meta.url));
 
@@ -341,22 +342,27 @@ test('Codex keeps the workspace reserved until the app-server process group stop
   assert.equal(gone, true);
 });
 
-test('Codex surfaces a failed app-server cleanup while the workspace stays reserved', async (t) => {
+test('Codex surfaces a failed app-server cleanup while the workspace stays reserved', { timeout: 30000 }, async (t) => {
   const h = await setup(t);
   const realKill = process.kill;
   const mocked = t.mock.method(process, 'kill', (pid, signal) => {
     if (typeof pid === 'number' && pid < 0) throw Object.assign(new Error('The process group did not exit.'), { code: 'EPERM' });
     return realKill.call(process, pid, signal);
   });
+  // On macOS the host reads EPERM for a group as "maybe exited" and asks ps; model a group ps still lists.
+  const groupExited = procHooks.groupExited;
+  procHooks.groupExited = async () => false;
   try {
     const s = await h.session('ask', 'fixture network webSearch');
     const events = async () => (await h.call('GET', `/v1/sessions/${s.id}/events`)).events;
-    const note = await until(Date.now() + 5000, async () => (await events()).find((event) => event.data?.id === 'codex-cleanup'));
+    // The stop gives the group 5 s before it reports failure, so wait past that deadline.
+    const note = await until(Date.now() + 15000, async () => (await events()).find((event) => event.data?.id === 'codex-cleanup'));
     assert.match(note?.data.note, /Codex process cleanup failed/);
     assert.equal((await h.call('GET', `/v1/sessions/${s.id}`)).state, 'running');
     const restore = await h.call('POST', `/v1/sessions/${s.id}/restore`, { turn: 1, at: 'start' }, 409);
     assert.equal(restore.error.code, 'turn_in_progress');
   } finally {
+    procHooks.groupExited = groupExited;
     mocked.mock.restore();
   }
 });
