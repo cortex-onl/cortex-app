@@ -74,7 +74,7 @@ The host listens on 127.0.0.1 unless you set --listen. docs/REACH.md is the guid
 
 Pair a phone from Devices, or with the CLI. Each invitation expires and works once. The default scopes are read and approve.
 
-When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription.
+When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription. Approvals inside a racer are pushed; the request to merge a race’s winner is not, and waits in the browser.
 
 The owner token file is mode 0600. The host stores only SHA-256 hashes of tokens it issues to paired devices in `devices.json`, also mode 0600.
 

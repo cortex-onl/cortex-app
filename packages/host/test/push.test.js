@@ -1225,3 +1225,30 @@ test('Codex patch push carries only review identifiers and opens the full patch 
   assert.match(text, /Allow .*Deny/);
   assert.doesNotMatch(text, /Allow for this session/);
 });
+
+test('approvals inside a racer are pushed and a race merge request is not', async (t) => {
+  const f = await fixture(t);
+  const client = device();
+  await f.sub(client);
+  f.emit({
+    type: 'permission.requested', race_id: 'race_0123456789ab', session_id: 'race_0123456789ab',
+    data: { id: 'perm_merge000001', agent: 'Cortex' },
+  });
+  f.emit({
+    type: 'permission.requested', session_id: 'ses_0123456789ab',
+    data: { id: 'perm_inside00001', agent: 'mock' },
+  });
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline && f.requests.length < 1) await sleep(50);
+  assert.equal(f.requests.length, 1);
+  const payload = JSON.parse(decrypt(f.requests[0].body, client));
+  assert.deepEqual(payload, {
+    type: 'approval_waiting', session_id: 'ses_0123456789ab', permission_id: 'perm_inside00001',
+  });
+  const sentence = 'Approvals inside a racer are pushed; the request to merge a race\u2019s winner is not, and waits in the browser.';
+  const readme = readFileSync(new URL('../../../README.md', import.meta.url), 'utf8');
+  const claims = readFileSync(new URL('../../../docs/CLAIMS.md', import.meta.url), 'utf8');
+  const notifications = readme.split('## Notifications')[1].split('\n## ')[0];
+  assert.equal(notifications.includes(sentence), true);
+  assert.equal(claims.includes(sentence), true);
+});
