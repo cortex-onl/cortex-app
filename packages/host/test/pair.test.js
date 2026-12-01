@@ -236,6 +236,28 @@ test('a failed revoke keeps a revocation file that was already on disk', (t) => 
   assert.equal(listed.token_sha256, undefined);
 });
 
+test('one unreadable revocation file marks that device only', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'cortex-revoke-one-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const devices = new Devices(home, 'owner-token', () => {});
+  const identity = { id: 'owner', scopes: ['read', 'approve', 'control', 'admin', 'git', 'terminal'] };
+  const claim = () => devices.claim({ code: devices.pair({ scopes: ['read'], ttl_s: 60 }, { base: 'http://127.0.0.1:9', identity }).code });
+  const first = claim();
+  const second = claim();
+  writeFileSync(join(home, `devices.revoked.${first.id}.json`), 'not-json', { mode: 0o600 });
+  assert.equal(devices.authenticate(first.token), null);
+  assert.equal(devices.authenticate(second.token)?.id, second.id);
+  const listed = devices.list();
+  assert.equal(listed.devices.length, 2);
+  const bad = listed.devices.find((device) => device.id === first.id);
+  const good = listed.devices.find((device) => device.id === second.id);
+  assert.equal(Number.isFinite(Date.parse(bad.revoked_at)), true);
+  assert.equal(bad.token, undefined);
+  assert.equal(bad.token_sha256, undefined);
+  assert.equal(good.revoked_at, null);
+  assert.equal(good.token_sha256, undefined);
+});
+
 test('working tree review uses a raw diff with a read token', async (t) => {
   const host = await setup(t);
   const git = (...args) => exec('git', ['-C', host.project, ...args]);

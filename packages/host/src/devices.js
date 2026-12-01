@@ -163,7 +163,17 @@ export class Devices {
   }
 
   list() {
-    return { devices: this.#list.map((device) => publicDevice({ ...device, revoked_at: this.#revocation(device) || null })) };
+    return {
+      devices: this.#list.map((device) => {
+        let revoked_at = null;
+        try { revoked_at = this.#revocation(device) || null; }
+        catch {
+          // One unreadable revocation file fails closed for that device only.
+          revoked_at = device.revoked_at || now();
+        }
+        return publicDevice({ ...device, revoked_at });
+      }),
+    };
   }
 
   revoke(id) {
