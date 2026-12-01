@@ -1235,3 +1235,19 @@ test('the iPhone mode help says what the browser says about each mode', () => {
   assert.doesNotMatch(edits, /from thread start/);
   assert.doesNotMatch(edits, /captured at thread start/);
 });
+
+test('every public copy of the Codex link sentence is scoped to ask and edits, where the link check stops the turn', () => {
+  // Full mode returns before the link stop in both transports, so the sentence must not read as unconditional.
+  const repo = fileURLToPath(new URL('../../../', import.meta.url));
+  const files = ['README.md', 'docs/CLAIMS.md', 'docs/SUPERIORITY.md', 'site/index.md', 'site/index.html', 'site/llms.txt',
+    'site/cortex-host.llms.txt', 'site/openapi.json', 'packages/host/src/agents/codex.js', 'packages/host/src/docs.js', 'packages/host/src/ops.js'];
+  let seen = 0;
+  for (const file of files) {
+    const text = readFileSync(join(repo, file), 'utf8').replace(/<\/?code>/g, '');
+    for (const match of text.matchAll(/(.{0,40})[Ii]f a file change reported by Codex in either transport names a hard link/g)) {
+      seen += 1;
+      assert.match(match[1], /In ask and edits, $/, `${file}: ${match[0]}`);
+    }
+  }
+  assert.ok(seen >= 9, `found ${seen} copies`);
+});
