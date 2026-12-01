@@ -172,7 +172,7 @@ async function isolateRemoteGit(ctx, home, target, ref, sha) {
     const destinations = await git(ctx, ['remote', '-v'], { env });
     if (effective !== target.url + '\n' || destinations !==
         `cortex-target\t${target.url} (fetch)\ncortex-target\t${target.url} (push)\n`) throw changed();
-    return { dir, env };
+    return { dir, env, localDestination: target.localDestination };
   } catch (error) {
     await rm(dir, { recursive: true, force: true });
     throw error;
@@ -222,11 +222,15 @@ async function guardCheckout(ctx) {
   } catch { throw changed(); }
 }
 
-async function git(ctx, args, { literal = true, timeout = LOCAL_TIMEOUT, env = {}, config = [], guardAfter = true } = {}) {
-  await guardCheckout(ctx);
+async function git(ctx, args, { literal = true, timeout = LOCAL_TIMEOUT, env = {}, config = [], guardAfter = true, localDestination } = {}) {
+  const guard = async () => {
+    await guardCheckout(ctx);
+    if (localDestination) await guardPushDestination(localDestination);
+  };
+  await guard();
   const literalArgs = literal ? ['--literal-pathspecs'] : [];
   return (await run(ctx.cwd, 'git', [...literalArgs, ...gitSettings, ...config, ...args],
-    timeout, { GIT_ALLOW_PROTOCOL: '', ...env }, guardAfter ? () => guardCheckout(ctx) : undefined, ctx.children)).stdout;
+    timeout, { GIT_ALLOW_PROTOCOL: '', ...env }, guardAfter ? guard : undefined, ctx.children)).stdout;
 }
 
 async function optionalGit(ctx, args, options) {
@@ -513,7 +517,16 @@ function pushError(stderr = '') {
   return 'Git refused the push.';
 }
 
-function destination(ctx, remote, { push = false } = {}) {
+async function guardPushDestination({ path, canonical, id }) {
+  try {
+    // Check the configured spelling as well as the directory used by Git.
+    if (await realpath(path) === canonical && directoryIdentity(canonical) === id) return;
+  } catch { /* The destination disappeared or became inaccessible. */ }
+  throw new ApiError(409, 'push_rejected', 'The local push destination changed during the operation.',
+    'Inspect the configured local remote and its branch before retrying.');
+}
+
+async function destination(ctx, remote, { push = false } = {}) {
   const values = (key) => ctx.configEntries.filter((entry) => entry.key === `remote.${remote}.${key}`).map(({ value }) => value);
   const rejected = (message, fix) => new ApiError(409, 'push_rejected', message, fix);
   if (push && values('push').length) {
@@ -544,6 +557,7 @@ function destination(ctx, remote, { push = false } = {}) {
     'Use a local path or a Git URL without embedded credentials, and set up authentication on the host.');
   const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(raw)?.[1].toLowerCase();
   let url = raw;
+  let localPath;
   let github = null;
   let helpers = [];
   if (scheme) {
@@ -554,6 +568,16 @@ function destination(ctx, remote, { push = false } = {}) {
         (/^https?:$/.test(parsed.protocol) && /^[^/]*@/.test(raw.slice(raw.indexOf('://') + 3)))) throw invalid();
     // Keep Git and the URL parser in agreement about the authority and path.
     if (raw.includes('\\') || (scheme !== 'file' && !/^[^/@]*(?:@[^/@]+)?\//.test(raw.slice(raw.indexOf('://') + 3)))) throw invalid();
+    if (push && raw.startsWith('file://')) {
+      // Git decodes the URL before dropping the authority. Preserve literal
+      // percent signs and %00, which Git does not decode to a NUL byte.
+      let decoded;
+      try { decoded = decodeURIComponent(raw.slice(7).replace(/%(?![\da-f]{2})|%(?=00)/gi, '%25')); }
+      catch { throw invalid(); }
+      const slash = decoded.indexOf('/');
+      if (slash === -1) throw invalid();
+      localPath = decoded.slice(slash);
+    }
     if (['http', 'https', 'ssh'].includes(scheme)) github = githubRepo(scheme === 'ssh' ? parsed.hostname : parsed.host, parsed.pathname);
     if (scheme === 'http' || scheme === 'https') {
       helpers = ctx.configEntries.filter(({ scope, key }) => ['system', 'global'].includes(scope) && key === 'credential.helper')
@@ -567,6 +591,18 @@ function destination(ctx, remote, { push = false } = {}) {
   } else {
     // With an ordinary checkout Git interprets file paths from the worktree root.
     url = isAbsolute(raw) ? raw : ctx.repo + sep + raw;
+    localPath = url;
+  }
+  if (push && localPath) {
+    try {
+      const canonical = await realpath(localPath);
+      const id = directoryIdentity(canonical);
+      // A terminal /. keeps Git's implicit .git suffix inside this directory.
+      const url = (canonical === sep ? canonical : canonical + sep) + '.';
+      return { url, github, helpers, localDestination: { path: localPath, canonical, id } };
+    } catch {
+      throw rejected('fatal: remote is not a Git repository', 'Check the remote and reconcile any divergent commits before pushing again.');
+    }
   }
   return { url, github, helpers };
 }
@@ -579,7 +615,7 @@ function githubRepo(host, path) {
 
 async function publishedHead(ctx, transport, ref) {
   const output = await git(ctx, ['ls-remote', '--heads', '--', 'cortex-target', ref],
-    { timeout: REMOTE_TIMEOUT, env: transport.env });
+    { timeout: REMOTE_TIMEOUT, env: transport.env, localDestination: transport.localDestination });
   const suffix = '\t' + ref;
   const exact = output.split('\n').filter((line) => line.endsWith(suffix) && line.indexOf('\t') === line.length - suffix.length);
   if (exact.length !== 1) return null;
@@ -595,7 +631,7 @@ async function push(ctx, input, home) {
   const sha = await optionalGit(ctx, ['rev-parse', '--verify', `${ref}^{commit}`]);
   if (!sha) throw new ApiError(400, 'bad_field', 'The branch has no local commit to push.', 'Choose an existing local branch with a commit.', 'branch');
   const rejected = (message, fix) => new ApiError(409, 'push_rejected', message, fix);
-  const target = destination(ctx, remote, { push: true });
+  const target = await destination(ctx, remote, { push: true });
   let transport;
   try {
     try { transport = await isolateRemoteGit(ctx, home, target, ref, sha); }
@@ -605,8 +641,8 @@ async function push(ctx, input, home) {
     }
     try {
       await git(ctx, ['push', '--no-verify', '--no-force', '--no-follow-tags', '--recurse-submodules=no',
-        '--receive-pack=git-receive-pack', '--', 'cortex-target', `${ref}:${ref}`],
-      { timeout: REMOTE_TIMEOUT, env: transport.env });
+        '--receive-pack=git-receive-pack', '--', 'cortex-target', ref],
+      { timeout: REMOTE_TIMEOUT, env: transport.env, localDestination: transport.localDestination });
     } catch (error) {
       if (error instanceof ApiError) throw error;
       throw rejected(pushError(error.stderr), 'Check the remote and reconcile any divergent commits before pushing again.');
@@ -654,7 +690,7 @@ async function pull(ctx, { title, body, base, draft }, home) {
   if (base) await branchRef(ctx, base, 'base');
   try {
     const remote = await remoteName(ctx, repo);
-    const target = destination(ctx, remote);
+    const target = await destination(ctx, remote);
     const ref = await branchRef(ctx, branch);
     const transport = await isolateRemoteGit(ctx, home, target, ref, sha);
     let advertised;

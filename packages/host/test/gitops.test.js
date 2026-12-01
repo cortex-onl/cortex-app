@@ -8,7 +8,7 @@ import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { runInNewContext } from 'node:vm';
 import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
@@ -27,7 +27,8 @@ async function setup(t, { bare = false, unborn = false, github = false } = {}) {
   const home = join(root, 'host');
   const repo = join(root, 'repo');
   const bin = join(root, 'bin');
-  for (const dir of [home, repo, bin]) mkdirSync(dir);
+  mkdirSync(home, { mode: 0o700 });
+  for (const dir of [repo, bin]) mkdirSync(dir);
   const ghCalls = join(root, 'gh.jsonl');
   const signedOut = join(root, 'signed-out');
   const ghResult = join(root, 'gh-result');
@@ -926,6 +927,95 @@ process.exit(result.status ?? 1);
     assert.equal(response.data.error.code, 'git_checkout_changed');
   }
   assert.equal((await ok('GET', path + '/git')).branch, 'main');
+});
+
+for (const kind of ['path', 'file URL']) {
+  test(`Git push refuses a retargeted local remote symlink (${kind})`, async (t) => {
+    const { root, repo, remote, call, ok, session } = await setup(t, { bare: true });
+    const alias = join(root, 'publish here.git');
+    const other = join(root, 'other.git');
+    const ref = 'refs/heads/main';
+    symlinkSync(remote, alias);
+    git(root, 'init', '-q', '--bare', '-b', 'main', other);
+    git(repo, 'remote', 'set-url', 'origin', kind === 'path' ? alias : pathToFileURL(alias).href);
+    const path = await session();
+    const { sha: before } = await ok('POST', path + '/git/push', {});
+    assert.equal(headOrNull(remote, ref), before);
+    git(repo, 'push', other, 'main');
+    git(repo, 'commit', '--allow-empty', '-qm', 'next work');
+    const sha = git(repo, 'rev-parse', 'HEAD');
+    installGitWrapper(root, (gitBin) => `#!${process.execPath}
+const args = process.argv.slice(2);
+if (args.includes('push')) {
+  const { symlinkSync, unlinkSync } = require('node:fs');
+  unlinkSync(${JSON.stringify(alias)});
+  symlinkSync(${JSON.stringify(other)}, ${JSON.stringify(alias)});
+}
+const child = require('node:child_process').spawnSync(${JSON.stringify(gitBin)}, args, { stdio: 'inherit' });
+process.exit(child.status ?? 1);
+`);
+    const response = await call('POST', path + '/git/push', {});
+    assert.equal(realpathSync(alias), realpathSync(other));
+    assert.deepEqual({
+      status: response.status,
+      error: response.data.error?.code,
+      checkedReceived: headOrNull(remote, ref) === sha,
+      replacementUnchanged: headOrNull(other, ref) === before,
+    }, { status: 409, error: 'push_rejected', checkedReceived: true, replacementUnchanged: true });
+  });
+}
+
+test('Git push refuses a replaced local directory before sending or confirming', async (t) => {
+  for (const stage of ['push', 'confirmation']) {
+    await t.test(stage, async (t) => {
+      const { root, repo, remote, call, session } = await setup(t, { bare: true });
+      const other = join(root, 'replacement.git');
+      const retired = join(root, 'retired.git');
+      const started = join(root, 'command-started');
+      const ref = 'refs/heads/main';
+      git(root, 'init', '-q', '--bare', '-b', 'main', other);
+      const sha = git(repo, 'rev-parse', 'HEAD');
+      // The replacement can advertise the expected SHA even if it received no push.
+      if (stage === 'confirmation') git(repo, 'push', other, 'main');
+      const path = await session();
+      installGitWrapper(root, (gitBin) => `#!${process.execPath}
+const args = process.argv.slice(2);
+const { renameSync, writeFileSync } = require('node:fs');
+const push = args.includes('push');
+const confirming = ${stage === 'confirmation'};
+if (confirming ? args.includes('--heads') : push) writeFileSync(${JSON.stringify(started)}, '');
+const child = require('node:child_process').spawnSync(${JSON.stringify(gitBin)}, args, { stdio: 'inherit' });
+if (confirming ? push : args.includes('remote') && args.includes('-v')) {
+  renameSync(${JSON.stringify(remote)}, ${JSON.stringify(retired)});
+  renameSync(${JSON.stringify(other)}, ${JSON.stringify(remote)});
+}
+process.exit(child.status ?? 1);
+`);
+      const response = await call('POST', path + '/git/push', {});
+      assert.ok(existsSync(retired));
+      assert.deepEqual({
+        status: response.status,
+        error: response.data.error?.code,
+        started: existsSync(started),
+        replacementHead: headOrNull(remote, ref),
+        checkedHead: headOrNull(retired, ref),
+      }, {
+        status: 409, error: 'push_rejected', started: false,
+        replacementHead: stage === 'confirmation' ? sha : null,
+        checkedHead: stage === 'confirmation' ? sha : null,
+      });
+    });
+  }
+});
+
+test('Git push refuses a directory when only its .git-suffixed sibling is a repository', async (t) => {
+  const { root, repo, remote, call, session } = await setup(t, { bare: true });
+  const directory = join(root, 'remote');
+  mkdirSync(directory);
+  git(repo, 'remote', 'set-url', 'origin', directory);
+  const response = await call('POST', (await session()) + '/git/push', {});
+  assert.deepEqual([response.status, response.data.error?.code, headOrNull(remote, 'refs/heads/main') === null],
+    [409, 'push_rejected', true]);
 });
 
 test('A failed push confirmation does not return the remote URL', async (t) => {
