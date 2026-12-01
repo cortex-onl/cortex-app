@@ -81,6 +81,21 @@ export function stopChild(child, { graceful = false } = {}) {
   });
 }
 
+// A disconnected transport may still have a live process group. Retain its child
+// until a stop succeeds, and share an in-progress stop with concurrent callers.
+export function retryableStop() {
+  let child, pending;
+  return (proc) => {
+    if (proc) child = proc;
+    if (!child || pending) return pending;
+    pending = Promise.resolve().then(() => stopChild(child)).then(() => {
+      child = null;
+    }).finally(() => { pending = null; });
+    pending.catch(() => {}); // A transport event can initiate the stop.
+    return pending;
+  };
+}
+
 /** Classify a tool name into the kinds the approval rules understand. */
 export function kindOf(name = '') {
   const n = name.toLowerCase();

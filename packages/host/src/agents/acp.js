@@ -1,6 +1,6 @@
 // One adapter for every agent that speaks the Agent Client Protocol (JSON-RPC over stdio):
 // Grok Build, Cursor Agent, Gemini CLI, OpenCode, and any other ACP agent named in the config.
-import { cliVersion, start, stopChild } from './proc.js';
+import { cliVersion, start, retryableStop } from './proc.js';
 import { approvalInput, arrayOf, locationEntries, mergePreviews } from './acp-preview.js';
 import { requireSessionWorkspace } from '../session-workspace.js';
 import { onLines, clip, VERSION } from '../util.js';
@@ -49,6 +49,8 @@ function outputOf(u) {
 }
 
 class AcpRun {
+  #stopProcess = retryableStop();
+
   constructor(def, session, io, cfg) {
     this.def = def; this.session = session; this.io = io; this.cfg = cfg;
     this.nextId = 1; this.waiting = new Map(); this.tools = new Map();
@@ -282,7 +284,7 @@ class AcpRun {
     this.tools.clear(); this.asked.clear(); this.allowed.clear(); this.warned.clear();
     try {
       if (!this.proc) {
-        await this.stopping;
+        await this.#stopProcess();
         turn.signal.throwIfAborted();
         try { await this.#open(turn.signal); }
         catch (err) { this.#kill(); throw err; }
@@ -302,7 +304,7 @@ class AcpRun {
       return { stop_reason: turn.signal.aborted ? 'cancelled' : res.stopReason || 'end_turn' };
     } catch (err) {
       if (turn.signal.aborted) {
-        await this.stopping;
+        await this.#stopProcess();
         return { stop_reason: 'cancelled' };
       }
       throw err;
@@ -331,18 +333,14 @@ class AcpRun {
     this.proc = null; this.sessionId = null;
     for (const w of this.waiting.values()) { clearTimeout(w.timer); w.reject(err); }
     this.waiting.clear();
+    return this.#stopProcess(proc);
   }
 
   #kill() {
     clearTimeout(this.cancelTimer);
     this.cancelTimer = null;
     const proc = this.proc;
-    if (!proc) return this.stopping;
-    this.#disconnect(proc, new Error('The ACP session closed.'));
-    this.stopping = stopChild(proc);
-    // Interrupt can initiate teardown. Session close still waits for the same child.
-    this.stopping?.catch(() => {});
-    return this.stopping;
+    return proc ? this.#disconnect(proc, new Error('The ACP session closed.')) : this.#stopProcess();
   }
 
   close() {

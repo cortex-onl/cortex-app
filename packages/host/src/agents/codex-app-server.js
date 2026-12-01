@@ -1,6 +1,6 @@
 // Codex app-server v2 over newline-delimited JSON-RPC on stdio.
 import { isDeepStrictEqual } from 'node:util';
-import { start, stopChild } from './proc.js';
+import { start, retryableStop } from './proc.js';
 import { commandChoices, commandPermission, filePermission, isWorkspaceChange, terminalRecipient, validChanges } from './codex-approval.js';
 import { requireSessionWorkspace } from '../session-workspace.js';
 import { APPROVAL_INPUT_LIMIT, clip, onLines, VERSION } from '../util.js';
@@ -26,6 +26,8 @@ const agentError = (message) => Object.assign(new Error(message), {
 });
 
 export class CodexAppServerRun {
+  #stopProcess = retryableStop();
+
   constructor(session, io, cfg, transportArgs) {
     this.session = session;
     this.io = io;
@@ -49,7 +51,14 @@ export class CodexAppServerRun {
   }
 
   async #startTurn(turn, text) {
-    if (!this.proc) await this.#open();
+    if (!this.proc) {
+      const stopped = this.#stopProcess();
+      if (stopped) {
+        await stopped;
+        if (this.turn !== turn) return;
+      }
+      await this.#open();
+    }
     if (this.turn !== turn) return;
     requireSessionWorkspace(this.session);
     const { approvalPolicy, sandboxPolicy } = this.mode;
@@ -345,12 +354,8 @@ export class CodexAppServerRun {
     }
     this.requests.clear();
     this.#finish(err);
-    if (proc) {
-      proc.stdin.end();
-      this.stopping = stopChild(proc);
-      this.stopping?.catch(() => {}); // Disconnects can also originate in event handlers.
-    }
-    return this.stopping;
+    proc?.stdin.end();
+    return this.#stopProcess(proc);
   }
 
   interrupt() {

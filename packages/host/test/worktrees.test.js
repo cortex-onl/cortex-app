@@ -10,6 +10,8 @@ import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
+import { acpAdapter } from '../src/agents/acp.js';
+import { codex } from '../src/agents/codex.js';
 import { localAdapter } from '../src/agents/local.js';
 import { stopChild } from '../src/agents/proc.js';
 import { Hub } from '../src/hub.js';
@@ -680,6 +682,54 @@ test('a rejected adapter shutdown can be retried without restarting the host', a
   assert.ok(existsSync(session.cwd));
   assert.equal((await fixture.hub.close(session.id, { worktree: 'remove', force: true })).worktree_removed, true);
   assert.equal(attempts, 2, 'removal requires a confirmed stop from the same adapter');
+});
+
+test('worktree removal retries unconfirmed ACP and Codex app-server stops', { skip: process.platform === 'win32' }, async (t) => {
+  const acp = acpAdapter({ id: 'acp-fixture', label: 'ACP fixture' });
+  for (const [adapter, name, env] of [
+    [acp, 'acp-agent', {}],
+    [codex, 'codex-app-server', { CORTEX_CODEX_FIXTURE_RESIST_TERM: '1' }],
+  ]) {
+    await t.test(adapter.id, async (t) => {
+      const fixture = setup();
+      t.after(() => fixture.hub.shutdown());
+      fixture.adapters.set(adapter.id, adapter);
+      fixture.hub.config.agents = { [adapter.id]: {
+        command: fileURLToPath(new URL(`./fixtures/${name}.js`, import.meta.url)), env,
+      } };
+      const session = await ownSession(fixture, { agent: adapter.id, mode: 'full' });
+      writeFileSync(join(session.cwd, 'greet.py'), 'def greet(name):\n    return "Hello " + name\n');
+      const turn = fixture.hub.prompt(session.id, 'fixture');
+      assert.equal((await fixture.hub.wait(session.id, { after: turn.after, timeout_s: 5 })).reason, 'turn_completed');
+
+      const kill = process.kill;
+      let group;
+      let denied = true;
+      const signal = t.mock.method(process, 'kill', (pid, sig) => {
+        if (sig === 0 && pid < 0 && denied) {
+          group = pid;
+          throw Object.assign(new Error('The process group could not be probed.'), { code: 'EPERM' });
+        }
+        return kill(pid, sig);
+      });
+      const remove = () => fixture.hub.close(session.id, { worktree: 'remove', force: true });
+      try {
+        await assert.rejects(remove(), reject('worktree_remove_failed', 'worktree'));
+        await assert.rejects(remove(), reject('worktree_remove_failed', 'worktree'));
+        assert.ok(existsSync(session.cwd));
+        denied = false;
+        assert.equal((await remove()).worktree_removed, true);
+        group = undefined;
+      } finally {
+        signal.mock.restore();
+        if (group) {
+          try { kill(group, 'SIGKILL'); }
+          catch (err) { if (err.code !== 'ESRCH') throw err; }
+        }
+        await fixture.hub.shutdown();
+      }
+    });
+  }
 });
 
 test('keep close waits for confirmed adapter shutdown and reports it', async () => {
