@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import http from 'node:http';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { decodeStringLiteral, javascriptTokens } from '../../../scripts/javascript-source.mjs';
 
 process.env.CORTEX_HOST_MOCK = '1';
 const { createHost } = await import('../src/server.js');
@@ -427,19 +428,34 @@ test('every refusal names the field and says how to fix it', async () => {
 // Count the top-level arguments of a call from just after its opening parenthesis. A trailing comma with nothing
 // after it does not count as an argument, and neither does a comment.
 function countArgs(source, start) {
-  let depth = 0; let commas = 0; let content = false; let quote = null;
-  for (let i = start; i < source.length; i += 1) {
-    const c = source[i];
-    if (quote) { if (c === '\\') i += 1; else if (c === quote) quote = null; continue; }
-    if (c === '/' && source[i + 1] === '/') { const end = source.indexOf('\n', i); i = end < 0 ? source.length : end; continue; }
-    if (c === '/' && source[i + 1] === '*') { const end = source.indexOf('*/', i + 2); i = end < 0 ? source.length : end + 1; continue; }
-    if (c === "'" || c === '"' || c === '`') { quote = c; content = true; }
-    else if ('([{'.includes(c)) { depth += 1; content = true; }
-    else if (')]}'.includes(c)) { if (depth === 0) break; depth -= 1; }
-    else if (c === ',' && depth === 0) { commas += 1; content = false; }
-    else if (!/\s/.test(c)) content = true;
+  let depth = 0;
+  let commas = 0;
+  let content = false;
+  for (const { text } of javascriptTokens(source, start)) {
+    if ('([{'.includes(text)) {
+      depth += 1;
+      content = true;
+    } else if (')]}'.includes(text)) {
+      if (depth === 0) break;
+      depth -= 1;
+    } else if (text === ',' && depth === 0) {
+      commas += 1;
+      content = false;
+    } else content = true;
   }
   return commas + (content ? 1 : 0);
+}
+
+function* badFieldCalls(source) {
+  const tokens = [...javascriptTokens(source)];
+  for (const [index, token] of tokens.entries()) {
+    if (token.text !== 'new') continue;
+    const [, constructor, open, status, comma, code, afterCode] = tokens.slice(index, index + 7);
+    if (constructor?.text === 'ApiError' && open?.text === '(' && /^\d+$/.test(status?.text) && comma?.text === ','
+      && code?.kind === 'string' && decodeStringLiteral(code.text) === 'bad_field' && afterCode?.text === ',') {
+      yield { index: token.start, start: open.end };
+    }
+  }
 }
 
 test('the bad_field scan counts arguments, not a trailing comma or a comment', () => {
@@ -451,6 +467,26 @@ test('the bad_field scan counts arguments, not a trailing comma or a comment', (
   assert.equal(args("new ApiError(400, 'bad_field', 'it\\'s, here', 'f / g', 'x')"), 5);
 });
 
+test('the bad_field scan ignores a comma inside a regular expression argument', () => {
+  const source = "new ApiError(400, 'bad_field', 'm', /a,b/)";
+  const [call] = badFieldCalls(source);
+  assert.ok(call);
+  assert.equal(countArgs(source, call.start), 4);
+});
+
+test('the bad_field scan skips commented-out calls', () => {
+  const source = "// new ApiError(400, 'bad_field', 'm', 'f')\r\n"
+    + "/* new ApiError(400, 'bad_field', 'm', 'f') */";
+  assert.deepEqual([...badFieldCalls(source)], []);
+});
+
+test('the bad_field scan finds double-quoted codes', () => {
+  const source = 'new ApiError(400, "bad_field", "m", "f")';
+  const calls = [...badFieldCalls(source)];
+  assert.equal(calls.length, 1);
+  assert.equal(countArgs(source, calls[0].start), 4);
+});
+
 test('every bad_field refusal in the host names its field', () => {
   const dir = new URL('../src/', import.meta.url);
   const files = ['', 'agents/'].flatMap((sub) => readdirSync(new URL(sub, dir))
@@ -458,11 +494,11 @@ test('every bad_field refusal in the host names its field', () => {
   let seen = 0;
   for (const file of files) {
     const source = readFileSync(file, 'utf8');
-    for (const match of source.matchAll(/new ApiError\(\s*\d+,\s*'bad_field',/g)) {
+    for (const { index, start } of badFieldCalls(source)) {
       // The arguments are status, code, message, fix and field.
-      const args = countArgs(source, match.index + 'new ApiError('.length);
+      const args = countArgs(source, start);
       seen += 1;
-      const line = source.slice(0, match.index).split('\n').length;
+      const line = source.slice(0, index).split('\n').length;
       assert.equal(args, 5, `${file.pathname.split('/src/')[1]}:${line} must pass the field`);
     }
   }
