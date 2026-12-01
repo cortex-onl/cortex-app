@@ -89,6 +89,12 @@ if (args[0] === '--version') {
 
 function serve() {
   trace({ pid: process.pid });
+  if (process.env.CORTEX_CODEX_FIXTURE_SLOW_GROUP === '1') {
+    process.on('SIGTERM', () => {});
+    const child = spawn(process.execPath, ['-e', 'process.on("SIGTERM",()=>{}); setInterval(()=>{}, 1e9);'], { stdio: 'ignore' });
+    trace({ slowGroup: true, pid: process.pid, child: child.pid });
+    setInterval(() => {}, 1e9);
+  }
   if (process.env.CORTEX_CODEX_FIXTURE_RESIST_TERM === '1') {
     process.on('SIGTERM', () => {});
     // Keep the child alive after the host closes stdin.

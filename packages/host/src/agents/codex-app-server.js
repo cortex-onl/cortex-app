@@ -36,6 +36,7 @@ const agentError = (message) => Object.assign(new Error(message), {
 
 export class CodexAppServerRun {
   #stopProcess = retryableStop();
+  #stopping = null;
 
   constructor(session, io, cfg, transportArgs) {
     this.session = session;
@@ -412,17 +413,35 @@ export class CodexAppServerRun {
   }
 
   #disconnect(err) {
+    if (this.#stopping) return this.#stopping;
+    const failure = this.turn?.auditError || err;
     const proc = this.proc;
     this.proc = null;
     this.threadId = null;
+    let resolveStop, rejectStop;
+    const promise = new Promise((resolve, reject) => { resolveStop = resolve; rejectStop = reject; });
+    this.#stopping = promise;
+    promise.catch(() => {});
     for (const { reject, timer } of this.requests.values()) {
       clearTimeout(timer);
-      reject(err);
+      reject(failure);
     }
     this.requests.clear();
-    this.#finish(err);
-    proc?.stdin.end();
-    return this.#stopProcess(proc);
+    try { proc?.stdin.end(); } catch { /* The process may already have closed its input. */ }
+    const stopping = this.#stopProcess(proc);
+    (stopping ?? Promise.resolve()).then(() => {
+      this.#finish(failure);
+      this.#stopping = null;
+      resolveStop();
+    }, (stopErr) => {
+      this.io.emit('permission.skipped', {
+        id: 'codex-cleanup', kind: 'other', title: 'Codex process cleanup',
+        note: `Codex process cleanup failed: ${stopErr.message}`,
+      });
+      this.#stopping = null;
+      rejectStop(stopErr);
+    });
+    return promise;
   }
 
   interrupt() {

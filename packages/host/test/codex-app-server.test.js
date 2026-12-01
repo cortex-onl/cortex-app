@@ -13,7 +13,7 @@ import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
 
 const command = fileURLToPath(new URL('./fixtures/codex-app-server.js', import.meta.url));
 
-async function setup(t, { legacy = false, policy = {}, probeFailure = false, replaceable = false, resistTerm = false, discoverySentinel = false, incompatibleSchema = false } = {}) {
+async function setup(t, { legacy = false, policy = {}, probeFailure = false, replaceable = false, resistTerm = false, discoverySentinel = false, incompatibleSchema = false, slowGroup = false } = {}) {
   process.env.CORTEX_HOST_MOCK = '1';
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'cortex-codex-test-')));
   const home = join(root, 'home');
@@ -59,6 +59,7 @@ ${old ? legacyHelp : ''}import(${JSON.stringify(new URL('./fixtures/codex-app-se
         CORTEX_CODEX_FIXTURE_INCOMPATIBLE_SCHEMA: incompatibleSchema ? '1' : '0',
         CORTEX_CODEX_FIXTURE_POLICY: JSON.stringify(policy),
         CORTEX_CODEX_FIXTURE_RESIST_TERM: resistTerm ? '1' : '0',
+        CORTEX_CODEX_FIXTURE_SLOW_GROUP: slowGroup ? '1' : '0',
         ...(probeFailure && { CORTEX_CODEX_FIXTURE_PROBE_MARKER: probeMarker }),
       } },
     },
@@ -310,6 +311,55 @@ function notAlive(pid) {
     throw err;
   }
 }
+
+async function until(deadline, read) {
+  let value;
+  while (Date.now() < deadline) {
+    value = await read();
+    if (value) return value;
+    await delay(50);
+  }
+  return value;
+}
+
+test('Codex keeps the workspace reserved until the app-server process group stops', { timeout: 20000 }, async (t) => {
+  const h = await setup(t, { slowGroup: true });
+  const s = await h.session('ask', 'fixture network webSearch');
+  const events = async () => (await h.call('GET', `/v1/sessions/${s.id}/events`)).events;
+  const skipped = await until(Date.now() + 5000, async () => (await events()).some((event) => event.type === 'permission.skipped'));
+  assert.equal(skipped, true);
+  const restore = await h.call('POST', `/v1/sessions/${s.id}/restore`, { turn: 1, at: 'start' }, 409);
+  assert.equal(restore.error.code, 'turn_in_progress');
+  const purge = await h.call('DELETE', `/v1/sessions/${s.id}/checkpoints`, undefined, 409);
+  assert.equal(purge.error.code, 'turn_in_progress');
+  const end = await h.wait(s.id, 'turn_failed');
+  assert.match(end.session.last_error.message, /web search or MCP tool call/);
+  const marker = h.trace().find((row) => row.slowGroup);
+  assert.equal(typeof marker?.pid, 'number');
+  assert.equal(typeof marker?.child, 'number');
+  const gone = await until(Date.now() + 5000, () => notAlive(marker.pid) && notAlive(marker.child));
+  assert.equal(gone, true);
+});
+
+test('Codex surfaces a failed app-server cleanup while the workspace stays reserved', async (t) => {
+  const h = await setup(t);
+  const realKill = process.kill;
+  const mocked = t.mock.method(process, 'kill', (pid, signal) => {
+    if (typeof pid === 'number' && pid < 0) throw Object.assign(new Error('The process group did not exit.'), { code: 'EPERM' });
+    return realKill.call(process, pid, signal);
+  });
+  try {
+    const s = await h.session('ask', 'fixture network webSearch');
+    const events = async () => (await h.call('GET', `/v1/sessions/${s.id}/events`)).events;
+    const note = await until(Date.now() + 5000, async () => (await events()).find((event) => event.data?.id === 'codex-cleanup'));
+    assert.match(note?.data.note, /Codex process cleanup failed/);
+    assert.equal((await h.call('GET', `/v1/sessions/${s.id}`)).state, 'running');
+    const restore = await h.call('POST', `/v1/sessions/${s.id}/restore`, { turn: 1, at: 'start' }, 409);
+    assert.equal(restore.error.code, 'turn_in_progress');
+  } finally {
+    mocked.mock.restore();
+  }
+});
 
 test('Codex exec network stop ends a resistant process group and keeps the policy failure', { timeout: 20000 }, async (t) => {
   const h = await setup(t, { legacy: true });
