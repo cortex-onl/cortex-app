@@ -66,7 +66,7 @@ export const SITE_GUIDE = [
   ...ANDROID_GUIDE,
   ['C24', 'The host listens on 127.0.0.1 unless you set --listen. docs/REACH.md is the guide for a Tailscale or WireGuard address you already run. The host speaks plain HTTP. Do not bind a public address or forward a router port.'],
   ['C181', 'Pair a phone from Devices, or with the CLI. Each invitation expires and works once. The default scopes are read and approve.'],
-  ['C170', 'When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription. Approvals inside a racer are pushed; the request to merge a race’s winner is not, and waits in the browser.'],
+  ['C170', 'When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription. Racer approvals go through the ordinary best-effort Web Push queue to eligible subscriptions, which can be absent, full, or fail. Race-merge requests are not sent by Web Push and are approved in the browser or the iPhone app. The iPhone Race view shows their approval card.'],
   ['C25', OWNER_TOKEN],
   ['C187', PEER_TOKEN],
 ];
@@ -167,7 +167,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p();
   p(`Peer operations contact only Cortex hosts you add as peers. ${PEER_TOKEN} The host sends that token with operation arguments, which can include folder paths, prompts and approval notes. Delegated summaries copied back can retain observed prompt and message snippets. Plain HTTP does not encrypt this connection. Use HTTPS or an encrypted private network for a nonloopback peer. Pair with the narrowest required scopes.`);
   p();
-  p('When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription. Approvals inside a racer are pushed; the request to merge a race’s winner is not, and waits in the browser.');
+  p('When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription. Racer approvals go through the ordinary best-effort Web Push queue to eligible subscriptions, which can be absent, full, or fail. Race-merge requests are not sent by Web Push and are approved in the browser or the iPhone app. The iPhone Race view shows their approval card.');
   p();
   p('Agent programs handle their own login. If an ACP session fails to open, the host may send `authenticate` with an advertised method whose id contains `cached`, `token` or `key`. That request carries the method id. Interactive sign-in stays in the agent program. For a session turn, the host starts the program with the host environment, configured overrides and any named session profile, in that order. Startup detection can run the program’s version check with the host environment alone. A profile supplies configuration folder overrides. Inherited settings and configuration can still determine login and endpoint. The program may send work to its vendor under your account.');
   p();

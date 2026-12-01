@@ -1301,10 +1301,26 @@ test('approvals inside a racer are pushed and a race merge request is not', asyn
   assert.deepEqual(payload, {
     type: 'approval_waiting', session_id: 'ses_0123456789ab', permission_id: 'perm_inside00001',
   });
-  const sentence = 'Approvals inside a racer are pushed; the request to merge a race\u2019s winner is not, and waits in the browser.';
-  const readme = readFileSync(new URL('../../../README.md', import.meta.url), 'utf8');
-  const claims = readFileSync(new URL('../../../docs/CLAIMS.md', import.meta.url), 'utf8');
-  const notifications = readme.split('## Notifications')[1].split('\n## ')[0];
-  assert.equal(notifications.includes(sentence), true);
-  assert.equal(claims.includes(sentence), true);
+  const sentences = [
+    'Racer approvals go through the ordinary best-effort Web Push queue to eligible subscriptions, which can be absent, full, or fail.',
+    'Race-merge requests are not sent by Web Push and are approved in the browser or the iPhone app.',
+    'The iPhone Race view shows their approval card.',
+  ];
+  const retired = 'Approvals inside a racer are pushed; the request to merge a race\u2019s winner is not, and waits in the browser.';
+  const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const readme = read('../../../README.md');
+  const passages = [
+    readme.split('## Notifications')[1].split('\n## ')[0],
+    readme.split('## What the host does with your data')[1].split('\n## ')[0],
+    read('../../../docs/CLAIMS.md'),
+    read('../../../site/index.html'),
+    read('../../../site/index.md'),
+    read('../src/docs.js'),
+    read('../../../site/llms.txt'),
+    read('../../../site/cortex-host.llms.txt'),
+  ];
+  for (const passage of passages) {
+    for (const sentence of sentences) assert.equal(passage.includes(sentence), true, sentence);
+    assert.equal(passage.includes(retired), false);
+  }
 });
