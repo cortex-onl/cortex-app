@@ -559,10 +559,48 @@ function pushError(stderr = '') {
   return 'Git refused the push.';
 }
 
-async function guardPushDestination({ path, canonical, id }) {
+async function gitfileDirectory(gitFile, configured) {
+  const handle = await open(gitFile, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    // Check the configured spelling as well as the directory used by Git.
-    if (await realpath(path) === canonical && directoryIdentity(canonical) === id) return;
+    const info = await handle.stat({ bigint: true });
+    if (!info.isFile() || info.size > 8192n) throw new Error('gitfile');
+    const text = await handle.readFile('utf8');
+    if (text.includes('\0')) throw new Error('gitfile');
+    const line = text.endsWith('\n') ? text.slice(0, -1) : text;
+    if (line.includes('\n') || !line.startsWith('gitdir: ')) throw new Error('gitfile');
+    const spec = line.slice('gitdir: '.length).trim();
+    if (!spec) throw new Error('gitfile');
+    return await realpath(isAbsolute(spec) ? spec : resolve(configured, spec));
+  } finally {
+    await handle.close();
+  }
+}
+
+// Git enters <path>/.git before <path>. Bind the directory it will enter.
+async function bindLocalRepository(localPath) {
+  const configured = await realpath(localPath);
+  if (configured.includes('\n') || configured.includes('\0')) throw new Error('path');
+  const gitPath = join(configured, '.git');
+  const entry = await statIfPresent(gitPath);
+  let canonical = configured;
+  if (entry) {
+    if (entry.isSymbolicLink() || entry.isDirectory()) canonical = await realpath(gitPath);
+    else if (entry.isFile()) canonical = await gitfileDirectory(gitPath, configured);
+    else throw new Error('git entry');
+  }
+  if (canonical.includes('\n') || canonical.includes('\0')) throw new Error('path');
+  if (await statIfPresent(join(canonical, '.git'))) throw new Error('nested git');
+  return { path: localPath, canonical, configured, id: directoryIdentity(canonical) };
+}
+
+async function guardPushDestination({ path, canonical, configured, id }) {
+  try {
+    // The configured spelling must still name the checked directory. The bound
+    // directory is the one Git enters, and a new .git entry would send it elsewhere.
+    if (await realpath(path) === configured &&
+        await realpath(canonical) === canonical &&
+        directoryIdentity(canonical) === id &&
+        !(await statIfPresent(join(canonical, '.git')))) return;
   } catch { /* The destination disappeared or became inaccessible. */ }
   throw new ApiError(409, 'push_rejected', 'The local push destination changed during the operation.',
     'Inspect the configured local remote and its branch before retrying.');
@@ -637,12 +675,12 @@ async function destination(ctx, remote, { push = false } = {}) {
   }
   if (push && localPath) {
     try {
-      const canonical = await realpath(localPath);
-      const id = directoryIdentity(canonical);
-      // A terminal /. keeps Git's implicit .git suffix inside this directory.
-      const url = (canonical === sep ? canonical : canonical + sep) + '.';
-      return { url, github, helpers, localDestination: { path: localPath, canonical, id } };
-    } catch {
+      const bound = await bindLocalRepository(localPath);
+      // A terminal /. keeps Git's implicit .git suffix inside the bound directory.
+      const url = (bound.canonical === sep ? bound.canonical : bound.canonical + sep) + '.';
+      return { url, github, helpers, localDestination: bound };
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
       throw rejected('fatal: remote is not a Git repository', 'Check the remote and reconcile any divergent commits before pushing again.');
     }
   }

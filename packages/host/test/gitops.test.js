@@ -859,6 +859,24 @@ function installGitWrapper(root, script) {
   return gitBin;
 }
 
+function rememberPushUrl(root, file) {
+  installGitWrapper(root, (gitBin) => `#!${process.execPath}
+const { spawnSync } = require('node:child_process');
+const { writeFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+if (args.includes('push')) {
+  const count = Number(process.env.GIT_CONFIG_COUNT || 0);
+  let url = '';
+  for (let i = 0; i < count; i += 1) {
+    if (process.env['GIT_CONFIG_KEY_' + i] === 'remote.cortex-target.url') url = process.env['GIT_CONFIG_VALUE_' + i] || '';
+  }
+  writeFileSync(${JSON.stringify(file)}, url);
+}
+const child = spawnSync(${JSON.stringify(gitBin)}, args, { stdio: 'inherit' });
+process.exit(child.status ?? 1);
+`);
+}
+
 function headOrNull(repo, ref) {
   try { return git(repo, 'rev-parse', ref); } catch { return null; }
 }
@@ -1082,6 +1100,77 @@ test('Git push refuses a directory when only its .git-suffixed sibling is a repo
   const response = await call('POST', (await session()) + '/git/push', {});
   assert.deepEqual([response.status, response.data.error?.code, headOrNull(remote, 'refs/heads/main') === null],
     [409, 'push_rejected', true]);
+});
+
+test('Git push binds the directory Git enters when .git points at another repository', async (t) => {
+  for (const layout of ['bare symlink', 'worktree symlink', 'file URL', 'gitfile']) {
+    await t.test(layout, async (t) => {
+      const { root, repo, ok, session } = await setup(t, { bare: true });
+      const worktree = layout === 'worktree symlink';
+      const a = join(root, worktree ? 'A' : 'A.git');
+      const b = join(root, 'B.git');
+      if (worktree) {
+        git(root, 'init', '-q', '-b', 'main', a);
+        rmSync(join(a, '.git'), { recursive: true, force: true });
+      } else git(root, 'init', '-q', '--bare', '-b', 'main', a);
+      git(root, 'init', '-q', '--bare', '-b', 'main', b);
+      if (layout === 'gitfile') writeFileSync(join(a, '.git'), 'gitdir: ../B.git\n');
+      else symlinkSync(b, join(a, '.git'));
+      writeFileSync(join(a, 'sentinel'), 'stay\n');
+      git(repo, 'remote', 'set-url', 'origin', layout === 'file URL' ? pathToFileURL(a).href : a);
+      const urlFile = join(root, 'push-url.txt');
+      rememberPushUrl(root, urlFile);
+      const sha = git(repo, 'rev-parse', 'HEAD');
+      const response = await ok('POST', (await session()) + '/git/push', {});
+      assert.equal(response.sha, sha);
+      assert.equal(response.branch, 'main');
+      assert.equal(response.remote, 'origin');
+      assert.equal(realpathSync(readFileSync(urlFile, 'utf8')), realpathSync(b));
+      assert.equal(existsSync(join(a, 'refs', 'heads', 'main')), false);
+      assert.equal(readFileSync(join(a, 'sentinel'), 'utf8'), 'stay\n');
+      assert.equal(git(b, 'rev-parse', 'refs/heads/main'), sha);
+      assert.equal(git(repo, 'rev-parse', 'refs/remotes/origin/main'), sha);
+    });
+  }
+});
+
+test('Git push refuses a .git entry created in the bound directory before the push', async (t) => {
+  const { root, repo, remote, call, session } = await setup(t, { bare: true });
+  const other = join(root, 'other.git');
+  const marker = join(root, 'hook-ran');
+  git(root, 'init', '-q', '--bare', '-b', 'main', other);
+  writeFileSync(join(other, 'hooks', 'post-receive'), `#!${process.execPath}
+require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran\\n');
+`, { mode: 0o755 });
+  const link = join(remote, '.git');
+  installGitWrapper(root, (gitBin) => `#!${process.execPath}
+const { spawnSync } = require('node:child_process');
+const { symlinkSync } = require('node:fs');
+const args = process.argv.slice(2);
+const child = spawnSync(${JSON.stringify(gitBin)}, args, { stdio: 'inherit' });
+if (args.includes('remote') && args.includes('-v')) symlinkSync(${JSON.stringify(other)}, ${JSON.stringify(link)});
+process.exit(child.status ?? 1);
+`);
+  const response = await call('POST', (await session()) + '/git/push', {});
+  assert.equal(response.status, 409);
+  assert.equal(response.data.error?.code, 'push_rejected');
+  assert.equal(response.data.error?.message, 'The local push destination changed during the operation.');
+  assert.equal(existsSync(marker), false);
+  assert.equal(headOrNull(other, 'refs/heads/main'), null);
+  assert.equal(existsSync(join(remote, 'refs', 'heads', 'main')), false);
+});
+
+test('Git push refuses a .git entry that is not a repository directory or gitfile', async (t) => {
+  const { root, repo, remote, call, session } = await setup(t, { bare: true });
+  const directory = join(root, 'not-a-repo');
+  mkdirSync(directory);
+  writeFileSync(join(directory, '.git'), 'not a gitfile\n');
+  git(repo, 'remote', 'set-url', 'origin', directory);
+  const response = await call('POST', (await session()) + '/git/push', {});
+  assert.equal(response.status, 409);
+  assert.equal(response.data.error?.code, 'push_rejected');
+  assert.equal(response.data.error?.message, 'fatal: remote is not a Git repository');
+  assert.equal(headOrNull(remote, 'refs/heads/main'), null);
 });
 
 test('A failed push confirmation does not return the remote URL', async (t) => {
