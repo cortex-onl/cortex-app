@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
 import { createHost } from '../src/server.js';
+import { shellAlive } from '../src/terminal-processes.js';
 
 const homes = new Set();
 process.on('exit', () => {
@@ -626,10 +627,38 @@ function cCompiler() {
   return '';
 }
 
-test('terminal startup refuses a shell that exits and stays unreaped', { timeout: 60000 }, async (t) => {
+test('the shell liveness check treats an unreaped zombie as dead and a running process as alive', { timeout: 60000 }, async () => {
+  // `sleep 0` exits while its parent has become `sleep 10`, which never waits for it, so it stays a zombie that
+  // kill(pid, 0) still reaches. This is the state a launcher that is slow to reap leaves a shell in.
+  const child = spawn('/bin/sh', ['-c', 'sleep 0 & echo $!; exec sleep 10'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  try {
+    const [line] = await once(child.stdout, 'data');
+    const zombie = Number(String(line).trim());
+    assert.ok(zombie > 0, String(line));
+    const deadline = Date.now() + 8000;
+    let alive = true;
+    while (alive && Date.now() < deadline) {
+      alive = await shellAlive(zombie);
+      if (alive) await delay(50);
+    }
+    assert.equal(alive, false, 'an exited, unreaped process must read as dead');
+    assert.doesNotThrow(() => process.kill(zombie, 0), 'the process must still be an unreaped zombie');
+    assert.equal(await shellAlive(child.pid), true);
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
+
+// The stand-in is compiled from C at test time; a machine with no C compiler skips this one test with that reason.
+// Its way of seeing that the worker has published the startup record is reliable only on Linux; on macOS the zombie
+// decision is covered by the shell liveness test above.
+const unreapedCompiler = cCompiler();
+const unreapedSkip = process.platform !== 'linux'
+  ? 'the stand-in detects the worker startup record only on Linux; the zombie check is covered by the liveness test'
+  : unreapedCompiler ? false : 'no C compiler (gcc, clang or cc) to build the unreaped-shell stand-in';
+test('terminal startup refuses a shell that exits and stays unreaped', { timeout: 60000, skip: unreapedSkip }, async (t) => {
   const h = await setup(t);
-  const compiler = cCompiler();
-  assert.ok(compiler, 'need a C compiler to build the unreaped-shell stand-in');
+  const compiler = unreapedCompiler;
   const bin = join(h.home, 'bin');
   mkdirSync(bin);
   const source = fileURLToPath(new URL('./terminal-unreaped-standin.c', import.meta.url));
