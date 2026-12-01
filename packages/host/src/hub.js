@@ -122,7 +122,7 @@ export class Hub extends EventEmitter {
   partial(sessionId) { return this.sessions.get(sessionId)?._partial || ''; }
 
   // ---- the event log -------------------------------------------------------------------------
-  event(session, type, data = {}) {
+  event(session, type, data = {}, { onLogFailure } = {}) {
     if (EPHEMERAL.has(type)) {
       // Deltas are fanned out live and never stored: the finished message is what the log keeps.
       if (type === 'message.delta') session._partial = (session._partial || '') + (data.text || '');
@@ -135,6 +135,7 @@ export class Hub extends EventEmitter {
     // Log and summary can fail independently. Live listeners still receive the event.
     try { this.store.append(session.id, ev); }
     catch (err) {
+      onLogFailure?.();
       process.stderr.write(`cortex-host: could not write the log of session ${session.id} (event ${ev.seq}, ${type}): ${err.message}\n`);
     }
     this.#saveSummary(session);

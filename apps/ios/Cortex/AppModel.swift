@@ -345,11 +345,14 @@ final class TimelineModel {
     private(set) var live: String?
     private(set) var busy = false
     private(set) var after = 0
+    private(set) var afterOutcome = 0
+    private var outcomeIDs: Set<String> = []
     private var checkpoints: [Int: Set<String>] = [:]
 
     func apply(_ event: HostEvent) {
-        let stored = event.ephemeral != true
-        if stored {
+        if let cursor = event.outcomeSeq {
+            afterOutcome = max(afterOutcome, cursor)
+        } else if event.ephemeral != true {
             if event.seq <= after { return }
             after = event.seq
         }
@@ -433,7 +436,9 @@ final class TimelineModel {
             addTurnActions(data["turn"]?.int, key: "\(key)-actions")
         case "git.outcome_unknown":
             let warning = [data["message"]?.string, data["fix"]?.string].compactMap { $0 }.joined(separator: " ")
-            items.append(.init(id: key, entry: .warning(warning.isEmpty ? "The Git action outcome is unknown." : warning)))
+            let action = data["action"]?.string
+            if let action, !outcomeIDs.insert(action).inserted { return }
+            items.append(.init(id: action ?? key, entry: .warning(warning.isEmpty ? "The Git action outcome is unknown." : warning)))
         case "session.closed":
             busy = false
             items.append(.init(id: key, entry: .note("This session is closed. Its log stays on the host.")))
@@ -454,7 +459,7 @@ final class TimelineModel {
         var delay: UInt64 = 1
         while !Task.isCancelled {
             do {
-                for try await item in client.events(path: "/v1/sessions/\(id)/events", after: after) {
+                for try await item in client.events(path: "/v1/sessions/\(id)/events", after: after, afterOutcome: afterOutcome) {
                     delay = 1
                     if case .event(let event) = item { apply(event) }
                 }

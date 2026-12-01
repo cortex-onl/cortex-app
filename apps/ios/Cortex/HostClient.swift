@@ -268,12 +268,12 @@ struct HostClient {
     }
 
     /// Events from one session (replayed from `after`) or from the whole host. Ends when the connection does.
-    func events(path: String, after: Int) -> AsyncThrowingStream<StreamItem, Error> {
+    func events(path: String, after: Int, afterOutcome: Int = 0) -> AsyncThrowingStream<StreamItem, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     let decoder = JSONDecoder()
-                    try await readSSE(path: path, query: ["after": String(after)]) { message in
+                    try await readSSE(path: path, query: ["after": String(after), "after_outcome": String(afterOutcome)]) { message in
                         guard let message else { continuation.yield(.ready); return }
                         if let event = try? decoder.decode(HostEvent.self, from: Data(message.data.utf8)) {
                             continuation.yield(.event(event))

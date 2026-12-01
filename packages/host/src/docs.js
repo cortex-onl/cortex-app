@@ -49,7 +49,7 @@ export const SITE_GUIDE = [
   ['C189', 'A host can delegate a session to a configured peer. Host-wide approval inboxes stay on the host that owns the session.'],
   ['C240', 'After a race, the browser can select bounded worktree changes and the host can build them on a separate branch.'],
   ['C242', 'Applying that branch requires approval and can stop on checkout conflicts.'],
-  ['C250', 'The clients can commit named files, push one fixed branch ref, and open a pull request after the published head matches.'],
+  ['C250', 'The clients can commit named files, push one branch ref, and open a pull request for the verified GitHub repository after checking the exact published branch ref.'],
   ['C192', 'The browser and iPhone can open a terminal on the host. The browser draws a VT100 subset.'],
   ['C194', 'If cleanup cannot be confirmed, the terminal stays listed for retry. On macOS, a background job can outlive a supervisor that died first or survive after its ancestry can no longer be verified. A job that creates its own session can outlive that close.'],
   ...ANDROID_GUIDE,

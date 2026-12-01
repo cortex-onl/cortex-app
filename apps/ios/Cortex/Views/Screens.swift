@@ -959,6 +959,8 @@ private struct GitActions: View {
         let branch: String?
         let remote: String?
         let url: URL?
+        let message: String?
+        let fix: String?
     }
 
     private var available: [String] {
@@ -1033,13 +1035,14 @@ private struct GitActions: View {
             enum CodingKeys: String, CodingKey { case type, data }
         }
         let events: [Item]
+        let outcomes: [Item]?
     }
 
     private func loadStatus() async {
         status = await model.attempt { try await $0.send("GET", "/v1/sessions/\(id)/git") }
         guard let client = model.client else { return }
         guard let page = try? await client.send("GET", "/v1/sessions/\(id)/events", as: EventPage.self) else { return }
-        if let latest = page.events.last(where: { $0.type == "git.outcome_unknown" }) {
+        if let latest = page.outcomes?.last ?? page.events.last(where: { $0.type == "git.outcome_unknown" }) {
             uncertain = [latest.message, latest.fix].compactMap { $0 }.joined(separator: " ")
         }
     }
@@ -1058,11 +1061,13 @@ private struct GitActions: View {
                 case .commit:
                     selected.removeAll()
                     message = ""
-                    response = "Committed \(answer.sha.prefix(12))."
+                    response = ["Committed \(answer.sha.prefix(12)).", answer.message, answer.fix]
+                        .compactMap { $0 }.joined(separator: " ")
                     await refresh()
                     await loadStatus()
                 case .push:
-                    response = "Pushed \(answer.branch ?? "branch") to \(answer.remote ?? "remote")."
+                    response = ["Pushed \(answer.branch ?? "branch") to \(answer.remote ?? "remote").", answer.message, answer.fix]
+                        .compactMap { $0 }.joined(separator: " ")
                 case .pull:
                     url = answer.url
                 }

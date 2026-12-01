@@ -1,13 +1,13 @@
 // Scoped Git actions bind one checkout, suppress repository programs and keep the real index transactional.
 import { execFile } from 'node:child_process';
-import { rmSync } from 'node:fs';
+import { constants, lstatSync, readdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { chmod, lstat, mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { committedChanges } from './changes.js';
-import { bindWorkspace, directoryIdentity, overlaps, signature, statIfPresent } from './checkpoint-workspace.js';
+import { bindWorkspace, directoryIdentity, identity, overlaps, signature, statIfPresent } from './checkpoint-workspace.js';
 import { repository } from './worktrees.js';
-import { ApiError } from './util.js';
+import { ApiError, newId } from './util.js';
 
 const LOCAL_TIMEOUT = 15_000;
 const REMOTE_TIMEOUT = 30_000;
@@ -84,92 +84,95 @@ function originFile(root, raw) {
   return isAbsolute(raw) ? raw : resolve(root, raw);
 }
 
-async function originPaths(cwd, repo, children) {
+async function sourceConfig(cwd, repo, children) {
   let output;
   try {
-    output = (await run(cwd, 'git', [...gitSettings, 'config', '--show-origin', '--includes', '-z', '--list'],
+    output = (await run(cwd, 'git', [...gitSettings, 'config', '--show-origin', '--show-scope', '--includes', '-z', '--list'],
       LOCAL_TIMEOUT, { GIT_ALLOW_PROTOCOL: '' }, undefined, children)).stdout;
   } catch (error) {
-    if (error.code === 1) return [];
+    if (error.code === 1) return { paths: [], entries: [] };
     throw error;
   }
-  const paths = [];
-  for (const [index, part] of output.split('\0').entries()) {
-    if (index % 2) continue;
-    if (!part.startsWith('file:')) continue;
-    const raw = part.slice('file:'.length);
-    if (!raw || raw.includes('\0')) throw changed();
-    const path = originFile(repo.repo, raw);
-    if (!paths.includes(path)) paths.push(path);
-  }
-  return paths;
-}
-
-function suppressedConfigKey(key) {
-  const name = key.toLowerCase();
-  if (name === 'core.worktree' || name === 'core.bare' || name === 'extensions.worktreeconfig' || name === 'core.gitproxy' || name === 'core.sshcommand') return true;
-  if (/^remote\..+\.(receivepack|uploadpack)$/.test(name)) return true;
-  if (name === 'credential.helper' || /^credential\..+\.helper$/.test(name)) return true;
-  if (name === 'include.path' || /^includeif\..+\.path$/.test(name)) return true;
-  if (name === 'http.proxy' || /^http\..+\.proxy$/.test(name)) return true;
-  if (name === 'http.extraheader' || /^http\..+\.extraheader$/.test(name)) return true;
-  return /^url\..+\.(?:pushinsteadof|insteadof)$/.test(name);
-}
-
-async function localEntries(ctx) {
-  let output;
-  try { output = await git(ctx, ['config', '--local', '--includes', '-z', '--list']); }
-  catch (error) {
-    if (error.code === 1) return [];
-    throw error;
-  }
+  const paths = new Set();
   const entries = [];
-  for (const part of output.split('\0')) {
-    if (!part) continue;
-    const split = part.indexOf('\n');
-    if (split <= 0) throw changed();
-    const key = part.slice(0, split);
-    if (key.startsWith('-') || /[\s=]/.test(key)) throw changed();
-    entries.push({ key, value: part.slice(split + 1) });
+  const fields = output.split('\0');
+  for (let i = 0; i + 2 < fields.length; i += 3) {
+    const [scope, origin, entry] = fields.slice(i, i + 3);
+    if (origin.startsWith('file:')) paths.add(originFile(repo.repo, origin.slice(5)));
+    const split = entry.indexOf('\n');
+    // A bare Git config key has no value separator. Git treats it as true
+    // when queried as a Boolean.
+    entries.push({ scope, key: split < 0 ? entry : entry.slice(0, split), value: split < 0 ? null : entry.slice(split + 1) });
   }
-  return entries;
+  return { paths, entries };
 }
 
-async function writeSanitizedConfig(ctx, file) {
-  for (const { key, value } of await localEntries(ctx)) {
-    if (suppressedConfigKey(key)) continue;
-    await git(ctx, ['config', '--file', file, '--add', '--', key, value]);
-  }
-}
-
-// Remote Git reads this directory instead of the checkout config, so a repository include,
-// URL rewrite, HTTP proxy, extra header, credential helper, or gitProxy cannot redirect the push.
-async function isolateRemoteGit(ctx, home, ref, sha) {
+async function isolateRemoteGit(ctx, home, target, ref, sha) {
   const scratchRoot = join(home, 'git-actions');
   await mkdir(scratchRoot, { recursive: true, mode: 0o700 });
   const dir = await mkdtemp(join(scratchRoot, 'remote-'));
   try {
     await chmod(dir, 0o700);
-    const objects = join(dir, 'objects');
-    const info = join(objects, 'info');
+    const info = join(dir, 'objects', 'info');
     await mkdir(info, { recursive: true, mode: 0o700 });
-    await chmod(objects, 0o700);
-    await chmod(info, 0o700);
     const source = await realpath(join(ctx.common, 'objects'));
     if (source.includes('\n')) throw changed();
     await writeFile(join(info, 'alternates'), source + '\n', { mode: 0o600 });
-    await writeFile(join(dir, 'HEAD'), `ref: ${ref || 'refs/heads/main'}\n`, { mode: 0o600 });
-    if (ref && sha) {
+    await writeFile(join(dir, 'HEAD'), `ref: ${ref}\n`, { mode: 0o600 });
+    await mkdir(join(dir, 'refs'), { mode: 0o700 });
+    if (sha) {
       const refFile = join(dir, ref);
       await mkdir(dirname(refFile), { recursive: true, mode: 0o700 });
       await writeFile(refFile, sha + '\n', { mode: 0o600 });
     }
-    const config = join(dir, 'config');
-    await writeFile(config, '', { mode: 0o600 });
-    await writeSanitizedConfig(ctx, config);
-    await git(ctx, ['config', '--file', config, 'core.bare', 'true']);
-    await chmod(config, 0o600);
-    return dir;
+    const format = (await git(ctx, ['rev-parse', '--show-object-format'])).trim();
+    if (!['sha1', 'sha256'].includes(format)) throw changed();
+    const formatVersion = ctx.configEntries.findLast(({ scope, key }) => scope === 'local' &&
+      key === 'core.repositoryformatversion')?.value ?? '0';
+    if (!['0', '1'].includes(formatVersion)) throw changed();
+    const config = `[core]\n\tbare = true\n\trepositoryFormatVersion = ${formatVersion}\n` +
+      (format === 'sha256' ? '[extensions]\n\tobjectFormat = sha256\n' : '');
+    await writeFile(join(dir, 'config'), config, { mode: 0o600 });
+
+    const shallowArgs = ['rev-parse', '--path-format=absolute', '--git-path', 'shallow'];
+    const shallow = (await git(ctx, shallowArgs)).replace(/\n$/, '');
+    const before = await statIfPresent(shallow);
+    if (before) {
+      if (!before.isFile()) throw changed();
+      const file = await open(shallow, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      let boundary;
+      try {
+        if (!sameStat(before, await file.stat({ bigint: true }))) throw changed();
+        boundary = await file.readFile('utf8');
+      } finally { await file.close(); }
+      const width = format === 'sha256' ? 64 : 40;
+      const oid = new RegExp(`^[a-f0-9]{${width}}$`);
+      if (!boundary.endsWith('\n') || !boundary.slice(0, -1).split('\n').every((id) => oid.test(id)) ||
+          !sameStat(before, await statIfPresent(shallow))) throw changed();
+      await writeFile(join(dir, 'shallow'), boundary, { mode: 0o600 });
+    }
+
+    // Git receives the checked URL and host helpers in its environment. The
+    // on-disk config contains no destination or authentication settings.
+    const entries = [
+      ['remote.cortex-target.url', target.url],
+      ['http.followRedirects', 'false'],
+      ...target.helpers.map((helper) => ['credential.helper', helper]),
+    ];
+    const env = {
+      GIT_ALLOW_PROTOCOL: 'file:https:http:ssh:git', GIT_DIR: dir,
+      GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_COUNT: String(entries.length),
+    };
+    entries.forEach(([key, value], i) => {
+      env[`GIT_CONFIG_KEY_${i}`] = key;
+      env[`GIT_CONFIG_VALUE_${i}`] = value;
+    });
+    const effective = await git(ctx, ['ls-remote', '--get-url', '--', 'cortex-target'], { env });
+    const destinations = await git(ctx, ['remote', '-v'], { env });
+    if (effective !== target.url + '\n' || destinations !==
+        `cortex-target\t${target.url} (fetch)\ncortex-target\t${target.url} (push)\n`) throw changed();
+    return { dir, env };
   } catch (error) {
     await rm(dir, { recursive: true, force: true });
     throw error;
@@ -189,14 +192,15 @@ async function bindCheckout(session, children) {
       join(homedir(), '.gitconfig'),
       join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'git', 'config'),
     ];
-    for (const path of await originPaths(session.cwd, repo, children)) {
+    const { paths, entries } = await sourceConfig(session.cwd, repo, children);
+    for (const path of paths) {
       if (!configPaths.includes(path)) configPaths.push(path);
     }
     const configStates = await Promise.all(configPaths.map((path) => configState(path)));
     return {
       session, cwd: session.cwd, ...repo, index,
       workspaceId: session.checkpoint_workspace, indexParentId: directoryIdentity(dirname(index)),
-      lock: `${repo.commonId}:${repo.sourceAdminId}`, configPaths, configStates, children,
+      lock: `${repo.commonId}:${repo.sourceAdminId}`, configPaths, configStates, configEntries: entries, children,
     };
   } catch (error) {
     if (error instanceof ApiError) throw error;
@@ -218,11 +222,11 @@ async function guardCheckout(ctx) {
   } catch { throw changed(); }
 }
 
-async function git(ctx, args, { literal = true, timeout = LOCAL_TIMEOUT, env = {}, config = [] } = {}) {
+async function git(ctx, args, { literal = true, timeout = LOCAL_TIMEOUT, env = {}, config = [], guardAfter = true } = {}) {
   await guardCheckout(ctx);
   const literalArgs = literal ? ['--literal-pathspecs'] : [];
   return (await run(ctx.cwd, 'git', [...literalArgs, ...gitSettings, ...config, ...args],
-    timeout, { GIT_ALLOW_PROTOCOL: '', ...env }, () => guardCheckout(ctx), ctx.children)).stdout;
+    timeout, { GIT_ALLOW_PROTOCOL: '', ...env }, guardAfter ? () => guardCheckout(ctx) : undefined, ctx.children)).stdout;
 }
 
 async function optionalGit(ctx, args, options) {
@@ -318,22 +322,21 @@ async function namedFile(cwd, input) {
     .filter((part) => part && part !== '.');
   let file = cwd;
   let info;
+  const components = new Map([[cwd, await statIfPresent(cwd)]]);
   for (const [index, part] of parts.entries()) {
     if (part.toLowerCase() === '.git') throw badPath();
     file = part === '..' ? dirname(file) : join(file, part);
     if (!within(cwd, file) || (part === '..' && index === 0)) throw outside();
-    info = await lstat(file).catch((error) => {
-      if (error.code === 'ENOENT') return null;
-      throw badPath();
-    });
+    try { info = await statIfPresent(file); } catch { throw badPath(); }
+    components.set(file, info);
     if (info?.isSymbolicLink()) {
       const target = await realpath(file).catch(() => null);
       if (!target || !within(cwd, target)) throw outside();
     }
     if (info && !info.isDirectory() && index !== parts.length - 1) throw badPath();
   }
-  if (file === cwd || info?.isDirectory()) throw badPath();
-  return { path: relative(cwd, file), exists: Boolean(info) };
+  if (file === cwd || (info && !info.isFile() && !info.isSymbolicLink())) throw badPath();
+  return { path: relative(cwd, file), exists: Boolean(info), input, components };
 }
 
 function within(root, path) {
@@ -341,13 +344,38 @@ function within(root, path) {
   return part !== '..' && !part.startsWith('..' + sep) && !isAbsolute(part);
 }
 
-async function commit(ctx, { message, paths }, home) {
+function sameStat(before, after) {
+  return before && after ? signature(before) === signature(after) : before === after;
+}
+
+async function guardSelection(cwd, file) {
+  try {
+    const current = await namedFile(cwd, file.input);
+    for (const [path, info] of file.components) {
+      if (!sameStat(info, current.components.get(path))) throw changed();
+    }
+  } catch { throw changed(); }
+}
+
+async function checkCommitState(ctx) {
+  const markers = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD',
+    'rebase-merge', 'rebase-apply', 'sequencer', 'BISECT_START', 'BISECT_LOG'];
+  for (const marker of markers) {
+    if (await statIfPresent(join(ctx.sourceAdmin, marker))) {
+      throw new ApiError(409, 'git_operation_in_progress', 'A Git operation is already in progress in this checkout.',
+        'Finish or abort the merge, rebase, cherry-pick, revert or bisect on the host before committing.');
+    }
+  }
+}
+
+async function commit(ctx, { message, paths }, home, remember) {
   const repo = await checkout(ctx);
   const { cwd } = ctx;
   if (!message.trim() || message.includes('\0') || [...message].length > 5000) {
     throw new ApiError(400, 'bad_field', 'The commit message must have 1 to 5000 characters.', 'Send a nonblank commit message.', 'message');
   }
   if (!paths.length) throw badPath();
+  await checkCommitState(ctx);
   const files = new Map();
   for (const input of paths) {
     const file = await namedFile(cwd, input);
@@ -357,48 +385,100 @@ async function commit(ctx, { message, paths }, home) {
   const scratchRoot = join(home, 'git-actions');
   await mkdir(scratchRoot, { recursive: true, mode: 0o700 });
   const scratch = await mkdtemp(join(scratchRoot, 'commit-'));
-  const index = join(scratch, 'index');
-  const indexEnv = { GIT_INDEX_FILE: index };
+  const indexEnv = { GIT_INDEX_FILE: join(scratch, 'index') };
+  const nextIndex = join(scratch, 'next-index');
+  const lockPath = ctx.index + '.lock';
+  let lock, lockId;
+  const stillOwnLock = async () => {
+    const entry = await statIfPresent(lockPath);
+    return entry && identity(entry) === lockId;
+  };
   try {
-    const missing = [...files.values()].filter((file) => !file.exists).map((file) => file.path);
-    const [tracked, deleted] = missing.length ? await Promise.all([
-      git(ctx, ['ls-files', '-z', '--', ...missing]),
-      git(ctx, ['diff', '--cached', '--name-only', '--diff-filter=D', '--no-renames', '--relative', '-z', '--', ...missing]),
-    ]).then((results) => results.map((result) => new Set(splitPaths(result)))) : [new Set(), new Set()];
-    const toAdd = [];
-    for (const { path, exists } of files.values()) {
-      if (exists || tracked.has(path)) toAdd.push(path);
-      else if (!deleted.has(path)) throw badPath();
-    }
-    if (repo.head) await git(ctx, ['read-tree', repo.head], { env: indexEnv });
-    else await git(ctx, ['read-tree', '--empty'], { env: indexEnv });
-    const staged = new Set(splitPaths(await git(ctx,
-      ['diff', '--cached', '--name-only', '--no-renames', '--relative', '-z', '--', ...selected])));
+    await guardCheckout(ctx);
+    lock = await open(lockPath, 'wx', 0o600);
+    lockId = identity(await lock.stat({ bigint: true }));
+    remember({ index_lock: { path: lockPath, id: lockId, parent: ctx.indexParentId } });
+    const before = await statIfPresent(ctx.index);
+    if (before && !before.isFile()) throw changed();
+    await checkCommitState(ctx);
     const config = await filterConfig(ctx);
-    for (const path of selected) {
+    if (await git(ctx, ['ls-files', '--full-name', '--unmerged', '--', ':/'], { literal: false, config })) {
+      throw new Error('unmerged index');
+    }
+    if (repo.head) await git(ctx, ['read-tree', repo.head], { env: indexEnv, config });
+    else await git(ctx, ['read-tree', '--empty'], { env: indexEnv, config });
+    const staged = new Set(splitPaths(await git(ctx,
+      ['diff', '--cached', '--name-only', '--no-renames', '--relative', '-z', '--', ...selected], { config })));
+    for (const file of files.values()) {
+      const { path, exists } = file;
       if (!staged.has(path)) {
-        await git(ctx, ['add', '--', path], { env: indexEnv, config });
+        if (!exists && !(await git(ctx, ['ls-files', '-z', '--', path], { config }))) throw badPath();
+        await guardSelection(cwd, file);
+        try { await git(ctx, ['add', '--', path], { env: indexEnv, config }); }
+        finally { await guardSelection(cwd, file); }
         continue;
       }
-      const entry = await git(ctx, ['ls-files', '--stage', '-z', '--', path]);
-      if (entry) {
-        const [mode, sha] = entry.slice(0, entry.indexOf('\t')).split(' ');
-        await git(ctx, ['update-index', '--add', '--cacheinfo', mode, sha, path], { env: indexEnv });
+      const entries = splitPaths(await git(ctx, ['ls-files', '--full-name', '--stage', '-z', '--', path], { config }));
+      if (entries.length) {
+        const [metadata, indexPath] = entries[0].split(/\t(.*)/s);
+        const [mode, sha, stage] = metadata.split(' ');
+        if (entries.length !== 1 || stage !== '0' || indexPath !== relative(ctx.repo, join(cwd, path))) throw changed();
+        await git(ctx, ['-C', ctx.repo, 'update-index', '--add', '--cacheinfo', mode, sha, indexPath], { env: indexEnv, config });
       } else {
-        await git(ctx, ['update-index', '--force-remove', '--', path], { env: indexEnv });
+        await git(ctx, ['update-index', '--force-remove', '--', path], { env: indexEnv, config });
       }
     }
-    const changedPaths = await git(ctx, ['diff', '--cached', '--name-only', '--no-renames', '--relative', '-z'],
-      { env: indexEnv });
-    if (!changedPaths) throw new ApiError(409, 'nothing_to_commit', 'The selected files have no changes to commit.', 'Select changed files and try again.');
-    await git(ctx, ['commit', '-m', message], { env: indexEnv, config });
-    const sha = (await git(ctx, ['rev-parse', 'HEAD'])).trim();
-    await git(ctx, ['reset', '-q', sha, '--', ...selected], { config });
-    return { sha, branch: repo.branch };
+    const delta = splitPaths(await git(ctx, ['diff', '--cached', '--name-only', '--no-renames', '-z'], { env: indexEnv, config }));
+    if (!delta.length) throw new ApiError(409, 'nothing_to_commit', 'The selected files have no changes to commit.', 'Select changed files and try again.');
+    const expected = new Set(selected.map((path) => relative(ctx.repo, join(cwd, path))));
+    if (delta.some((path) => !expected.has(path))) throw changed();
+
+    // Prepare both the commit and the replacement index before publishing the ref.
+    // The original index stays readable and locked throughout.
+    const tree = (await git(ctx, ['write-tree'], { env: indexEnv, config })).trim();
+    const parents = repo.head ? ['-p', repo.head] : [];
+    const sha = (await git(ctx, ['commit-tree', tree, ...parents, '-m', message], { config })).trim();
+    if (before) await copyFile(ctx.index, nextIndex);
+    await git(ctx, ['reset', '-q', sha, '--', ...selected], { env: { GIT_INDEX_FILE: nextIndex }, config });
+    if (before) await lock.chmod(Number(before.mode & 0o777n));
+    await lock.writeFile(await readFile(nextIndex));
+
+    for (const file of files.values()) await guardSelection(cwd, file);
+    await checkCommitState(ctx);
+    if (!(await stillOwnLock()) || !sameStat(before, await statIfPresent(ctx.index))) throw changed();
+    const currentRef = await optionalGit(ctx, ['symbolic-ref', '--quiet', 'HEAD']);
+    const ref = repo.branch ? `refs/heads/${repo.branch}` : '';
+    if (currentRef !== ref) throw changed();
+    const answer = { sha, branch: repo.branch };
+    try {
+      await git(ctx, ['update-ref', '--no-deref', '-m', 'commit: ' + message.trim().split('\n')[0],
+        ref || 'HEAD', sha, repo.head || '0'.repeat(sha.length)], { guardAfter: false, config });
+    } catch (error) {
+      // An interrupted child can report failure after Git has made the ref visible.
+      if (await optionalGit(ctx, ['rev-parse', '--verify', ref || 'HEAD']) !== sha) throw error;
+    }
+    const incomplete = { ...answer, index_updated: false,
+      message: 'The commit was created, but the index update could not be confirmed.',
+      fix: 'Check git status and the index on the host before committing again.' };
+    try {
+      remember({ outcome: incomplete });
+      await guardCheckout(ctx);
+      if (!(await stillOwnLock()) || !sameStat(before, await statIfPresent(ctx.index))) throw changed();
+      await lock.close();
+      await rename(lockPath, ctx.index);
+    } catch {
+      return incomplete;
+    }
+    return answer;
   } catch (error) {
     if (error instanceof ApiError) throw error;
     throw new ApiError(409, 'commit_failed', 'Git could not commit the selected files.', 'Check git status and Git commit configuration on the host.');
-  } finally { await rm(scratch, { recursive: true, force: true }); }
+  } finally {
+    // Cleanup must not hide a successful ref update or remove someone else's lock.
+    await lock?.close().catch(() => {});
+    if (lockId && await stillOwnLock().catch(() => false)) await rm(lockPath, { force: true }).catch(() => {});
+    await rm(scratch, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 async function branchRef(ctx, branch, field = 'branch') {
@@ -425,10 +505,7 @@ function pushError(stderr = '') {
   const first = stderr.split(/\r?\n/).find((line) => /^(?:error|fatal): /.test(line));
   if (first?.startsWith('error: failed to push some refs to ')) return 'error: failed to push some refs';
   if (first?.startsWith('fatal: Authentication failed for ')) return 'fatal: Authentication failed';
-  if (first?.startsWith('fatal: unable to access ')) {
-    const reason = first.slice(first.lastIndexOf("': ") + 3);
-    return `fatal: unable to access remote${reason && reason !== first ? `: ${reason}` : ''}`;
-  }
+  if (first?.startsWith('fatal: unable to access ')) return 'fatal: unable to access remote';
   if (first?.startsWith('fatal: could not read Username for ')) return 'fatal: could not read credentials for remote';
   if (first?.includes('does not appear to be a git repository')) return 'fatal: remote is not a Git repository';
   if (first?.startsWith('fatal: repository ')) return 'fatal: remote repository was not found';
@@ -436,53 +513,78 @@ function pushError(stderr = '') {
   return 'Git refused the push.';
 }
 
-async function destination(ctx, remote) {
-  const pushUrls = splitPaths((await optionalGit(ctx, ['config', '-z', '--get-all', `remote.${remote}.pushurl`])) || '');
-  if (pushUrls.length) {
-    throw new ApiError(409, 'push_rejected', 'The remote has a separate pushurl destination.',
-      'Remove pushurl entries and use one remote URL for fetch and push.');
+function destination(ctx, remote, { push = false } = {}) {
+  const values = (key) => ctx.configEntries.filter((entry) => entry.key === `remote.${remote}.${key}`).map(({ value }) => value);
+  const rejected = (message, fix) => new ApiError(409, 'push_rejected', message, fix);
+  if (push && values('push').length) {
+    throw rejected('The remote has a configured push refspec.', 'Choose a remote without a push refspec.');
   }
-  const urls = splitPaths((await optionalGit(ctx, ['config', '-z', '--get-all', `remote.${remote}.url`])) || '');
-  const effective = (await optionalGit(ctx, ['remote', 'get-url', '--push', '--all', remote])).split('\n').filter(Boolean);
-  if (urls.length !== 1 || effective.length !== 1) {
-    throw new ApiError(409, 'push_rejected', 'The remote does not have one fixed push destination.',
-      'Configure exactly one remote URL and remove pushurl entries before pushing.');
+  if (values('pushurl').length) {
+    throw rejected('The remote has a separate pushurl destination.', 'Remove pushurl entries and use one remote URL for fetch and push.');
   }
-  const rewritten = await optionalGit(ctx, ['ls-remote', '--get-url', urls[0]]);
-  if (!rewritten || rewritten !== urls[0] || effective[0] !== urls[0]) {
-    throw new ApiError(409, 'push_rejected', 'Git configuration rewrites the remote destination.',
-      'Remove pushurl and insteadOf rewrites, then retry with one explicit remote URL.');
+  const urls = values('url');
+  if (urls.length !== 1 || !urls[0] || /[\u0000-\u001f\u007f]/.test(urls[0])) {
+    throw rejected('The remote does not have one fixed push destination.', 'Configure exactly one remote URL and remove pushurl entries before pushing.');
   }
-  return urls[0];
+  const raw = urls[0];
+  // Git uses the longest matching rewrite prefix (the first match wins a tie).
+  // A checkout rewrite is grounds for refusal, even though the transport
+  // would ignore it. A host rewrite is also refused to keep one explicit URL.
+  for (const kind of ['insteadof', 'pushinsteadof']) {
+    let match;
+    for (const { key, value } of ctx.configEntries) {
+      if (value && key.startsWith('url.') && key.endsWith('.' + kind) && raw.startsWith(value) &&
+          (!match || value.length > match.value.length)) match = { key, value };
+    }
+    if (match && match.key.slice(4, -(kind.length + 1)) + raw.slice(match.value.length) !== raw) {
+      throw rejected('Git configuration rewrites the remote destination.', 'Remove pushurl and insteadOf rewrites, then retry with one explicit remote URL.');
+    }
+  }
+  const invalid = () => rejected('The remote URL is unsupported or contains credentials.',
+    'Use a local path or a Git URL without embedded credentials, and set up authentication on the host.');
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(raw)?.[1].toLowerCase();
+  let url = raw;
+  let github = null;
+  let helpers = [];
+  if (scheme) {
+    if (!['http', 'https', 'ssh', 'git', 'file'].includes(scheme)) throw invalid();
+    let parsed;
+    try { parsed = new URL(raw); } catch { throw invalid(); }
+    if (parsed.password || (parsed.username && scheme !== 'ssh') || parsed.search || parsed.hash ||
+        (/^https?:$/.test(parsed.protocol) && /^[^/]*@/.test(raw.slice(raw.indexOf('://') + 3)))) throw invalid();
+    // Keep Git and the URL parser in agreement about the authority and path.
+    if (raw.includes('\\') || (scheme !== 'file' && !/^[^/@]*(?:@[^/@]+)?\//.test(raw.slice(raw.indexOf('://') + 3)))) throw invalid();
+    if (['http', 'https', 'ssh'].includes(scheme)) github = githubRepo(scheme === 'ssh' ? parsed.hostname : parsed.host, parsed.pathname);
+    if (scheme === 'http' || scheme === 'https') {
+      helpers = ctx.configEntries.filter(({ scope, key }) => ['system', 'global'].includes(scope) && key === 'credential.helper')
+        .map(({ value }) => value ?? '');
+    }
+  } else if (!isAbsolute(raw) && /^[^/]+:/.test(raw)) {
+    if (/^[a-z][a-z0-9+.-]*::/i.test(raw) || raw.startsWith('-')) throw invalid();
+    const scp = /^(?:[a-zA-Z0-9_.-]+@)?([a-zA-Z0-9._-]+|\[[a-fA-F0-9:.]+\]):(.+)$/.exec(raw);
+    if (!scp) throw invalid();
+    github = githubRepo(scp[1], scp[2]);
+  } else {
+    // With an ordinary checkout Git interprets file paths from the worktree root.
+    url = isAbsolute(raw) ? raw : ctx.repo + sep + raw;
+  }
+  return { url, github, helpers };
 }
 
-async function remoteConfig(ctx, remote) {
-  let helpers = '';
-  try { helpers = await git(ctx, ['config', '--global', '-z', '--get-all', 'credential.helper']); }
-  catch (error) { if (error.code !== 1) throw error; }
-  return [
-    '-c', 'core.sshCommand=ssh', '-c', 'credential.helper=',
-    ...splitPaths(helpers).flatMap((helper) => ['-c', `credential.helper=${helper}`]),
-    '-c', `remote.${remote}.receivepack=git-receive-pack`,
-    '-c', `remote.${remote}.uploadpack=git-upload-pack`,
-  ];
+function githubRepo(host, path) {
+  const name = /^\/?([a-z\d-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(path);
+  if (!name || ['.', '..'].includes(name[2])) return null;
+  return { host: host.toLowerCase(), repo: `${name[1]}/${name[2]}` };
 }
 
-const remoteEnv = (gitDir) => ({
-  GIT_ALLOW_PROTOCOL: 'file:https:http:ssh:git', GIT_PROXY_COMMAND: '', GIT_DIR: gitDir,
-});
-
-async function publishedHead(ctx, destinationUrl, ref, remote, home, gitDir) {
-  const query = async (dir) => {
-    const config = await remoteConfig(ctx, remote);
-    const output = await git(ctx, ['ls-remote', '--heads', '--', destinationUrl, ref],
-      { timeout: REMOTE_TIMEOUT, config, env: remoteEnv(dir) });
-    return output.trim().split(/\s+/)[0] || null;
-  };
-  if (gitDir) return query(gitDir);
-  const dir = await isolateRemoteGit(ctx, home, ref);
-  try { return await query(dir); }
-  finally { await rm(dir, { recursive: true, force: true }); }
+async function publishedHead(ctx, transport, ref) {
+  const output = await git(ctx, ['ls-remote', '--heads', '--', 'cortex-target', ref],
+    { timeout: REMOTE_TIMEOUT, env: transport.env });
+  const suffix = '\t' + ref;
+  const exact = output.split('\n').filter((line) => line.endsWith(suffix) && line.indexOf('\t') === line.length - suffix.length);
+  if (exact.length !== 1) return null;
+  const [sha] = exact[0].split('\t');
+  return /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) ? sha : null;
 }
 
 async function push(ctx, input, home) {
@@ -493,46 +595,43 @@ async function push(ctx, input, home) {
   const sha = await optionalGit(ctx, ['rev-parse', '--verify', `${ref}^{commit}`]);
   if (!sha) throw new ApiError(400, 'bad_field', 'The branch has no local commit to push.', 'Choose an existing local branch with a commit.', 'branch');
   const rejected = (message, fix) => new ApiError(409, 'push_rejected', message, fix);
-  // With a source-only ref, Git can use a configured push mapping as the destination.
+  const target = destination(ctx, remote, { push: true });
+  let transport;
   try {
-    await git(ctx, ['config', '--get-all', `remote.${remote}.push`]);
-    throw rejected('The remote has a configured push refspec.', 'Choose a remote without a push refspec.');
-  } catch (error) {
-    if (error instanceof ApiError) throw error;
-    if (error.code !== 1) throw rejected('Git could not read the remote configuration.', 'Check the remote configuration on the host.');
-  }
-  const url = await destination(ctx, remote);
-  let isolated;
-  try {
-    try { isolated = await isolateRemoteGit(ctx, home, ref, sha); }
+    try { transport = await isolateRemoteGit(ctx, home, target, ref, sha); }
     catch (error) {
       if (error instanceof ApiError) throw error;
       throw rejected('Git could not prepare the push.', 'Check the repository configuration on the host.');
     }
     try {
-      const config = await remoteConfig(ctx, remote);
       await git(ctx, ['push', '--no-verify', '--no-force', '--no-follow-tags', '--recurse-submodules=no',
-        '--receive-pack=git-receive-pack', '--', url, `${ref}:${ref}`],
-      { timeout: REMOTE_TIMEOUT, config: ['-c', `remote.${remote}.mirror=false`, ...config],
-        env: remoteEnv(isolated) });
+        '--receive-pack=git-receive-pack', '--', 'cortex-target', `${ref}:${ref}`],
+      { timeout: REMOTE_TIMEOUT, env: transport.env });
     } catch (error) {
       if (error instanceof ApiError) throw error;
       throw rejected(pushError(error.stderr), 'Check the remote and reconcile any divergent commits before pushing again.');
     }
     try {
-      if (await publishedHead(ctx, url, ref, remote, home, isolated) !== sha) {
+      if (await publishedHead(ctx, transport, ref) !== sha) {
         throw rejected('The remote did not confirm the pushed commit.', 'Inspect the remote branch before retrying.');
       }
-      const tracking = `refs/remotes/${remote}/${branch}`;
-      const previous = await optionalGit(ctx, ['rev-parse', '--verify', tracking]);
-      await git(ctx, ['update-ref', tracking, sha, previous]);
     } catch (error) {
       if (error instanceof ApiError) throw error;
       throw rejected('The push could not be confirmed.', 'Inspect the remote branch before retrying.');
     }
-    return { sha, remote, branch };
+    const answer = { sha, remote, branch };
+    try {
+      const tracking = `refs/remotes/${remote}/${branch}`;
+      const previous = await optionalGit(ctx, ['rev-parse', '--verify', tracking]);
+      await git(ctx, ['update-ref', tracking, sha, previous || '0'.repeat(sha.length)]);
+    } catch {
+      return { ...answer, tracking_updated: false,
+        message: 'The remote confirmed the push, but the local tracking ref update could not be confirmed.',
+        fix: 'Check the local tracking ref on the host before pushing again.' };
+    }
+    return answer;
   } finally {
-    if (isolated) await rm(isolated, { recursive: true, force: true });
+    if (transport) await rm(transport.dir, { recursive: true, force: true });
   }
 }
 
@@ -552,16 +651,22 @@ async function pull(ctx, { title, body, base, draft }, home) {
   if (base) await branchRef(ctx, base, 'base');
   try {
     const remote = await remoteName(ctx, repo);
-    const url = await destination(ctx, remote);
+    const target = destination(ctx, remote);
     const ref = await branchRef(ctx, branch);
-    if (await publishedHead(ctx, url, ref, remote, home) !== sha) {
+    const transport = await isolateRemoteGit(ctx, home, target, ref, sha);
+    let advertised;
+    try { advertised = await publishedHead(ctx, transport, ref); }
+    finally { await rm(transport.dir, { recursive: true, force: true }); }
+    if (advertised !== sha) {
       throw new ApiError(409, 'pr_unpublished', 'The current commit is not the published branch head.',
         'Push this branch, confirm the remote head, then open the pull request.');
     }
-    const repository = (await run(ctx.cwd, 'gh',
-      ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'],
-      REMOTE_TIMEOUT, {}, () => guardCheckout(ctx), ctx.children)).stdout.trim();
-    if (!/^[\w-]+\/[\w.-]+$/.test(repository)) throw new Error('invalid repository');
+    if (!target.github) {
+      throw new ApiError(409, 'pr_failed', 'The verified remote does not identify a GitHub host and repository.',
+        'Use the GitHub HTTPS or SSH remote URL for the branch, then retry.');
+    }
+    const { host, repo: name } = target.github;
+    const repository = `${host}/${name}`;
     if (!base) {
       const { stdout } = await run(ctx.cwd, 'gh',
         ['repo', 'view', `--repo=${repository}`, '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'],
@@ -575,12 +680,12 @@ async function pull(ctx, { title, body, base, draft }, home) {
     const { stdout } = await run(ctx.cwd, 'gh', args, REMOTE_TIMEOUT, {}, () => guardCheckout(ctx), ctx.children);
     const answerUrl = new URL(stdout.trim());
     if (!['https:', 'http:'].includes(answerUrl.protocol) || answerUrl.username || answerUrl.password || answerUrl.search || answerUrl.hash ||
-        answerUrl.pathname !== `/${repository}/pull/${answerUrl.pathname.split('/').at(-1)}` ||
+        answerUrl.host !== host || answerUrl.pathname.toLowerCase() !== `/${name.toLowerCase()}/pull/${answerUrl.pathname.split('/').at(-1)}` ||
         !/^\d+$/.test(answerUrl.pathname.split('/').at(-1))) throw new Error('invalid pull request URL');
     return { sha, branch, remote, url: answerUrl.href };
   } catch (error) {
     if (error instanceof ApiError) throw error;
-    throw new ApiError(409, 'pr_failed', 'GitHub CLI did not return a pull request URL.', 'Check the repository and base in GitHub CLI and make sure the current branch is pushed.');
+    throw new ApiError(409, 'pr_failed', 'GitHub CLI did not confirm a pull request for the verified repository.', 'Check the repository and base in GitHub CLI and make sure the current branch is pushed.');
   }
 }
 
@@ -621,7 +726,23 @@ export class GitOps {
   #writing = new Set();
   #children = new Set();
 
-  constructor(hub) { this.#hub = hub; }
+  constructor(hub) {
+    this.#hub = hub;
+    const dir = join(hub.store.dir, 'git-actions');
+    let entries;
+    try {
+      if (!lstatSync(dir).isDirectory()) return;
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch (error) {
+      if (error.code === 'ENOENT') return;
+      throw error;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory() && /^remote-[a-zA-Z0-9]{6}$/.test(entry.name)) {
+        rmSync(join(dir, entry.name), { recursive: true, force: true });
+      }
+    }
+  }
 
   isWriting(session) { return [...this.#writing].some((entry) => overlaps(session, entry.session)); }
 
@@ -639,15 +760,23 @@ export class GitOps {
     }
     const entry = { session, lock: ctx.lock };
     this.#writing.add(entry);
-    const intent = { operation: event, started_at: new Date().toISOString() };
+    let intent = { id: newId('action'), operation: event, started_at: new Date().toISOString() };
+    let retainIntent = false;
+    const remember = (details) => {
+      const next = { ...intent, ...details };
+      this.#hub.store.writeJson(session.id, 'git-action.json', next, { atomic: true });
+      intent = next;
+    };
     try {
-      this.#hub.store.writeJson(session.id, 'git-action.json', intent, { atomic: true });
-      const answer = await action(ctx, input, this.#hub.store.dir);
-      this.#hub.store.writeJson(session.id, 'git-action.json', { ...intent, outcome: answer }, { atomic: true });
-      this.#hub.event(session, event, answer);
+      remember({});
+      const answer = await action(ctx, input, this.#hub.store.dir, remember);
+      // Either the session log or the intent can retain the completed write.
+      // An error writing one must not turn the completed write into a refusal.
+      try { remember({ outcome: answer, event_seq: session.seq + 1 }); } catch { /* Try the log. */ }
+      this.#hub.event(session, event, answer, { onLogFailure: () => { retainIntent = true; } });
       return answer;
     } finally {
-      await rm(join(this.#hub.store.sessionDir(session.id), 'git-action.json'), { force: true });
+      if (!retainIntent) await rm(join(this.#hub.store.sessionDir(session.id), 'git-action.json'), { force: true }).catch(() => {});
       this.#writing.delete(entry);
       release();
     }
@@ -656,13 +785,29 @@ export class GitOps {
   reconcile(session) {
     const intent = this.#hub.store.readJson(session.id, 'git-action.json', null);
     if (!intent) return;
-    if (intent.outcome && typeof intent.operation === 'string') this.#hub.event(session, intent.operation, intent.outcome);
-    else this.#hub.event(session, 'git.outcome_unknown', {
+    const lock = intent.index_lock;
+    if (lock && isAbsolute(lock.path) && lock.path.endsWith('/index.lock')) {
+      try {
+        const file = lstatSync(lock.path, { bigint: true });
+        if (file.isFile() && identity(file) === lock.id && directoryIdentity(dirname(lock.path)) === lock.parent) {
+          rmSync(lock.path);
+        }
+      } catch { /* The lock was removed or can be inspected on the host. */ }
+    }
+    let retainIntent = false;
+    const options = { onLogFailure: () => { retainIntent = true; } };
+    if (intent.outcome && typeof intent.operation === 'string') {
+      const logged = Number.isSafeInteger(intent.event_seq) &&
+        this.#hub.replay(session.id, intent.event_seq - 1, 1).some((ev) =>
+          ev.seq === intent.event_seq && ev.type === intent.operation && ev.data?.sha === intent.outcome.sha);
+      if (!logged) this.#hub.event(session, intent.operation, intent.outcome, options);
+    } else this.#hub.event(session, 'git.outcome_unknown', {
       operation: intent.operation || 'git action',
+      action: intent.id,
       message: 'The host restarted before it recorded whether this Git action completed.',
       fix: 'Inspect the branch, remote and pull requests before retrying.',
-    });
-    rmSync(join(this.#hub.store.sessionDir(session.id), 'git-action.json'), { force: true });
+    }, options);
+    if (!retainIntent) rmSync(join(this.#hub.store.sessionDir(session.id), 'git-action.json'), { force: true });
   }
 
   async status(session) { return status(await bindCheckout(session, this.#children)); }

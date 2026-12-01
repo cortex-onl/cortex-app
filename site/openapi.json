@@ -716,7 +716,7 @@
   "/v1/sessions/{id}/events": {
    "get": {
     "operationId": "sessions.events",
-    "summary": "The session log. JSON by default; with \"Accept: text/event-stream\" it replays from \"after\" and then stays open with live events.",
+    "summary": "Read the session log after the event cursor. Delegated sessions also have a separate cursor for local Git outcome warnings. Request text/event-stream to replay and follow live events.",
     "parameters": [
      {
       "name": "id",
@@ -741,10 +741,31 @@
       "name": "limit",
       "in": "query",
       "required": false,
-      "description": "How many to return (JSON only).",
+      "description": "How many session events to return (JSON only).",
       "schema": {
        "type": "integer",
        "default": 1000
+      }
+     },
+     {
+      "name": "after_outcome",
+      "in": "query",
+      "required": false,
+      "description": "Delegated Git warnings after this cursor. For JSON, continue from next_after_outcome.",
+      "schema": {
+       "type": "integer",
+       "minimum": 0
+      }
+     },
+     {
+      "name": "outcome_limit",
+      "in": "query",
+      "required": false,
+      "description": "How many delegated Git warnings to return in the outcomes list (JSON only, default 100).",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 1000
       }
      },
      {
@@ -921,7 +942,7 @@
   "/v1/sessions/{id}/git/commits": {
    "post": {
     "operationId": "git.commit",
-    "summary": "Commit named files in the session folder with staged versions taking precedence, without running repository hooks or filters.",
+    "summary": "Commit named files in the session folder, preferring staged versions. Refuse while a Git operation such as a merge or rebase is in progress.",
     "parameters": [
      {
       "name": "id",
@@ -996,7 +1017,7 @@
   "/v1/sessions/{id}/git/push": {
    "post": {
     "operationId": "git.push",
-    "summary": "Push one fixed local ref to one unrewritten URL of a configured Git remote without repository hooks, a repository Git proxy, or repository HTTP proxy and extra-header settings.",
+    "summary": "Push one branch ref to one configured destination with sending hooks disabled. Local receivers can run their own hooks.",
     "parameters": [
      {
       "name": "id",
@@ -1062,7 +1083,7 @@
   "/v1/sessions/{id}/git/pulls": {
    "post": {
     "operationId": "git.pr",
-    "summary": "Use the signed-in GitHub CLI to open a pull request after the configured remote confirms the local commit as the published branch head.",
+    "summary": "Open a pull request with GitHub CLI for the verified GitHub host and repository after checking the exact published branch ref.",
     "parameters": [
      {
       "name": "id",

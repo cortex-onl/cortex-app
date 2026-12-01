@@ -12,7 +12,7 @@ Cortex starts supported coding CLIs and can use a model server you provide. <!--
 ## What you do with it
 
 - **Approve.** The browser and iPhone can show commands and available text diff previews in approval requests. <!-- claim:C6 --> Choose an available answer. <!-- claim:C22 -->
-- **Review.** See files changed since the last git commit, including new files, and a patch marked when incomplete. <!-- claim:C7 --> The working-tree comparison uses raw file contents and skips submodule diffs. <!-- claim:C7 --> An agent can request the same patch. <!-- claim:C7 --> The clients commit named staged or worktree versions without repository hooks or filters, push one fixed branch ref to one unrewritten remote URL without a repository Git proxy or repository HTTP proxy and extra-header settings, and open a pull request only after confirming its published head. <!-- claim:C250 --><!-- claim:C251 --><!-- claim:C252 --> Branch review covers the whole repository. <!-- claim:C253 -->
+- **Review.** See files changed since the last git commit, including new files, and a patch marked when incomplete. <!-- claim:C7 --> The working-tree comparison uses raw file contents and skips submodule diffs. <!-- claim:C7 --> An agent can request the same patch. <!-- claim:C7 --> The clients commit named staged or worktree versions, push one branch ref with sending hooks disabled, and open a pull request for the verified GitHub repository after checking the exact published branch ref. <!-- claim:C250 --><!-- claim:C251 --><!-- claim:C252 --> Branch review covers the whole repository. <!-- claim:C253 -->
 - **Race.** Give one task to several agents at once and compare. <!-- claim:C8 --> In the recorded run Claude Code and Codex were right and Ollama was wrong. <!-- claim:C9 -->
 
 ## What works today
@@ -84,8 +84,8 @@ API refusals are JSON with `code`, `message` and `fix`. <!-- claim:C23 --> POST 
 - The browser and iPhone can keep more than one host and switch among them. <!-- claim:C184 -->
 - A host can delegate a session to a configured peer. <!-- claim:C189 --> Host-wide approval inboxes stay on the host that owns the session. <!-- claim:C189 -->
 - After a race, the browser can select bounded worktree changes and the host can build them on a separate branch. <!-- claim:C240 --> Applying that branch requires approval and can stop on checkout conflicts. <!-- claim:C242 -->
-- The clients can commit named files, push one fixed branch ref, and open a pull request after the published head matches. <!-- claim:C250 -->
 - The browser and iPhone can open a terminal on the host. <!-- claim:C192 --> The browser draws a VT100 subset. <!-- claim:C192 --> If cleanup cannot be confirmed, the terminal stays listed for retry. <!-- claim:C194 --> On macOS, a background job can outlive a supervisor that died first or survive after its ancestry can no longer be verified. <!-- claim:C194 --> A job that creates its own session can outlive that close. <!-- claim:C194 -->
+- The clients can commit named files, push one branch ref, and open a pull request for the verified GitHub repository after checking the exact published branch ref. <!-- claim:C250 -->
 - Pair a phone from Devices, or with the CLI. <!-- claim:C181 --> Each invitation expires and works once. <!-- claim:C181 --> The default scopes are read and approve. <!-- claim:C181 -->
 
 This site has no analytics and loads resources only from this site. <!-- claim:C31 --> The replay keeps a light or dark choice and a recording marker in your browser. <!-- claim:C31 --> Nothing typed in the replay is sent. <!-- claim:C31 -->

@@ -1,7 +1,7 @@
 // Git operations through the loopback API, with local repositories and a stand-in for gh.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { delimiter, join } from 'node:path';
@@ -17,10 +17,12 @@ import { createHost } from '../src/server.js';
 
 const exec = promisify(execFile);
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const githubHost = 'github.example.invalid';
+const githubRemote = `git@${githubHost}:fictional/project.git`;
 const fakeUrl = 'https://github.example.invalid/fictional/project/pull/7';
 const write = (dir, name, value) => writeFileSync(join(dir, name), value);
 
-async function setup(t, { bare = false, unborn = false } = {}) {
+async function setup(t, { bare = false, unborn = false, github = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'cortex-gitops-'));
   const home = join(root, 'host');
   const repo = join(root, 'repo');
@@ -28,6 +30,7 @@ async function setup(t, { bare = false, unborn = false } = {}) {
   for (const dir of [home, repo, bin]) mkdirSync(dir);
   const ghCalls = join(root, 'gh.jsonl');
   const signedOut = join(root, 'signed-out');
+  const ghResult = join(root, 'gh-result');
   const gh = join(bin, 'gh');
   writeFileSync(gh, `#!${process.execPath}
 const { appendFileSync, existsSync } = require('node:fs');
@@ -40,12 +43,13 @@ else if (args.join(' ') === 'auth status') {
   process.exitCode = existsSync(${JSON.stringify(signedOut)}) ? 1 : 0;
 } else if (args[0] === 'repo' && args[1] === 'view' && args.includes('nameWithOwner')) console.log('fictional/project');
 else if (args[0] === 'repo' && args[1] === 'view') console.log('main');
-else if (args[0] === 'pr' && args[1] === 'create') console.log(${JSON.stringify(fakeUrl)});
+else if (args[0] === 'pr' && args[1] === 'create') console.log(existsSync(${JSON.stringify(ghResult)})
+  ? require('node:fs').readFileSync(${JSON.stringify(ghResult)}, 'utf8') : ${JSON.stringify(fakeUrl)});
 else process.exitCode = 2;
 `, { mode: 0o755 });
   const env = {
     CORTEX_HOST_MOCK: '1', CORTEX_HOST_HOME: home, HOME: home, XDG_CONFIG_HOME: home,
-    GIT_CONFIG_GLOBAL: join(home, 'absent-gitconfig'), GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: join(home, 'absent-gitconfig'), GIT_CONFIG_NOSYSTEM: '1', GIT_SSH_COMMAND: 'ssh',
     PATH: [bin, process.env.PATH].join(delimiter),
   };
   const old = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
@@ -73,7 +77,19 @@ else process.exitCode = 2;
   const remote = join(root, 'remote.git');
   if (bare) {
     git(root, 'init', '-q', '--bare', '-b', 'main', remote);
-    git(repo, 'remote', 'add', 'origin', remote);
+    git(repo, 'remote', 'add', 'origin', github ? githubRemote : remote);
+    if (github) {
+      writeFileSync(join(bin, 'ssh'), `#!${process.execPath}
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+if (!args.includes(${JSON.stringify('git@' + githubHost)})) process.exit(2);
+const command = /^(git-upload-pack|git-receive-pack) 'fictional\\/project\\.git'$/.exec(args.at(-1));
+if (!command) process.exit(2);
+const child = spawnSync('git', [command[1].slice(4), ${JSON.stringify(remote)}], { stdio: 'inherit' });
+process.exit(child.status ?? 1);
+`, { mode: 0o755 });
+      git(repo, 'config', 'ssh.variant', 'ssh');
+    }
   }
 
   const agents = Object.fromEntries(['claude', 'codex', 'codex-local', ...ACP_AGENTS.map(({ id }) => id), ...ACP_REGISTRY_AGENTS.map(({ id }) => id)]
@@ -106,7 +122,7 @@ else process.exitCode = 2;
   async function session(cwd = repo) {
     return '/v1/sessions/' + (await ok('POST', '/v1/sessions', { cwd, agent: 'mock' })).id;
   }
-  return { root, home, repo, remote, gh, signedOut, ghCalls, call, ok, device, session, host,
+  return { root, home, repo, remote, gh, signedOut, ghCalls, ghResult, call, ok, device, session, host,
     cliEnv: { ...process.env, CORTEX_HOST_URL: base, CORTEX_HOST_TOKEN: host.token } };
 }
 
@@ -376,7 +392,7 @@ process.exitCode = 1;
 });
 
 test('Git pull request uses literal GitHub CLI arguments and the signed-in account', async (t) => {
-  const { repo, gh, ghCalls, signedOut, call, ok, session } = await setup(t, { bare: true });
+  const { repo, gh, ghCalls, signedOut, call, ok, session } = await setup(t, { bare: true, github: true });
   git(repo, 'checkout', '-qb', 'feature');
   git(repo, 'push', '-u', 'origin', 'feature');
   const path = await session();
@@ -388,7 +404,7 @@ test('Git pull request uses literal GitHub CLI arguments and the signed-in accou
   assert.equal(sha, git(repo, 'rev-parse', 'HEAD'));
   const commands = () => readFileSync(ghCalls, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   const created = commands().find(({ args }) => args[0] === 'pr');
-  assert.deepEqual(created.args, ['pr', 'create', '--repo=fictional/project', '--head=feature', `--title=${title}`, `--body=${body}`, '--base=release/test', '--draft']);
+  assert.deepEqual(created.args, ['pr', 'create', '--repo=github.example.invalid/fictional/project', '--head=feature', `--title=${title}`, `--body=${body}`, '--base=release/test', '--draft']);
   assert.equal(created.cwd, git(repo, 'rev-parse', '--show-toplevel'));
   assert.equal(created.gitPrompt, '0');
   assert.equal(created.ghPrompt, '1');
@@ -396,8 +412,8 @@ test('Git pull request uses literal GitHub CLI arguments and the signed-in accou
   refusal(await call('POST', path + '/git/pulls', { title: 'bad draft flag', draft: 'unknown' }), 400, 'bad_field', 'draft');
   await ok('POST', path + '/git/pulls', { title: 'ready', draft: false });
   assert.ok(commands().some(({ args }) => args.join(' ') ===
-    'repo view --repo=fictional/project --json defaultBranchRef --jq .defaultBranchRef.name'));
-  assert.deepEqual(commands().at(-1).args, ['pr', 'create', '--repo=fictional/project', '--head=feature', '--title=ready', '--body=', '--base=main']);
+    'repo view --repo=github.example.invalid/fictional/project --json defaultBranchRef --jq .defaultBranchRef.name'));
+  assert.deepEqual(commands().at(-1).args, ['pr', 'create', '--repo=github.example.invalid/fictional/project', '--head=feature', '--title=ready', '--body=', '--base=main']);
   writeFileSync(signedOut, '');
   const error = refusal(await call('POST', path + '/git/pulls', { title }), 409, 'gh_signed_out');
   assert.match(error.fix, /gh auth login/);
@@ -479,7 +495,7 @@ test('Git commit keeps overlapping turns, restores and writes out until it finis
 const { existsSync, writeFileSync } = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
-if (args.includes('commit')) {
+if ((args.includes('commit') || args.includes('commit-tree'))) {
   writeFileSync(${JSON.stringify(started)}, '');
   while (!existsSync(${JSON.stringify(release)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
 }
@@ -490,7 +506,7 @@ process.exit(result.status ?? 1);
   const input = { message: 'commit first', paths: ['chosen.txt'] };
   const committing = call('POST', path + '/git/commits', input);
   try {
-    for (let tries = 0; tries < 1500 && !existsSync(started); tries++) await new Promise((resolve) => setTimeout(resolve, 10));
+    for (const deadline = Date.now() + 15_000; !existsSync(started) && Date.now() < deadline;) await new Promise((resolve) => setTimeout(resolve, 10));
     assert.ok(existsSync(started), 'the commit reached the pre-commit hook');
     for (const [operation, body] of [['turns', { text: 'try a turn' }], ['restore', { turn: 1 }]]) {
       const error = refusal(await call('POST', other + '/' + operation, body), 409, 'turn_in_progress');
@@ -520,7 +536,7 @@ test('Git writes serialize sibling session folders that share repository metadat
 const { existsSync, writeFileSync } = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
-if (args.includes('commit')) {
+if ((args.includes('commit') || args.includes('commit-tree'))) {
   writeFileSync(${JSON.stringify(started)}, '');
   while (!existsSync(${JSON.stringify(release)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
 }
@@ -529,7 +545,7 @@ process.exit(result.status ?? 1);
 `, { mode: 0o755 });
   const committing = call('POST', first + '/git/commits', { message: 'left', paths: ['file.txt'] });
   try {
-    for (let tries = 0; tries < 1500 && !existsSync(started); tries++) await new Promise((resolve) => setTimeout(resolve, 10));
+    for (const deadline = Date.now() + 15_000; !existsSync(started) && Date.now() < deadline;) await new Promise((resolve) => setTimeout(resolve, 10));
     assert.ok(existsSync(started));
     refusal(await call('POST', second + '/git/commits', { message: 'right', paths: ['file.txt'] }), 409, 'session_busy');
   } finally { writeFileSync(release, ''); }
@@ -646,7 +662,7 @@ test('cortex-host call sends a single Git commit path as a literal array item', 
 });
 
 test('cortex-host call preserves pull request text beginning with two hyphens through equals syntax', async (t) => {
-  const { repo, session, cliEnv, ghCalls } = await setup(t, { bare: true });
+  const { repo, session, cliEnv, ghCalls } = await setup(t, { bare: true, github: true });
   git(repo, 'checkout', '-qb', 'feature');
   git(repo, 'push', '-u', 'origin', 'feature');
   const id = (await session()).split('/').at(-1);
@@ -659,7 +675,7 @@ test('cortex-host call preserves pull request text beginning with two hyphens th
 });
 
 test('the browser Git panel sends selected paths and shows push, draft and review results', async (t) => {
-  const { repo, call, ok, session, device } = await setup(t, { bare: true });
+  const { repo, call, ok, session, device } = await setup(t, { bare: true, github: true });
   git(repo, 'push', 'origin', 'main');
   git(repo, 'remote', 'set-head', 'origin', 'main');
   git(repo, 'checkout', '-qb', 'feature');
@@ -705,7 +721,7 @@ test('the browser Git panel sends selected paths and shows push, draft and revie
   const panel = window.views.gitPanel(path + '/git', await refresh(), refresh,
     () => { branch = element('review'); branch.append(...window.views.branchReview(path + '/git', () => {})); });
   async function rendered(ready) {
-    for (let tries = 0; tries < 100; tries++) {
+    for (const deadline = Date.now() + 5000; Date.now() < deadline;) {
       const found = ready();
       if (found) return found;
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -799,7 +815,7 @@ process.stdout.write('username=gituser\\npassword=SENTINEL-TOKEN\\n');
   hits.length = 0;
   const again = await call('POST', path + '/git/push', {});
   assert.equal(again.status, 409, JSON.stringify(again.data));
-  assert.ok(hits.length > 0, 'a global HTTP proxy still receives the push');
+  assert.equal(hits.length, 0, 'the isolated Git transport does not reload the global HTTP proxy');
   assert.equal(hits.some((hit) => hit.header === 'yes'), false);
   assert.equal(existsSync(repoRan), false);
   assert.doesNotMatch(JSON.stringify(again.data), /SENTINEL-TOKEN/);
@@ -884,7 +900,7 @@ process.exit(result.status ?? 1);
 
 test('A failed push confirmation does not return the remote URL', async (t) => {
   const { root, repo, call, session } = await setup(t, { bare: true });
-  git(repo, 'remote', 'set-url', 'origin', 'http://x-access-token:SUPERSECRET@127.0.0.1:9/org/repo.git');
+  git(repo, 'remote', 'set-url', 'origin', 'http://127.0.0.1:9/org/repo.git');
   const path = await session();
   installGitWrapper(root, (gitBin) => `#!${process.execPath}
 const { spawnSync } = require('node:child_process');
@@ -905,5 +921,334 @@ process.exit(result.status ?? 1);
   const body = JSON.stringify(response.data);
   assert.equal(response.status, 409, body);
   assert.equal(response.data.error.code, 'push_rejected');
-  assert.doesNotMatch(body, /SUPERSECRET|x-access-token|credential\.helper|Command failed/);
+  assert.equal(response.data.error.message, 'The push could not be confirmed.');
+  assert.equal(/SUPERSECRET|x-access-token|credential\.helper|Command failed/.test(body), false);
+});
+
+test('Git transport ignores checkout HTTP trust, cookies, headers and host proxies but honors the host helper', async (t) => {
+  const { root, home, repo, call, session } = await setup(t, { bare: true });
+  const otherHits = [];
+  const receiver = createServer((req, res) => {
+    otherHits.push(req.url);
+    res.writeHead(502).end();
+  });
+  receiver.listen(0, '127.0.0.1');
+  await once(receiver, 'listening');
+  t.after(() => new Promise((resolve) => receiver.close(resolve)));
+
+  const hits = [];
+  let redirect = false;
+  const origin = createServer((req, res) => {
+    hits.push({ authorized: Boolean(req.headers.authorization), cookie: Boolean(req.headers.cookie),
+      extra: Boolean(req.headers['x-fixture']) });
+    if (redirect) {
+      res.writeHead(302, { location: `http://127.0.0.1:${receiver.address().port}${req.url}` }).end();
+    } else {
+      res.writeHead(req.headers.authorization ? 502 : 401, { 'www-authenticate': 'Basic realm="fixture"' }).end();
+    }
+  });
+  origin.listen(0, '127.0.0.1');
+  await once(origin, 'listening');
+  t.after(() => new Promise((resolve) => origin.close(resolve)));
+  const url = `http://127.0.0.1:${origin.address().port}/repo.git`;
+  const global = join(home, 'git');
+  const helper = join(root, 'host-helper');
+  writeFileSync(helper, `#!${process.execPath}
+process.stdin.resume();
+if (process.argv[2] === 'get') process.stdout.write('username=fixture\\npassword=fixture\\n');
+`, { mode: 0o755 });
+  mkdirSync(global);
+  write(global, 'config', `[credential]\n\thelper = ${helper}\n`);
+  const cookie = join(root, 'cookies');
+  write(root, 'cookies', '127.0.0.1\tFALSE\t/\tFALSE\t2147483647\tfixture\tvalue\n');
+  const include = join(root, 'http.gitconfig');
+  write(root, 'http.gitconfig', `[http]\n\tsslVerify = false\n\tfollowRedirects = true\n\tcookieFile = ${cookie}\n\textraHeader = X-Fixture: yes\n`);
+  git(repo, 'config', 'include.path', include);
+  git(repo, 'remote', 'set-url', 'origin', url);
+  const scratchObservation = join(root, 'transport-observation');
+  installGitWrapper(root, (gitBin) => `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (process.env.GIT_DIR && args.includes('push')) {
+  const config = fs.readFileSync(process.env.GIT_DIR + '/config', 'utf8');
+  fs.writeFileSync(${JSON.stringify(scratchObservation)}, JSON.stringify({
+    onlyFormat: !/cookie|extraHeader|sslVerify|followRedirects|remote|proxy|helper/i.test(config),
+    urlOnArgs: args.includes(${JSON.stringify(url)}),
+    hostConfigDisabled: process.env.GIT_CONFIG_NOSYSTEM === '1' && process.env.GIT_CONFIG_GLOBAL === '/dev/null'
+  }));
+}
+const child = require('node:child_process').spawnSync(${JSON.stringify(gitBin)}, args, { stdio: 'inherit' });
+process.exit(child.status ?? 1);
+`);
+
+  const path = await session();
+  const attempt = () => call('POST', path + '/git/push', {});
+  refusal(await attempt(), 409, 'push_rejected');
+  assert.deepEqual(JSON.parse(readFileSync(scratchObservation, 'utf8')),
+    { onlyFormat: true, urlOnArgs: false, hostConfigDisabled: true });
+  assert.ok(hits.some(({ authorized }) => authorized), 'the origin challenged Git and then received credentials');
+  assert.ok(hits.every(({ cookie, extra }) => !cookie && !extra));
+  redirect = true;
+  refusal(await attempt(), 409, 'push_rejected');
+  assert.equal(otherHits.length, 0);
+});
+
+test('Git push accepts a valueless followTags and sends only the selected branch', async (t) => {
+  const { repo, remote, ok, session } = await setup(t, { bare: true });
+  const config = join(repo, '.git', 'config');
+  writeFileSync(config, readFileSync(config, 'utf8') + '[push]\n\tfollowTags\n');
+  assert.equal(git(repo, 'config', '--bool', '--get', 'push.followTags'), 'true');
+  git(repo, 'tag', '-a', 'local-tag', '-m', 'local tag');
+  const { sha } = await ok('POST', (await session()) + '/git/push', {});
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/main'), sha);
+  assert.equal(headOrNull(remote, 'refs/tags/local-tag'), null);
+});
+
+test('Git push rejects embedded credentials before launching a transport', async (t) => {
+  const { root, repo, call, session } = await setup(t, { bare: true });
+  const flag = join(root, 'transport-started');
+  git(repo, 'remote', 'set-url', 'origin', 'http://fixture:fixture@127.0.0.1:9/team/project.git');
+  installGitWrapper(root, (gitBin) => `#!${process.execPath}
+const args = process.argv.slice(2);
+if (process.env.GIT_DIR && args.includes('push')) require('node:fs').writeFileSync(${JSON.stringify(flag)}, '');
+const result = require('node:child_process').spawnSync(${JSON.stringify(gitBin)}, args, { stdio: 'inherit' });
+process.exit(result.status ?? 1);
+`);
+  const response = await call('POST', (await session()) + '/git/push', {});
+  assert.equal(response.status, 409);
+  assert.equal(response.data.error.code, 'push_rejected');
+  assert.equal(existsSync(flag), false);
+  assert.equal(JSON.stringify(response.data).includes('fixture:fixture'), false);
+});
+
+test('Host startup removes abandoned Git transport directories', async (t) => {
+  const { home, host } = await setup(t);
+  const scratch = join(home, 'git-actions');
+  const abandoned = join(scratch, 'remote-Ab23Ef');
+  mkdirSync(abandoned, { recursive: true });
+  write(abandoned, 'config', '[core]\n\tbare = true\n');
+  write(scratch, 'unrelated', 'keep');
+  await new Promise((resolve) => host.server.close(resolve));
+  const reopened = createHost({ home });
+  t.after(() => reopened.hub.shutdown());
+  assert.equal(existsSync(abandoned), false);
+  assert.equal(readFileSync(join(scratch, 'unrelated'), 'utf8'), 'keep');
+});
+
+test('Git push returns a fixed access diagnostic for an unrecognized Git error suffix', async (t) => {
+  const { root, call, session } = await setup(t, { bare: true });
+  installGitWrapper(root, (gitBin) => `#!${process.execPath}
+const args = process.argv.slice(2);
+if (process.env.GIT_DIR && args.includes('push')) {
+  process.stderr.write("fatal: unable to access 'https://example.invalid/repo': untrusted diagnostic\\n");
+  process.exit(1);
+}
+const child = require('node:child_process').spawnSync(${JSON.stringify(gitBin)}, args, { stdio: 'inherit' });
+process.exit(child.status ?? 1);
+`);
+  const error = refusal(await call('POST', (await session()) + '/git/push', {}), 409, 'push_rejected');
+  assert.equal(error.message, 'fatal: unable to access remote');
+});
+
+test('Git PR ignores an advertised branch whose name only ends with the requested ref', async (t) => {
+  const { repo, remote, ghCalls, call, session } = await setup(t, { bare: true, github: true });
+  git(repo, 'push', 'origin', 'main:refs/heads/prefix/refs/heads/main');
+  const sha = git(repo, 'rev-parse', 'HEAD');
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/prefix/refs/heads/main'), sha);
+  assert.equal(headOrNull(remote, 'refs/heads/main'), null);
+  assert.match(git(repo, 'ls-remote', '--heads', 'origin', 'refs/heads/main'), /prefix\/refs\/heads\/main$/);
+  refusal(await call('POST', (await session()) + '/git/pulls', { title: 'exact head' }), 409, 'pr_unpublished');
+  assert.equal(readFileSync(ghCalls, 'utf8').includes('"pr","create"'), false);
+});
+
+test('Git PR rejects a response from another host even when its repository path matches', async (t) => {
+  const { repo, ghResult, ghCalls, call, session } = await setup(t, { bare: true, github: true });
+  git(repo, 'push', '-u', 'origin', 'main');
+  writeFileSync(ghResult, fakeUrl.replace(githubHost, 'other.example.invalid'));
+  const response = await call('POST', (await session()) + '/git/pulls', { title: 'verified repo' });
+  refusal(response, 409, 'pr_failed');
+  const commands = readFileSync(ghCalls, 'utf8').trim().split('\n').map(JSON.parse);
+  const pr = commands.find(({ args }) => args[0] === 'pr');
+  assert.ok(pr.args.includes(`--repo=${githubHost}/fictional/project`));
+  assert.equal(commands.some(({ args }) => args.includes('nameWithOwner')), false);
+});
+
+test('Git commit refuses active sequencers and a real conflicted merge without changing HEAD or index', async (t) => {
+  const { repo, call, session } = await setup(t);
+  git(repo, 'checkout', '-qb', 'side');
+  write(repo, 'unstaged.txt', 'side\n');
+  git(repo, 'commit', '-qam', 'side');
+  git(repo, 'checkout', '-q', 'main');
+  write(repo, 'unstaged.txt', 'main\n');
+  git(repo, 'commit', '-qam', 'main');
+  assert.throws(() => git(repo, 'merge', 'side'));
+  const path = await session();
+  const head = git(repo, 'rev-parse', 'HEAD');
+  const before = git(repo, 'ls-files', '--stage');
+  write(repo, 'chosen.txt', 'changed\n');
+  const attempt = () => call('POST', path + '/git/commits', { paths: ['chosen.txt'], message: 'named only' });
+  refusal(await attempt(), 409, 'git_operation_in_progress');
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), head);
+  assert.equal(git(repo, 'ls-files', '--stage'), before);
+  assert.ok(existsSync(join(repo, '.git', 'MERGE_HEAD')));
+  git(repo, 'merge', '--abort');
+  for (const marker of ['CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer', 'BISECT_START']) {
+    write(join(repo, '.git'), marker, head + '\n');
+    refusal(await attempt(), 409, 'git_operation_in_progress');
+    assert.equal(git(repo, 'rev-parse', 'HEAD'), head);
+    rmSync(join(repo, '.git', marker));
+  }
+});
+
+test('Git push preserves the shallow boundary when publishing to an empty bare receiver', async (t) => {
+  const { root, repo, remote, ok, session } = await setup(t, { bare: true });
+  git(repo, 'commit', '--allow-empty', '-qm', 'tip');
+  const shallow = join(root, 'shallow');
+  git(root, 'clone', '-q', '--depth=1', `file://${repo}`, shallow);
+  git(shallow, 'remote', 'set-url', 'origin', remote);
+  git(remote, 'config', 'receive.shallowUpdate', 'true');
+  assert.equal(git(shallow, 'rev-parse', '--is-shallow-repository'), 'true');
+  const { sha } = await ok('POST', (await session(shallow)) + '/git/push', {});
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/main'), sha);
+  assert.equal(git(remote, 'rev-parse', '--is-shallow-repository'), 'true');
+});
+
+test('Git commit refuses a preexisting index lock before publishing and leaves the lock alone', async (t) => {
+  const { repo, call, session } = await setup(t);
+  const indexLock = join(repo, '.git', 'index.lock');
+  const before = git(repo, 'rev-parse', 'HEAD');
+  writeFileSync(indexLock, 'held');
+  write(repo, 'chosen.txt', 'new');
+  refusal(await call('POST', (await session()) + '/git/commits', { paths: ['chosen.txt'], message: 'locked' }),
+    409, 'commit_failed');
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), before);
+  assert.equal(readFileSync(indexLock, 'utf8'), 'held');
+});
+
+test('Git commit records a completed ref update when replacing the index fails', async (t) => {
+  const { root, repo, ok, session } = await setup(t);
+  const indexLock = join(repo, '.git', 'index.lock');
+  installGitWrapper(root, (gitBin) => `#!${process.execPath}
+const args = process.argv.slice(2);
+const child = require('node:child_process').spawnSync(${JSON.stringify(gitBin)}, args, { stdio: 'inherit' });
+if (child.status === 0 && (args.includes('update-ref') || args.includes('commit'))) {
+  const fs = require('node:fs');
+  fs.rmSync(${JSON.stringify(indexLock)}, { force: true });
+  fs.mkdirSync(${JSON.stringify(indexLock)});
+}
+process.exit(child.status ?? 1);
+`);
+  const path = await session();
+  write(repo, 'chosen.txt', 'new');
+  const result = await ok('POST', path + '/git/commits', { paths: ['chosen.txt'], message: 'write before index failure' });
+  assert.equal(result.sha, git(repo, 'rev-parse', 'HEAD'));
+  assert.equal(result.index_updated, false);
+  assert.match(result.message, /commit was created/);
+  const { events } = await ok('GET', path + '/events');
+  assert.deepEqual(events.find((event) => event.type === 'git.committed').data, result);
+});
+
+test('Git push and confirmation ignore a host include that matches only the scratch Git directory', async (t) => {
+  const { root, home, repo, remote, ok, session } = await setup(t, { bare: true });
+  const other = join(root, 'other.git');
+  git(root, 'init', '-q', '--bare', '-b', 'main', other);
+  const xdg = join(home, 'git');
+  mkdirSync(xdg);
+  write(xdg, 'config', `[includeIf "gitdir:${realpathSync(home)}/git-actions/remote-*"]\n\tpath = rewrite\n`);
+  write(xdg, 'rewrite', `[url "${other}"]\n\tinsteadOf = ${remote}\n\tpushInsteadOf = ${remote}\n`);
+  const { sha } = await ok('POST', (await session()) + '/git/push', {});
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/main'), sha);
+  assert.equal(headOrNull(other, 'refs/heads/main'), null);
+});
+
+test('Local Git push can run a receiving hook while skipping the sending hook', async (t) => {
+  const { root, repo, remote, ok, session } = await setup(t, { bare: true });
+  const sending = join(root, 'sending'), receiving = join(root, 'receiving');
+  for (const [dir, name, marker] of [[join(repo, '.git'), 'pre-push', sending], [remote, 'pre-receive', receiving]]) {
+    writeFileSync(join(dir, 'hooks', name), `#!${process.execPath}
+require('node:fs').writeFileSync(${JSON.stringify(marker)}, '');
+`, { mode: 0o755 });
+  }
+  await ok('POST', (await session()) + '/git/push', {});
+  assert.equal(existsSync(sending), false);
+  assert.equal(existsSync(receiving), true);
+});
+
+test('Git commit refuses a selected path replaced at the staging boundary', async (t) => {
+  const { root, repo, call, session } = await setup(t);
+  const path = await session();
+  const before = git(repo, 'rev-parse', 'HEAD');
+  for (const replacement of ['directory', 'file']) {
+    write(repo, 'chosen.txt', 'checked\n');
+    const chosen = join(repo, 'chosen.txt');
+    installGitWrapper(root, (gitBin) => `#!${process.execPath}
+const args = process.argv.slice(2);
+if (args.includes('add') && args.includes('chosen.txt')) {
+  const fs = require('node:fs');
+  const chosen = ${JSON.stringify(chosen)};
+  fs.unlinkSync(chosen);
+  if (${JSON.stringify(replacement)} === 'directory') {
+    fs.mkdirSync(chosen);
+    fs.writeFileSync(chosen + '/unselected', 'wrong');
+  } else fs.writeFileSync(chosen, 'replacement');
+}
+const child = require('node:child_process').spawnSync(${JSON.stringify(gitBin)}, args, { stdio: 'inherit' });
+process.exit(child.status ?? 1);
+`);
+    refusal(await call('POST', path + '/git/commits', { paths: ['chosen.txt'], message: 'selection' }),
+      409, 'git_checkout_changed');
+    assert.equal(git(repo, 'rev-parse', 'HEAD'), before);
+    assert.equal(git(repo, 'diff', '--cached', '--name-only'), '');
+    rmSync(chosen, { recursive: true });
+  }
+});
+
+test('Git push from a nested session resolves a relative remote like native Git', async (t) => {
+  const { repo, remote, ok, session } = await setup(t, { bare: true });
+  const child = join(repo, 'child');
+  mkdirSync(child);
+  git(repo, 'remote', 'set-url', 'origin', '../remote.git');
+  git(child, 'push', '-q', 'origin', 'main:refs/heads/native');
+  const { sha } = await ok('POST', (await session(child)) + '/git/push', {});
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/main'), sha);
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/native'), sha);
+});
+
+test('Git push records the verified publication when updating the tracking ref fails', async (t) => {
+  const { repo, remote, ok, session } = await setup(t, { bare: true });
+  const tracking = join(repo, '.git', 'refs', 'remotes', 'origin');
+  mkdirSync(tracking, { recursive: true });
+  write(tracking, 'main.lock', 'held');
+  const path = await session();
+  const result = await ok('POST', path + '/git/push', {});
+  assert.equal(result.sha, git(remote, 'rev-parse', 'refs/heads/main'));
+  assert.equal(result.tracking_updated, false);
+  assert.match(result.message, /remote confirmed the push/);
+  assert.equal(readFileSync(join(tracking, 'main.lock'), 'utf8'), 'held');
+  const { events } = await ok('GET', path + '/events');
+  assert.deepEqual(events.find((event) => event.type === 'git.pushed').data, result);
+});
+
+test('A completed Git commit keeps its recovery receipt when the event append fails', async (t) => {
+  const { home, repo, host, ok, session } = await setup(t);
+  const path = await session();
+  const id = path.split('/').at(-1);
+  const append = host.hub.store.append.bind(host.hub.store);
+  host.hub.store.append = (sessionId, event) => {
+    if (event.type === 'git.committed') throw new Error('fixture: log append unavailable');
+    append(sessionId, event);
+  };
+  write(repo, 'chosen.txt', 'new');
+  const answer = await ok('POST', path + '/git/commits', { paths: ['chosen.txt'], message: 'recover complete commit' });
+  assert.equal(answer.sha, git(repo, 'rev-parse', 'HEAD'));
+  const intent = join(home, 'sessions', id, 'git-action.json');
+  assert.ok(existsSync(intent), 'the completed receipt survives the failed append');
+  assert.deepEqual(JSON.parse(readFileSync(intent, 'utf8')).outcome, answer);
+  host.server.closeAllConnections();
+  await new Promise((resolve) => host.server.close(resolve));
+  const reopened = createHost({ home });
+  t.after(() => reopened.hub.shutdown());
+  const log = reopened.hub.store.readEvents(id, 0, 1000);
+  assert.deepEqual(log.filter((event) => event.type === 'git.committed').map((event) => event.data), [answer]);
+  assert.equal(existsSync(intent), false);
 });

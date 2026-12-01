@@ -144,11 +144,13 @@ Required scope: `read`.
 
 ### sessions.events
 
-`GET /v1/sessions/{id}/events` The session log. JSON by default; with "Accept: text/event-stream" it replays from "after" and then stays open with live events.
+`GET /v1/sessions/{id}/events` Read the session log after the event cursor. Delegated sessions also have a separate cursor for local Git outcome warnings. Request text/event-stream to replay and follow live events.
 Required scope: `read`.
 - `id` (string, required, in the path): The session id.
 - `after` (integer, optional, default 0): Return events after this sequence number.
-- `limit` (integer, optional, default 1000): How many to return (JSON only).
+- `limit` (integer, optional, default 1000): How many session events to return (JSON only).
+- `after_outcome` (integer, optional): Delegated Git warnings after this cursor. For JSON, continue from next_after_outcome.
+- `outcome_limit` (integer, optional): How many delegated Git warnings to return in the outcomes list (JSON only, default 100).
 
 ### sessions.changes
 
@@ -166,7 +168,7 @@ Required scope: `read`.
 
 ### git.commit
 
-`POST /v1/sessions/{id}/git/commits` Commit named files in the session folder with staged versions taking precedence, without running repository hooks or filters.
+`POST /v1/sessions/{id}/git/commits` Commit named files in the session folder, preferring staged versions. Refuse while a Git operation such as a merge or rebase is in progress.
 Required scope: `git`.
 - `id` (string, required, in the path): The session id.
 - `message` (string, required): Commit message, 1 to 5000 characters.
@@ -174,7 +176,7 @@ Required scope: `git`.
 
 ### git.push
 
-`POST /v1/sessions/{id}/git/push` Push one fixed local ref to one unrewritten URL of a configured Git remote without repository hooks, a repository Git proxy, or repository HTTP proxy and extra-header settings.
+`POST /v1/sessions/{id}/git/push` Push one branch ref to one configured destination with sending hooks disabled. Local receivers can run their own hooks.
 Required scope: `git`.
 - `id` (string, required, in the path): The session id.
 - `remote` (string, optional): Configured remote name. Defaults to the upstream remote or origin.
@@ -182,7 +184,7 @@ Required scope: `git`.
 
 ### git.pr
 
-`POST /v1/sessions/{id}/git/pulls` Use the signed-in GitHub CLI to open a pull request after the configured remote confirms the local commit as the published branch head.
+`POST /v1/sessions/{id}/git/pulls` Open a pull request with GitHub CLI for the verified GitHub host and repository after checking the exact published branch ref.
 Required scope: `git`.
 - `id` (string, required, in the path): The session id.
 - `title` (string, required): Pull request title.

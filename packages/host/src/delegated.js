@@ -1,7 +1,7 @@
 // A local session ID names a persisted pointer. The peer owns the actual session and log.
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
-import { ApiError, newId, now } from './util.js';
+import { ApiError, newId, now, sseEvent } from './util.js';
 import { PeerReply, badReply, forbidden } from './peers.js';
 
 const permissionId = (id, remoteId) => {
@@ -21,12 +21,17 @@ function json(reply) {
   try { return JSON.parse(reply.body); } catch { throw badReply(); }
 }
 
-async function* events(body, pointer, preface = []) {
-  for (const ev of preface) yield 'data: ' + JSON.stringify({ ...ev, ephemeral: true }) + '\n';
+async function* events(body, pointer, outcomes) {
+  yield* outcomes();
   const input = Readable.fromWeb(body);
   const lines = createInterface({ input, crlfDelay: Infinity });
   try {
     for await (const line of lines) {
+      if (!line) {
+        yield '\n';
+        yield* outcomes();
+        continue;
+      }
       const field = /^data:\s?(.*)$/.exec(line);
       if (!field) {
         yield line + '\n';
@@ -101,7 +106,15 @@ export class DelegatedSessions {
   }
 
   localOutcomes(id) {
-    return this.hub.store.readEvents(id, 0, 1000).filter((item) => item.type === 'git.outcome_unknown');
+    const seen = new Set();
+    return this.hub.store.readEvents(id, 0, Infinity)
+      .filter((ev) => {
+        const action = ev.data?.action;
+        if (ev.type !== 'git.outcome_unknown' || !action || seen.has(action)) return false;
+        seen.add(action);
+        return true;
+      })
+      .map((ev, i) => ({ ...ev, outcome_seq: i + 1 }));
   }
 
   settleGitActions(pointer) {
@@ -130,14 +143,23 @@ export class DelegatedSessions {
         'Retry sessions.create with the same peer and request_id to reconcile it.');
     }
     const peer = this.peers.must(pointer.peer, pointer._peer_id);
-    const reply = await this.peers.call(peer, op, { ...input, id: pointer.remote_id },
+    const { after_outcome: afterOutcome = 0, outcome_limit: outcomeLimit = 100, ...forward } = input;
+    const reply = await this.peers.call(peer, op, { ...forward, id: pointer.remote_id },
       { ...context, delegatedSession: pointer.id }, { stream });
     if (reply.status !== 200) return reply;
-    if (op === 'git.status' || (op === 'sessions.events' && !input.after)) this.settleGitActions(pointer);
-    const outcomes = op === 'sessions.events' && !input.after ? this.localOutcomes(pointer.id) : [];
+    if (op === 'git.status' || op === 'sessions.events') this.settleGitActions(pointer);
     if (stream) {
       if (!reply.contentType.startsWith('text/event-stream')) throw badReply();
-      return new PeerReply(reply.status, Readable.from(events(reply.body, pointer, outcomes)), reply.contentType);
+      let after = afterOutcome;
+      const delegated = this;
+      function* outcomeFrames() {
+        delegated.settleGitActions(pointer);
+        for (const ev of delegated.localOutcomes(pointer.id).slice(after)) {
+          after = ev.outcome_seq;
+          yield sseEvent({ ...ev, ephemeral: true });
+        }
+      }
+      return new PeerReply(reply.status, Readable.from(events(reply.body, pointer, outcomeFrames)), reply.contentType);
     }
     const answer = json(reply);
     if (op === 'sessions.get' || op === 'sessions.close') return this.save(pointer, answer);
@@ -146,7 +168,9 @@ export class DelegatedSessions {
       pending_permissions: answer.pending_permissions.map((p) => permission(pointer, p)),
     };
     if (op === 'sessions.events') {
-      return { ...answer, events: [...answer.events.map((ev) => event(pointer, ev)), ...outcomes] };
+      const outcomes = this.localOutcomes(pointer.id).slice(afterOutcome, afterOutcome + outcomeLimit);
+      return { ...answer, events: answer.events.map((ev) => event(pointer, ev)), outcomes,
+        next_after_outcome: outcomes.at(-1)?.outcome_seq ?? afterOutcome };
     }
     if (op === 'sessions.spawn') {
       if (typeof answer?.id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(answer.id)) throw badReply();

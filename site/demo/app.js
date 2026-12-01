@@ -266,7 +266,8 @@ class Timeline {
   constructor(id, root, onBusy, onReview) {
     this.id = id; this.root = root; this.onBusy = onBusy; this.after = 0; this.tools = new Map(); this.live = null;
     this.onReview = onReview; this.checkpoints = new Map();
-    this.stop = follow(() => `/v1/sessions/${id}/events?after=${this.after}`, (ev) => this.apply(ev));
+    this.afterOutcome = 0; this.outcomes = new Set();
+    this.stop = follow(() => `/v1/sessions/${id}/events?after=${this.after}&after_outcome=${this.afterOutcome}`, (ev) => this.apply(ev));
   }
   add(el) {
     const box = this.root.parentElement; const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
@@ -290,8 +291,13 @@ class Timeline {
   }
   apply(ev) {
     if (ev.type === '_ready') return;
-    if (!ev.ephemeral) { if (ev.seq <= this.after) return; this.after = ev.seq; }
+    if (ev.outcome_seq) this.afterOutcome = Math.max(this.afterOutcome, ev.outcome_seq);
+    else if (!ev.ephemeral) { if (ev.seq <= this.after) return; this.after = ev.seq; }
     const d = ev.data || {};
+    if (ev.type === 'git.outcome_unknown' && d.action) {
+      if (this.outcomes.has(d.action)) return;
+      this.outcomes.add(d.action);
+    }
     switch (ev.type) {
       case 'turn.started': this.add(h('div', { class: 'msg user' }, d.text)); this.onBusy(true, false, ev.seq); break;
       case 'message.delta':
@@ -444,8 +450,8 @@ function gitPanel(path, initial, refreshChanges, showBranchReview) {
         ? status.unstaged.includes(path) ? 'staged version; worktree also changed' : 'staged'
         : 'worktree' })));
       try {
-        const { events } = await api('GET', path.replace(/\/git$/, '/events'));
-        const unknown = [...events].reverse().find((event) => event.type === 'git.outcome_unknown');
+        const { events, outcomes } = await api('GET', path.replace(/\/git$/, '/events'));
+        const unknown = outcomes?.at(-1) ?? [...events].reverse().find((event) => event.type === 'git.outcome_unknown');
         if (unknown?.data?.message) context.textContent = [unknown.data.message, unknown.data.fix, context.textContent].filter(Boolean).join(' · ');
       } catch { /* The branch line stays available when the log cannot be read. */ }
     } catch (error) {
@@ -469,17 +475,19 @@ function gitPanel(path, initial, refreshChanges, showBranchReview) {
     event.preventDefault();
     const paths = files.filter((file) => file.checked).map((file) => file.value);
     if (!paths.length) return;
-    return act(commitResult, '/commits', { message: message.value, paths }, ({ sha }) => {
+    return act(commitResult, '/commits', { message: message.value, paths }, ({ sha, message: warning, fix }) => {
       message.value = '';
       files.forEach((file) => { file.checked = false; });
       refreshChanges().catch(() => {});
       loadStatus();
-      return [h('p', null, `Committed ${sha.slice(0, 12)}.`)];
+      return [h('p', null, `Committed ${sha.slice(0, 12)}.`),
+        ...(warning ? [h('p', { class: 'note warn' }, [warning, fix].filter(Boolean).join(' '))] : [])];
     });
   } }, h('h2', null, 'Commit'), selection, h('label', null, 'Commit message', message), commit, commitResult);
-  push.addEventListener('click', () => act(pushResult, '/push', {}, ({ branch, remote, sha }) => {
+  push.addEventListener('click', () => act(pushResult, '/push', {}, ({ branch, remote, sha, message: warning, fix }) => {
     loadStatus();
-    return [h('p', null, `Pushed ${branch} to ${remote} at ${sha.slice(0, 12)}.`)];
+    return [h('p', null, `Pushed ${branch} to ${remote} at ${sha.slice(0, 12)}.`),
+      ...(warning ? [h('p', { class: 'note warn' }, [warning, fix].filter(Boolean).join(' '))] : [])];
   }));
   const pullForm = h('form', { class: 'form', onsubmit: (event) => {
     event.preventDefault();

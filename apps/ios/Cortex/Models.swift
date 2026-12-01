@@ -220,7 +220,12 @@ struct HostEvent: Codable {
     let type: String
     let ephemeral: Bool?
     let data: JSONValue?
-    enum CodingKeys: String, CodingKey { case seq, type, ephemeral, data; case sessionId = "session_id" }
+    let outcomeSeq: Int?
+    enum CodingKeys: String, CodingKey {
+        case seq, type, ephemeral, data
+        case sessionId = "session_id"
+        case outcomeSeq = "outcome_seq"
+    }
 }
 
 struct Race: Codable, Identifiable {

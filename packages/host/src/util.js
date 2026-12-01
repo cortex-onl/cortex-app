@@ -5,6 +5,11 @@ import { join, delimiter } from 'node:path';
 import { homedir } from 'node:os';
 
 export const VERSION = '0.0.1';
+export function sseEvent(ev) {
+  const id = ev.ephemeral || ev.outcome_seq ? '' : `id: ${ev.seq}\n`;
+  return `${id}event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`;
+}
+
 export const now = () => new Date().toISOString();
 export const newId = (prefix) => `${prefix}_${randomBytes(6).toString('hex')}`;
 

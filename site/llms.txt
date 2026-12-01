@@ -52,7 +52,7 @@ After a race, the browser can select bounded worktree changes and the host can b
 
 Applying that branch requires approval and can stop on checkout conflicts.
 
-The clients can commit named files, push one fixed branch ref, and open a pull request after the published head matches.
+The clients can commit named files, push one branch ref, and open a pull request for the verified GitHub repository after checking the exact published branch ref.
 
 The browser and iPhone can open a terminal on the host. The browser draws a VT100 subset.
 

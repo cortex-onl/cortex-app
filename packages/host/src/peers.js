@@ -146,6 +146,20 @@ async function readLimited(body) {
   }
 }
 
+function completeGitReply(name, status, type, body) {
+  if (type !== 'application/json') return false;
+  let answer;
+  try { answer = JSON.parse(body.toString('utf8')); } catch { return false; }
+  if (status >= 400 && status < 500) {
+    return typeof answer?.error?.code === 'string' && typeof answer.error.message === 'string' &&
+      answer.error.code !== 'peer_outcome_unknown';
+  }
+  if (status !== 200 || typeof answer?.sha !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(answer.sha)) return false;
+  if (name === 'git.commit') return answer.branch === null || typeof answer.branch === 'string';
+  return typeof answer.branch === 'string' && typeof answer.remote === 'string' &&
+    (name === 'git.push' || typeof answer.url === 'string');
+}
+
 function leasedStream(body, release) {
   const reader = body.getReader();
   let released = false;
@@ -418,7 +432,10 @@ export class Peers {
       }
       const type = result.headers.get('content-type')?.split(';')[0].trim();
       const reply = await readLimited(result.body);
-      if (action) this.saveActions(this.actions.filter(({ id }) => id !== action.id));
+      if (action) {
+        if (!completeGitReply(name, result.status, type, reply)) throw badReply();
+        this.saveActions(this.actions.filter(({ id }) => id !== action.id));
+      }
       if (planReceiptOnly && result.ok) {
         let data = null;
         try { if (type === 'application/json') data = JSON.parse(reply.toString('utf8')); } catch { /* checked below */ }

@@ -37,6 +37,24 @@ final class CortexTests: XCTestCase {
         XCTAssertEqual(out, [.init(event: "turn.started", data: "{\"a\":1}"), .init(event: "message", data: "one\ntwo")])
     }
 
+    @MainActor
+    func testDelegatedGitWarningAndPeerReplayUseSeparateFramesAndCursors() throws {
+        let warning = #"{"session_id":"s","seq":1,"type":"git.outcome_unknown","ephemeral":true,"outcome_seq":1,"data":{"action":"action_123","message":"Inspect the remote."}}"#
+        let normal = #"{"session_id":"s","seq":2,"type":"turn.started","data":{"text":"peer event"}}"#
+        var parser = SSEParser()
+        let frames = ["event: git.outcome_unknown", "data: \(warning)", "",
+                      "id: 2", "event: turn.started", "data: \(normal)", "", ": ready", ""]
+            .compactMap { parser.feed(line: $0) }
+        XCTAssertEqual(frames.map(\.event), ["git.outcome_unknown", "turn.started"])
+        let timeline = TimelineModel()
+        for frame in frames + Array(frames.prefix(1)) {
+            timeline.apply(try event(frame.data))
+        }
+        XCTAssertEqual(timeline.after, 2)
+        XCTAssertEqual(timeline.afterOutcome, 1)
+        XCTAssertEqual(timeline.items.map(\.entry), [.warning("Inspect the remote."), .user("peer event")])
+    }
+
     private func event(_ json: String) throws -> HostEvent {
         try JSONDecoder().decode(HostEvent.self, from: Data(json.utf8))
     }

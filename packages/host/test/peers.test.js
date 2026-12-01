@@ -19,6 +19,7 @@ import { createHost } from '../src/server.js';
 process.env.CORTEX_HOST_MOCK = '1';
 
 const cleanup = new WeakMap();
+const commitReceipt = { sha: 'a'.repeat(40), branch: 'main' };
 function workspace(t) {
   const root = mkdtempSync(join(tmpdir(), 'cortex-peers-'));
   const servers = [];
@@ -393,7 +394,7 @@ test('a delegated Git write uses its operation deadline instead of the discovery
   writeFileSync(join(bin, 'git'), `#!${process.execPath}
 const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
-if (args.includes('commit')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3500);
+if (args.includes('commit') || args.includes('commit-tree')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3500);
 const result = spawnSync(${JSON.stringify(realGit)}, args, { stdio: 'inherit' });
 process.exit(result.status ?? 1);
 `, { mode: 0o755 });
@@ -849,7 +850,7 @@ test('a dropped delegated Git write remains in the session log after the next st
     usage: { input_tokens: 0, output_tokens: 0, cost_usd: 0 }, last_prompt: null, last_message: null,
     last_turn: null, last_error: null,
   });
-  let hang;
+  let hang, lastQuery;
   const peer = await listen(t, createServer((req, res) => {
     if (req.url === '/openapi.json') return res.end(JSON.stringify({ paths: {
       '/v1/sessions': { post: { operationId: 'sessions.create', 'x-cortex-scope': 'control' } },
@@ -867,10 +868,13 @@ test('a dropped delegated Git write remains in the session log after the next st
       }));
     }
     if (req.url?.startsWith(`/v1/sessions/${remoteId}/events`)) {
-      return res.end(JSON.stringify({
-        events: [{ session_id: remoteId, seq: 1, ts: new Date().toISOString(), type: 'session.created', data: {} }],
-        next_after: 1,
-      }));
+      lastQuery = new URL(req.url, 'http://127.0.0.1').searchParams;
+      const event = { session_id: remoteId, seq: 2, ts: new Date().toISOString(), type: 'turn.started', data: { text: 'peer event' } };
+      if (req.headers.accept === 'text/event-stream') {
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        return res.end(`id: 2\nevent: turn.started\ndata: ${JSON.stringify(event)}\n\n: ready\n\n`);
+      }
+      return res.end(JSON.stringify({ events: [event], next_after: 2 }));
     }
     res.writeHead(404).end();
   }));
@@ -897,14 +901,69 @@ test('a dropped delegated Git write remains in the session log after the next st
   assert.equal(status.branch, 'main');
   const left = JSON.parse(readFileSync(join(a.home, 'peer-actions.json'), 'utf8'));
   assert.equal(left.some((action) => action.session === session.id), false);
-  const { events } = await a.ok('GET', `/v1/sessions/${session.id}/events`);
-  const unknown = events.filter((event) => event.type === 'git.outcome_unknown');
-  assert.equal(unknown.length, 1);
-  assert.equal(unknown[0].data.operation, 'git.push');
-  assert.match(unknown[0].data.message, /outcome was known/);
-  assert.match(unknown[0].data.fix, /Inspect the branch/);
-  const again = await a.ok('GET', `/v1/sessions/${session.id}/events`);
-  assert.equal(again.events.filter((event) => event.type === 'git.outcome_unknown').length, 1);
+  const eventsPath = `/v1/sessions/${session.id}/events`;
+  await t.test('delegated Git warnings paginate durably after a positive peer cursor', async () => {
+    const second = { ...actions[0], id: 'action_000000000001' };
+    const third = { ...actions[0], id: 'action_000000000002' };
+    a.hub.store.append(session.id, { session_id: session.id, seq: 1, type: 'git.outcome_unknown', data: { action: second.id } });
+    a.hub.store.append(session.id, { session_id: session.id, seq: 1, type: 'git.outcome_unknown', data: { action: second.id } });
+    a.hub.store.append(session.id, { session_id: session.id, seq: 1, type: 'git.outcome_unknown', data: { action: third.id } });
+    const page = await a.ok('GET', eventsPath + '?after=1&limit=1&outcome_limit=1');
+    assert.equal(page.events.length, 1);
+    assert.equal(page.events[0].type, 'turn.started');
+    assert.equal(page.next_after, 2);
+    assert.equal(page.outcomes?.length, 1, 'a positive peer cursor must still see the warning');
+    assert.equal(page.outcomes[0].outcome_seq, 1);
+    assert.equal(page.outcomes[0].data.operation, 'git.push');
+    assert.equal(page.outcomes[0].data.action, actions[0].id);
+    assert.match(page.outcomes[0].data.message, /outcome was known/);
+    assert.match(page.outcomes[0].data.fix, /Inspect the branch/);
+    assert.equal(lastQuery.get('after'), '1');
+    assert.equal(lastQuery.has('after_outcome'), false);
+    assert.equal(lastQuery.has('outcome_limit'), false);
+    const again = await a.ok('GET', eventsPath + '?after=2&outcome_limit=5&after_outcome=' + page.next_after_outcome);
+    assert.deepEqual(again.outcomes.map((event) => [event.outcome_seq, event.data.action]), [[2, second.id], [3, third.id]]);
+    assert.equal(again.next_after_outcome, 3);
+    const exhausted = await a.ok('GET', eventsPath + '?after=2&after_outcome=3');
+    assert.deepEqual(exhausted.outcomes, []);
+    assert.equal(exhausted.next_after_outcome, 3);
+  });
+  await t.test('delegated Git warnings and peer replay decode as separate browser SSE frames', async () => {
+    const headers = { accept: 'text/event-stream' };
+    const wrappedFetch = (url, { signal }) => fetch(a.base + url, {
+      signal, headers: { ...headers, authorization: `Bearer ${a.token}` },
+    });
+    const source = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+    const window = {};
+    runInNewContext(source.replace(/open\(\);\s*$/, 'window.replay = { sse, Timeline };'), {
+      window, location: { hash: '' }, addEventListener() {}, matchMedia: () => ({ matches: false }),
+      document: { documentElement: { dataset: {} }, getElementById() {}, createElement: () => ({ append() {}, setAttribute() {} }), createTextNode() {} },
+      fetch: wrappedFetch, TextDecoder, setTimeout, clearTimeout, AbortController,
+    });
+    const read = async (query) => {
+      const out = [];
+      for await (const event of window.replay.sse(eventsPath + query, AbortSignal.timeout(5000))) out.push(event);
+      return out;
+    };
+    const initial = await read('');
+    const warning = initial.find((event) => event.type === 'git.outcome_unknown');
+    const normal = initial.find((event) => event.type === 'turn.started');
+    assert.equal(warning?.data.action, actions[0].id);
+    assert.equal(normal?.data.text, 'peer event');
+    const next = await read('?after=1&after_outcome=1');
+    assert.ok(next.some((event) => event.type === 'turn.started'));
+    assert.equal(next.some((event) => event.data?.action === warning.data.action), false);
+
+    const browser = Object.create(window.replay.Timeline.prototype);
+    let rendered = 0;
+    Object.assign(browser, { after: 1, afterOutcome: 0, outcomes: new Set(), add: () => rendered++, onBusy() {} });
+    browser.apply(warning);
+    browser.apply(normal);
+    browser.apply(warning);
+    assert.equal(rendered, 2);
+    assert.equal(browser.after, 2);
+    assert.equal(browser.afterOutcome, 1);
+  });
 });
 
 test('forwarded Git writes keep prior journal entries across a host restart', async (t) => {
@@ -921,10 +980,10 @@ test('forwarded Git writes keep prior journal entries across a host restart', as
       '/v1/sessions/{id}/git/commits': { post: { operationId: 'git.commit', 'x-cortex-scope': 'git' } },
     } }));
     res.setHeader('content-type', 'application/json');
-    res.end('{"sha":"fixture"}');
+    res.end(JSON.stringify(commitReceipt));
   }));
   await a.ok('PUT', '/v1/peers/b', { url: peer, token: 'x'.repeat(43) });
-  assert.deepEqual(await a.ok('POST', '/v1/peers/b/call', { op: 'git.commit', input: { id: 'ses_fixture' } }), { sha: 'fixture' });
+  assert.deepEqual(await a.ok('POST', '/v1/peers/b/call', { op: 'git.commit', input: { id: 'ses_fixture' } }), commitReceipt);
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), [prior]);
   assert.equal(statSync(file).mode & 0o777, 0o600);
 });
@@ -958,13 +1017,15 @@ test('partial or oversized peer Git replies retain the journal until a complete 
   const a = await start(t, join(root, 'a'));
   const file = join(a.home, 'peer-actions.json');
   const partial = Promise.withResolvers();
-  let oversize = false;
+  let mode = 'partial';
   const peer = await listen(t, createServer((req, res) => {
     if (req.url === '/openapi.json') return res.writeHead(202).end(JSON.stringify({ paths: {
       '/v1/sessions/{id}/git/commits': { post: { operationId: 'git.commit', 'x-cortex-scope': 'git' } },
     } }));
     res.writeHead(200, { 'content-type': 'application/json' });
-    if (oversize) return res.end('x'.repeat(2_100_000));
+    if (mode === 'oversize') return res.end('x'.repeat(2_100_000));
+    if (mode === 'invalid') return res.end('{"sha":');
+    if (mode === 'success') return res.end(JSON.stringify(commitReceipt));
     res.write('{"sha":"');
     partial.resolve(res);
   }));
@@ -991,9 +1052,17 @@ test('partial or oversized peer Git replies retain the journal until a complete 
   assert.ok(saved, 'the uncertain action is still in the journal');
   assert.equal(error.code, 'peer_outcome_unknown');
   assert.ok(error.fix.includes(saved.id));
-  oversize = true;
+  mode = 'oversize';
   await refusal(await commit(), 502, 'peer_bad_response');
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).length, 2);
+  await t.test('an invalid complete body cannot clear the write journal', async () => {
+    mode = 'invalid';
+    await refusal(await commit(), 502, 'peer_bad_response');
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).length, 3);
+    mode = 'success';
+    assert.equal((await commit()).status, 200);
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).length, 3);
+  });
 });
 
 test('slow forwarded session writes can finish after three seconds and report interrupted outcomes', async (t) => {

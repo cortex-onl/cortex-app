@@ -15,7 +15,7 @@ import { createPush } from './push.js';
 import { buildAdapters, detectAgents } from './agents/index.js';
 import { OPS, bindOps, isPairingClaim } from './ops.js';
 import { hostGuide, hostOpenapi, readWebAsset } from './assets.js';
-import { ApiError, validate } from './util.js';
+import { ApiError, sseEvent, validate } from './util.js';
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.json': 'application/json' };
 const SECURITY = {
@@ -148,9 +148,7 @@ function buildHost({ home, port, listen, allowHosts }, release) {
   function stream(res, sessionId, after, deviceId) {
     streamHeaders(res);
     const write = (text) => { if (!res.destroyed && !res.writableEnded) res.write(text); };
-    const send = (ev) => {
-      write(`${ev.ephemeral ? '' : `id: ${ev.seq}\n`}event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`);
-    };
+    const send = (ev) => write(sseEvent(ev));
     if (sessionId) {
       for (const ev of hub.replay(sessionId, after, 1e9)) send(ev);
       const partial = hub.partial(sessionId);
