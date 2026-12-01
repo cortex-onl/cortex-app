@@ -6,7 +6,7 @@ import { directoryIdentity } from '../checkpoint-workspace.js';
 import { requireSessionWorkspace } from '../session-workspace.js';
 import { APPROVAL_INPUT_LIMIT, clip, onLines, VERSION } from '../util.js';
 
-// This app-server protocol has no approval for an MCP tool call. Ask and edits turn those servers off.
+// This app-server protocol has no approval for an MCP tool call. Ask and edits ask Codex to start with no MCP servers.
 const SUPERVISED_CONFIG = { web_search: 'disabled', mcp_servers: {} };
 
 export const MODES = {

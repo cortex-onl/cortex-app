@@ -726,9 +726,12 @@ test('Codex public mode and decision descriptions reach the host guide, OpenAPI 
   assert.match(mode, /Cortex rechecks the paths when you allow/);
   assert.match(mode, /A process that can already write there could still change the paths after that check/);
   assert.match(mode, /Local Codex settings and configured arguments can override it/);
-  assert.match(mode, /web search to disabled on app-server thread start/);
+  assert.match(mode, /asks Codex to turn web search off and to start no MCP servers/);
+  assert.match(mode, /stops the turn when it sees a web search or MCP tool item/);
+  assert.match(mode, /records a warning/);
+  assert.doesNotMatch(mode, /sets Codex web search to disabled/);
+  assert.doesNotMatch(mode, /MCP servers turned off/);
   assert.match(mode, /no approval for an MCP tool call/);
-  assert.match(mode, /stops the turn and records a warning/);
   assert.match(mode, /Full keeps Codex's web search and MCP server defaults/);
   assert.match(mode, /device and inode captured at thread start/);
   assert.match(mode, /hard link or symbolic link/);
@@ -997,5 +1000,8 @@ test('the iPhone mode help says what the browser says about each mode', () => {
     assert.ok(phone && browser, `${mode} help is present on both clients`);
     assert.equal(phone, browser, `${mode} help`);
   }
-  assert.match(new RegExp('\\("ask", "[^"]+", "([^"]*)"\\)').exec(swift)[1], /one-time approval and rechecks their paths on Allow/);
+  const ask = new RegExp('\\("ask", "[^"]+", "([^"]*)"\\)').exec(swift)[1];
+  assert.match(ask, /one-time approval and rechecks their paths on Allow/);
+  assert.match(ask, /ask Codex to turn web search off and to start no MCP servers/);
+  assert.match(ask, /stops the turn when it sees a web search or MCP tool item/);
 });
