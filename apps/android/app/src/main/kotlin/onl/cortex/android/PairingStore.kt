@@ -20,8 +20,8 @@ internal class PairingStore(context: Context) {
     fun load(): Credential? {
         val encoded = preferences.getString("sealed", null) ?: return null
         val data = JSONObject(unseal(encoded))
-        val origin = PairingInvite.parseOrigin(data.getString("origin"))
-            ?: throw HostFailure("The saved pairing requires a valid HTTPS origin. Pair again over HTTPS.")
+        val raw = data.getString("origin")
+        val origin = PairingInvite.parseOrigin(raw) ?: throw HostFailure(PairingInvite.refusal(raw))
         return Credential(origin, data.getString("token"), data.objects("scopes") { getString(it) }.toSet())
     }
 

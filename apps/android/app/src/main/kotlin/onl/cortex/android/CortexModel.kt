@@ -84,7 +84,7 @@ internal class CortexModel(
         clearInvite()
         val parsed = PairingInvite.parse(link)
         if (parsed == null) {
-            actionProblem = "Open or paste a current Cortex pairing link for an HTTPS host."
+            actionProblem = PairingInvite.problem(link)
             return
         }
         runCatching { store.seal(link) }.onSuccess { sealed ->

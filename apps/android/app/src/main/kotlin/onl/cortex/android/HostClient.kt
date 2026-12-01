@@ -61,7 +61,7 @@ internal class HostClient private constructor(private val origin: URI, private v
 
     private fun call(path: String, body: JSONObject? = null): JSONObject {
         if (PairingInvite.parseOrigin(origin.toASCIIString()) == null) {
-            throw HostFailure("Android pairing and requests require HTTPS.")
+            throw HostFailure(PairingInvite.refusal(origin.toASCIIString()))
         }
         val connection = origin.resolve(path).toURL().openConnection() as HttpURLConnection
         try {

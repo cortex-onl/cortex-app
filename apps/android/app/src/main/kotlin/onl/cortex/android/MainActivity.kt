@@ -121,6 +121,7 @@ private fun CortexScreen(model: CortexModel) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(invite.origin.toASCIIString())
+                    PairingInvite.cleartextWarning(invite.origin)?.let { warning -> Text(warning) }
                     model.actionProblem?.let { Problem(it) }
                 }
             },

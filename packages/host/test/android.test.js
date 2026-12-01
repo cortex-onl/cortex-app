@@ -4,10 +4,62 @@ import { test } from 'node:test';
 
 const read = (file) => readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
 
-test('Android advertises the custom pairing scheme and disables cleartext traffic', () => {
+test('Android advertises the pairing scheme and permits cleartext only at the platform limit', () => {
   const manifest = read('apps/android/app/src/main/AndroidManifest.xml');
   assert.match(manifest, /android:scheme="cortex" android:host="pair"/);
-  assert.match(manifest, /android:usesCleartextTraffic="false"/);
+  assert.match(manifest, /android:networkSecurityConfig="@xml\/network_security_config"/);
+  assert.match(manifest, /android:usesCleartextTraffic="true"/);
+  const config = read('apps/android/app/src/main/res/xml/network_security_config.xml');
+  assert.match(config, /<base-config cleartextTrafficPermitted="true" \/>/);
+  const notes = read('apps/android/NOTES.md');
+  assert.match(notes, /network security configuration/);
+  assert.match(notes, /`PairingInvite\.parseOrigin` is the gate/);
+  const activity = android('MainActivity');
+  const dialogStart = activity.indexOf('AlertDialog(');
+  const confirm = activity.indexOf('confirmButton', dialogStart);
+  const dialog = activity.slice(dialogStart, confirm);
+  assert.ok(dialog.includes('cleartextWarning(invite.origin)'));
+  assert.match(android('PairingInvite'), /This connection is not encrypted\. It works only on the local network\./);
+  const client = android('HostClient');
+  const callAt = client.indexOf('private fun call');
+  const opened = client.indexOf('openConnection', callAt);
+  const gate = client.slice(callAt, opened);
+  assert.match(gate, /parseOrigin/);
+  assert.match(gate, /refusal/);
+  const store = android('PairingStore');
+  const loadAt = store.indexOf('fun load');
+  const load = store.slice(loadAt, store.indexOf('fun save', loadAt));
+  assert.match(load, /parseOrigin/);
+  assert.match(load, /refusal/);
+});
+
+test('Android local-address pairing names each allowed range', () => {
+  const rule = android('PairingInvite');
+  for (const name of [
+    'loopback',
+    '127/8',
+    '::1',
+    '10/8',
+    '172.16/12',
+    '192.168/16',
+    '169.254/16',
+    'fe80::/10',
+    'fc00::/7',
+    '100.64/10',
+    '.local',
+    'name without a dot',
+  ]) assert.ok(rule.includes(name), name);
+  assert.match(rule, /if \(a == 127\) return true \/\/ loopback 127\/8/);
+  assert.match(rule, /if \(a == 10\) return true \/\/ 10\/8/);
+  assert.match(rule, /if \(a == 172 && b in 16\.\.31\) return true \/\/ 172\.16\/12/);
+  assert.match(rule, /if \(a == 192 && b == 168\) return true \/\/ 192\.168\/16/);
+  assert.match(rule, /if \(a == 169 && b == 254\) return true \/\/ 169\.254\/16/);
+  assert.match(rule, /if \(a == 100 && b in 64\.\.127\) return true \/\/ 100\.64\/10/);
+  assert.match(rule, /return true \/\/ loopback ::1/);
+  assert.match(rule, /return true \/\/ fe80::\/10/);
+  assert.match(rule, /return true \/\/ fc00::\/7/);
+  assert.match(rule, /endsWith\("\.local"\)/);
+  assert.match(rule, /'\.' !in name/);
 });
 
 test('the native Android SDK fallback names the APK and instrumentation build commands', () => {
@@ -35,7 +87,13 @@ test('Android pairing directions require a scanner that opens cortex links or ma
   const readme = read('README.md').split('## Android\n')[1].split('\n## ')[0];
   assert.match(readme, /scanner that opens `cortex:\/\/` links, or paste it into Cortex/);
   assert.doesNotMatch(readme, /app links/i);
-  assert.match(readme, /native Android app requires an HTTPS host/);
+  assert.match(readme, /uses HTTPS, or HTTP on a local address with a warning that the connection is not encrypted and works only on the local network/);
+  assert.doesNotMatch(readme, /requires an HTTPS host/);
+  const behind = read('docs/SUPERIORITY.md').split('## Behind today\n')[1].split('\n## ')[0];
+  assert.match(behind, /\| 15 \| Android \|/);
+  assert.match(behind, /uses HTTPS, or HTTP on a local address with a warning that the connection is not encrypted and works only on the local network/);
+  assert.match(behind, /await Android toolchain verification/);
+  assert.doesNotMatch(read('docs/SUPERIORITY.md').split('## Behind today\n')[0], /\| 15 \| Android \|/);
 });
 
 const android = (file) => read(`apps/android/app/src/main/kotlin/onl/cortex/android/${file}.kt`);

@@ -5,8 +5,9 @@
         android:allowBackup="false"
         android:icon="@drawable/ic_cortex"
         android:label="Cortex"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
-        android:usesCleartextTraffic="false">
+        android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"
             android:exported="true"

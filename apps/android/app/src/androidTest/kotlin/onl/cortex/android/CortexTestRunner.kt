@@ -22,9 +22,12 @@ class CortexTestRunner : Instrumentation() {
     override fun onStart() {
         val cases = listOf(
             "parsesHostGeneratedPairingLinks" to ::parsesHostGeneratedPairingLinks,
+            "acceptsTheHostHttpLinkAndOtherLocalOrigins" to ::acceptsTheHostHttpLinkAndOtherLocalOrigins,
+            "refusesPublicHttpOrigins" to ::refusesPublicHttpOrigins,
             "refusesConflictingOrMalformedPairingLinks" to ::refusesConflictingOrMalformedPairingLinks,
             "refusesAHostThatIsNotAnHttpsOrigin" to ::refusesAHostThatIsNotAnHttpsOrigin,
-            "refusesCleartextClaimsAndSavedCredentialsBeforeConnecting" to ::refusesCleartextClaimsAndSavedCredentialsBeforeConnecting,
+            "localHttpOpensASocketAndPublicHttpDoesNot" to ::localHttpOpensASocketAndPublicHttpDoesNot,
+            "loadsASavedLocalHttpOriginAndRefusesAPublicOne" to ::loadsASavedLocalHttpOriginAndRefusesAPublicOne,
             "stalePairingConfirmationCannotClaimAReplacementInvite" to ::stalePairingConfirmationCannotClaimAReplacementInvite,
             "restoresOnlyAnEncryptedPendingInvite" to ::restoresOnlyAnEncryptedPendingInvite,
             "decodesStoredEventsAndApprovalResults" to ::decodesStoredEventsAndApprovalResults,
@@ -72,6 +75,48 @@ class CortexTestRunner : Instrumentation() {
         check(ipv6?.origin?.toASCIIString() == "https://[::1]:7717")
     }
 
+    private fun acceptsTheHostHttpLinkAndOtherLocalOrigins() {
+        val hostLink = PairingInvite.parse("cortex://pair?url=http%3A%2F%2F127.0.0.1%3A7739&code=5QFF-5GP6")
+        check(hostLink?.origin?.toASCIIString() == "http://127.0.0.1:7739")
+        check(hostLink?.code == "5QFF-5GP6")
+        check(PairingInvite.cleartextWarning(hostLink!!.origin) == PairingInvite.CLEARTEXT_WARNING)
+
+        val office = PairingInvite.parse("cortex://pair?url=http%3A%2F%2Foffice.local%3A7717&code=0123-ABCD")
+        check(office?.origin?.toASCIIString() == "http://office.local:7717")
+
+        val tailscale = PairingInvite.parse("cortex://pair?url=http%3A%2F%2F100.100.0.1%3A7717&code=0123-ABCD")
+        check(tailscale?.origin?.host == "100.100.0.1")
+
+        val privateAddress = PairingInvite.parse("cortex://pair?url=http%3A%2F%2F192.168.0.10%3A7717&code=0123-ABCD")
+        check(privateAddress?.origin?.host == "192.168.0.10")
+
+        val loopbackV6 = PairingInvite.parse("cortex://pair?code=ABCD-0123&url=http%3A%2F%2F%5B%3A%3A1%5D%3A7717")
+        check(loopbackV6?.origin?.toASCIIString() == "http://[::1]:7717")
+
+        val https = PairingInvite.parse("cortex://pair?url=https%3A%2F%2Foffice.example%3A7717&code=0123-ABCD")
+        check(PairingInvite.cleartextWarning(https!!.origin) == null)
+
+        for (host in listOf(
+            "10.1.2.3", "172.16.5.5", "172.31.255.255", "169.254.1.1",
+            "100.64.0.1", "100.127.255.255", "localhost", "my-mac",
+            "fe80::1", "[fe80::1]", "fc00::1", "fd00::1", "FE80::1",
+        )) check(PairingInvite.isLocalAddress(host)) { host }
+    }
+
+    private fun refusesPublicHttpOrigins() {
+        check(PairingInvite.parse("cortex://pair?url=http%3A%2F%2Fexample.com&code=0123-ABCD") == null)
+        check(PairingInvite.parse("cortex://pair?url=http%3A%2F%2F8.8.8.8%3A7717&code=0123-ABCD") == null)
+        check(PairingInvite.problem("cortex://pair?url=http%3A%2F%2Fexample.com&code=0123-ABCD") == PairingInvite.PUBLIC_HTTP_REFUSAL)
+        check(PairingInvite.problem("cortex://pair?url=http%3A%2F%2F8.8.8.8&code=0123-ABCD") == PairingInvite.PUBLIC_HTTP_REFUSAL)
+        for (host in listOf(
+            "example.com", "8.8.8.8", "1.2.3.4", "11.0.0.1",
+            "172.15.255.255", "172.32.0.1", "100.128.0.1", "100.63.255.255",
+            "192.169.0.1", "2001:db8::1", "[2001:db8::1]", "134744072", "127.1",
+            "evil.local.com",
+        )) check(!PairingInvite.isLocalAddress(host)) { host }
+        check(PairingInvite.parse("cortex://pair?url=https%3A%2F%2Fexample.com&code=0123-ABCD")?.origin?.scheme == "https")
+    }
+
     private fun refusesConflictingOrMalformedPairingLinks() {
         val link = "cortex://pair?url=https%3A%2F%2Foffice.example&code=0123-ABCD"
         for (invalid in listOf(
@@ -90,7 +135,7 @@ class CortexTestRunner : Instrumentation() {
         for (badHost in listOf(
             "file%3A%2F%2Foffice.example",
             "http%3A%2F%2Foffice.example",
-            "http%3A%2F%2F%5B%3A%3A1%5D%3A7717",
+            "http%3A%2F%2F%5B2001%3Adb8%3A%3A1%5D%3A7717",
             "https%3A%2F%2Fuser%40office.example",
             "https%3A%2F%2Foffice.example%2Fother",
             "https%3A%2F%2Foffice.example%3Fq%3Dx",
@@ -101,16 +146,59 @@ class CortexTestRunner : Instrumentation() {
 
     private fun loopback() = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
 
-    private fun refusesCleartextClaimsAndSavedCredentialsBeforeConnecting() {
+    private fun localHttpOpensASocketAndPublicHttpDoesNot() {
         loopback().use { socket ->
-            val origin = URI("http://127.0.0.1:${socket.localPort}")
-            val invite = PairingInvite(origin, "0123-ABCD")
-            val legacy = Credential(origin, "A".repeat(43), setOf("read"))
-            for (request in listOf<() -> Any>({ HostClient.claim(invite) }, { HostClient(legacy).sessions() })) {
-                val failure = runCatching(request).exceptionOrNull()
-                check(failure is HostFailure && failure.message == "Android pairing and requests require HTTPS.")
+            socket.soTimeout = 3000
+            val worker = Thread {
+                try {
+                    val accepted = socket.accept()
+                    accepted.soTimeout = 3000
+                    val input = accepted.getInputStream()
+                    val header = StringBuilder()
+                    while ("\r\n\r\n" !in header && header.length < 8192) {
+                        val next = input.read()
+                        if (next < 0) break
+                        header.append(next.toChar())
+                    }
+                    val body = "{\"sessions\":[]}".toByteArray(Charsets.US_ASCII)
+                    val head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+                        .toByteArray(Charsets.US_ASCII)
+                    accepted.getOutputStream().write(head)
+                    accepted.getOutputStream().write(body)
+                    accepted.getOutputStream().flush()
+                    accepted.close()
+                } catch (_: Exception) {
+                }
             }
-            assertNoConnection(socket)
+            worker.isDaemon = true
+            worker.start()
+            val origin = URI("http://127.0.0.1:${socket.localPort}")
+            val sessions = HostClient(Credential(origin, "A".repeat(43), setOf("read"))).sessions()
+            worker.join(4000)
+            check(sessions.isEmpty())
+        }
+        for (origin in listOf("http://example.com:7717", "http://8.8.8.8:7717")) {
+            val failure = runCatching {
+                HostClient(Credential(URI(origin), "A".repeat(43), setOf("read"))).sessions()
+            }.exceptionOrNull()
+            check(failure is HostFailure && failure.message == PairingInvite.PUBLIC_HTTP_REFUSAL) { origin }
+        }
+    }
+
+    private fun loadsASavedLocalHttpOriginAndRefusesAPublicOne() = onMain {
+        val store = PairingStore(targetContext)
+        store.clear()
+        try {
+            val local = Credential(URI("http://127.0.0.1:7717"), "A".repeat(43), setOf("read"))
+            store.save(local)
+            val loaded = checkNotNull(store.load())
+            check(loaded.origin.scheme == "http" && loaded.origin.host == "127.0.0.1")
+            check(loaded.token == local.token)
+            store.save(Credential(URI("http://example.com"), "B".repeat(43), setOf("read")))
+            val failure = runCatching { store.load() }.exceptionOrNull()
+            check(failure is HostFailure && failure.message == PairingInvite.PUBLIC_HTTP_REFUSAL)
+        } finally {
+            store.clear()
         }
     }
 
