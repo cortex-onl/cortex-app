@@ -15,31 +15,30 @@ const agentKeys = new Map([
   ['gemini', ['GEMINI_CLI_HOME', ...sharedKeys]],
 ]);
 const credentialKey = /KEY|TOKEN|SECRET|PASSWORD|AUTH|CREDENTIAL/i;
-// AKIA, ghp_, github_pat_ and -----BEGIN match anywhere, including inside a longer word or path segment.
-// sk- keeps a token boundary so a hyphenated label such as flask-config still saves.
+// AKIA, ASIA, ghp_, github_pat_ and -----BEGIN match the publish guard's spelling, including inside a longer word.
+// sk- keeps a token boundary, and stays case-insensitive, so flask-config still saves.
 const credentialLiteral = (value) =>
-  /(?:^|[^a-z0-9_])sk-/i.test(value) || /AKIA|ghp_|github_pat_|-----BEGIN/i.test(value);
-// `/`, `+` and `=` count inside one base64 run. A run of 32 or more that contains `+` or `=` is a
-// credential. Ordinary folder paths have neither, including a macOS temporary directory.
-function paddedBase64(value) {
-  return (String(value).match(/[A-Za-z0-9+/=]{32,}/g) || []).some((run) => run.includes('+') || run.includes('='));
+  /(?:^|[^A-Za-z0-9_])sk-/i.test(value) || /AKIA|ASIA|ghp_|github_pat_|-----BEGIN/.test(value);
+const hyphenLabel = /^[a-z]+(?:-[a-z]+)+$/;
+// One path segment: 32 or more of A-Z a-z 0-9 + = _ -, except a lowercase hyphenated label.
+function longSegment(value) {
+  return String(value).split('/').some((segment) =>
+    (segment.match(/[A-Za-z0-9+/=_-]{32,}/g) || []).some((run) => !hyphenLabel.test(run)));
 }
-function encodedPath(value) {
-  const text = String(value);
-  if (/[A-Za-z0-9+]{32,}/.test(text)) return true;
-  // One mixed-case segment is a normal directory name. Several, joined by slashes, are an encoded value.
-  return (text.match(/[A-Za-z0-9+/]{32,}/g) || []).some((run) => {
-    const shaped = run.split('/').filter((part) => part.includes('+') || (/[A-Z]/.test(part) && /[a-z0-9+]/.test(part)));
-    return shaped.length >= 2;
+// Across slashes: 32 or more standard Base64 characters, when the run contains + or =,
+// or two or more slash parts mix capitals with lowercase letters or digits.
+function acrossSlashes(value) {
+  return (String(value).match(/[A-Za-z0-9+/=]{32,}/g) || []).some((run) => {
+    if (run.includes('+') || run.includes('=')) return true;
+    const mixed = run.split('/').filter((part) => part && /[A-Z]/.test(part) && /[a-z0-9]/.test(part));
+    return mixed.length >= 2;
   });
 }
 const credentialValue = (value) =>
   publishSecretShapes.some(([pattern]) => pattern.test(value))
   || credentialLiteral(value)
-  || paddedBase64(value)
-  || encodedPath(value)
-  // Hyphenated lowercase words are ordinary labels. Also check Base64url runs.
-  || (value.match(/[a-z0-9_-]{32,}/gi) || []).some((run) => !/^[a-z]+(?:-[a-z]+)+$/.test(run));
+  || longSegment(value)
+  || acrossSlashes(value);
 const credential = (key) => new ApiError(422, 'credential_in_profile', 'Profiles accept configuration folders and reject credential-shaped entries.',
   'Remove this entry and configure the login through the agent.', key);
 const badField = (field, message, fix) => new ApiError(422, 'bad_field', message, fix, field);

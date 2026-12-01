@@ -502,7 +502,44 @@ test('the profile page keeps the short credential note and states the longer rul
   const page = await visit(h, '#/profiles');
   await page.booted();
   await page.find((node) => node.text.includes('Profiles store configuration folder paths and reject known credential shapes.'));
-  await page.find((node) => node.text.includes('Slashes count inside a base64 run.'));
+  await page.find((node) => node.text.includes('Inside one path segment, a run of 32 or more letters, digits, plus signs, equals signs, underscores or hyphens is refused unless it is lowercase words joined by single hyphens.'));
+  await page.find((node) => node.text.includes('Across slashes, a run of 32 or more base64 characters is refused when it contains + or =, or when two or more slash parts mix capital letters with lowercase letters or digits.'));
+});
+
+test('credential boundaries refuse encoded runs and still save ordinary labels', async (t) => {
+  const h = await setup(t);
+  const akia = 'AK' + 'IA' + 'A'.repeat(16);
+  const refused = [
+    'ab'.repeat(16),
+    'A'.repeat(16) + '_' + 'b'.repeat(15),
+    'Ab'.repeat(16),
+    'A'.repeat(31) + '=',
+    'QWJjMDEyMzQ1Njc4/ZEdZNEo3QmV2NVZq',
+    akia,
+  ];
+  for (const value of refused) {
+    const before = existsSync(h.profileFile) ? readFileSync(h.profileFile, 'utf8') : '';
+    await assert.rejects(h.put('edge', join('/refused', value)),
+      (err) => refusal(err, 422, 'credential_in_profile', 'CLAUDE_CONFIG_DIR'));
+    const after = existsSync(h.profileFile) ? readFileSync(h.profileFile, 'utf8') : '';
+    assert.equal(after, before, value);
+  }
+  const hex31 = join(h.root, 'ab'.repeat(15) + 'c');
+  mkdirSync(hex31, { mode: 0o700 });
+  assert.equal((await h.put('hex31', hex31)).env.CLAUDE_CONFIG_DIR, hex31);
+  const special = '/tmp/a-very-long-lowercase-hyphenated-folder-name';
+  const createdSpecial = !existsSync(special);
+  if (createdSpecial) {
+    mkdirSync(special, { mode: 0o700 });
+    chmodSync(special, 0o700);
+  }
+  t.after(() => { if (createdSpecial) rmSync(special, { recursive: true, force: true }); });
+  assert.equal((await h.put('long-label', special)).env.CLAUDE_CONFIG_DIR, special);
+  for (const label of ['slovakia-config', 'flask-config']) {
+    const folder = join(h.root, label);
+    mkdirSync(folder, { mode: 0o700 });
+    assert.equal((await h.put(label, folder)).env.CLAUDE_CONFIG_DIR, folder);
+  }
 });
 
 test('an explicitly invalid profile never falls back to the default', async (t) => {
