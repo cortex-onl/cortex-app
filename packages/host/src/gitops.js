@@ -1,6 +1,6 @@
 // Scoped Git actions bind one checkout, suppress repository programs and keep the real index transactional.
 import { execFile } from 'node:child_process';
-import { constants, lstatSync, readdirSync, rmSync } from 'node:fs';
+import { constants, lstatSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { chmod, copyFile, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -176,6 +176,20 @@ async function isolateRemoteGit(ctx, home, target, ref, sha) {
   } catch (error) {
     await rm(dir, { recursive: true, force: true });
     throw error;
+  }
+}
+
+function repositoryRoot(cwd) {
+  let dir;
+  try { dir = realpathSync(cwd); } catch { return null; }
+  for (;;) {
+    try {
+      lstatSync(join(dir, '.git'));
+      return dir;
+    } catch { /* This directory is not a checkout root. */ }
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
   }
 }
 
@@ -849,8 +863,14 @@ export class GitOps {
     if (!retainIntent) rmSync(join(this.#hub.store.sessionDir(session.id), 'git-action.json'), { force: true });
   }
 
-  async status(session) { return status(await bindCheckout(session, this.#children)); }
-  async review(session, input) { return review(await bindCheckout(session, this.#children), input); }
+  async #guarded(session, read) {
+    const root = repositoryRoot(session.cwd);
+    if (!root) return read();
+    return this.#hub.profiles.withWorkspace({ cwd: root }, read);
+  }
+
+  async status(session) { return this.#guarded(session, async () => status(await bindCheckout(session, this.#children))); }
+  async review(session, input) { return this.#guarded(session, async () => review(await bindCheckout(session, this.#children), input)); }
   commit(session, input) { return this.#write(session, commit, 'git.committed', input); }
   push(session, input) { return this.#write(session, push, 'git.pushed', input); }
   pull(session, input) { return this.#write(session, pull, 'git.pr_opened', input); }

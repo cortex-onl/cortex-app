@@ -1038,3 +1038,38 @@ test('Codex refuses a profile folder swapped during the transport probe', async 
     await h.stop();
   }
 });
+
+test('git status and review refuse a repository that contains a saved profile folder', async (t) => {
+  const h = await setup(t);
+  await exec('git', ['init', '-q'], { cwd: h.cwd });
+  await exec('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'initial'], { cwd: h.cwd });
+  const session = await h.session();
+  await h.call('sessions.close', { id: session.id });
+  const folder = join(h.cwd, 'account-config');
+  mkdirSync(folder, { mode: 0o700 });
+  await h.put('nested', folder);
+  const bin = join(h.root, 'bin');
+  const log = join(h.root, 'git-calls');
+  mkdirSync(bin, { mode: 0o700 });
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\necho called >> ${JSON.stringify(log)}\nexit 1\n`, { mode: 0o700 });
+  chmodSync(join(bin, 'git'), 0o755);
+  const oldPath = process.env.PATH;
+  t.after(() => { process.env.PATH = oldPath; });
+  process.env.PATH = bin;
+  const denied = (err) => refusal(err, 409, 'profile_workspace_overlap', 'cwd');
+  await assert.rejects(h.call('git.status', { id: session.id }), denied);
+  await assert.rejects(h.call('git.review', { id: session.id }), denied);
+  assert.equal(existsSync(log), false);
+  process.env.PATH = oldPath;
+  await h.call('profiles.delete', { name: 'nested' });
+  const profiles = h.host.hub.profiles;
+  const orig = profiles.withWorkspace.bind(profiles);
+  profiles.withWorkspace = (workspace, run) => orig(workspace, async () => {
+    const during = join(h.cwd, 'during-config');
+    mkdirSync(during, { mode: 0o700 });
+    await assert.rejects(h.put('during', during), denied);
+    return run();
+  });
+  const status = await h.call('git.status', { id: session.id });
+  assert.equal(status.git, true);
+});
