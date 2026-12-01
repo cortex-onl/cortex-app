@@ -88,6 +88,7 @@ export class CodexAppServerRun {
     }
     const args = ['app-server', ...configArgs, ...this.transportArgs];
     requireSessionWorkspace(s);
+    this.cfg.recheckProfile?.();
     const proc = this.proc = start(this.cfg.command || 'codex', args, { cwd: s.cwd, env: this.cfg.env });
     const disconnected = (err) => {
       if (this.proc === proc) this.#disconnect(err);

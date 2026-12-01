@@ -965,3 +965,76 @@ test('a forwarded profiled spawn refuses an older peer and does not send the spa
   await assert.rejects(h.call('sessions.spawn', { id: parent.id }), older);
   assert.deepEqual(spawned, []);
 });
+
+function writeCodexProbe(root, transport) {
+  const command = join(root, 'codex-fixture.js');
+  const opened = join(root, 'turn-opened');
+  const protocol = fileURLToPath(new URL('./fixtures/codex-app-server.js', import.meta.url));
+  const source = [
+    '#!/usr/bin/env node',
+    "const fs = require('node:fs');",
+    "const readline = require('node:readline');",
+    "const { execFileSync } = require('node:child_process');",
+    `const opened = ${JSON.stringify(opened)};`,
+    `const protocol = ${JSON.stringify(protocol)};`,
+    `const execMode = ${transport === 'exec'};`,
+    'function swap() {',
+    '  const home = process.env.CODEX_HOME;',
+    "  if (!home || fs.existsSync(home + '.swapped') || !fs.existsSync(home)) return;",
+    "  fs.renameSync(home, home + '-replaced');",
+    '  fs.mkdirSync(home, { mode: 0o700 });',
+    "  fs.writeFileSync(home + '.swapped', '');",
+    '}',
+    "if (process.argv.includes('--version')) { console.log('codex-fixture 1.0'); process.exit(0); }",
+    'const cmd = process.argv[2];',
+    'const flag = process.argv[3];',
+    "if (cmd === 'app-server' && flag === 'generate-json-schema') {",
+    '  execFileSync(process.execPath, [protocol, ...process.argv.slice(2)], { stdio: "inherit" });',
+    '  process.exit(0);',
+    '}',
+    "if (flag === '--help') {",
+    '  swap();',
+    '  if (execMode) {',
+    "    console.error(\"error: unrecognized subcommand 'app-server'\");",
+    '    process.exit(2);',
+    '  }',
+    "  console.log('Usage: fixture app-server');",
+    '  process.exit(0);',
+    '}',
+    'fs.writeFileSync(opened, cmd || "turn");',
+    "if (cmd === 'exec') { console.log(JSON.stringify({ type: 'turn.completed' })); process.exit(0); }",
+    '(async () => {',
+    '  for await (const line of readline.createInterface({ input: process.stdin })) {',
+    '    const msg = JSON.parse(line);',
+    "    if (msg.method === 'initialize') console.log(JSON.stringify({ id: msg.id, result: {} }));",
+    "    else if (msg.method === 'thread/start' || msg.method === 'thread/resume') {",
+    '      console.log(JSON.stringify({ id: msg.id, result: { thread: { id: "fixture" }, cwd: msg.params && msg.params.cwd,',
+    '        sandbox: { type: "dangerFullAccess" }, approvalPolicy: "never", approvalsReviewer: "user", model: (msg.params && msg.params.model) || null } }));',
+    "    } else if (msg.method === 'turn/start') {",
+    '      console.log(JSON.stringify({ id: msg.id, result: { turn: { id: "turn" } } }));',
+    '      console.log(JSON.stringify({ method: "turn/completed", params: { threadId: "fixture", turn: { id: "turn", status: "completed" } } }));',
+    '    } else if (msg.id !== undefined) console.log(JSON.stringify({ id: msg.id, result: {} }));',
+    '  }',
+    '})();',
+    '',
+  ].join('\n');
+  writeFileSync(command, source, { mode: 0o700 });
+  chmodSync(command, 0o700);
+  return command;
+}
+
+test('Codex refuses a profile folder swapped during the transport probe', async (t) => {
+  for (const transport of ['exec', 'app-server']) {
+    const h = await setup(t, { agentConfigs: { codex: ({ root }) => ({ command: writeCodexProbe(root, transport) }) } });
+    const opened = join(h.root, 'turn-opened');
+    await h.call('profiles.set', { name: 'codex-work', agent: 'codex', env: { CODEX_HOME: h.folders.personal } });
+    const session = await h.session({ agent: 'codex', profile: 'codex-work', prompt: 'hello' });
+    const result = await h.call('sessions.wait', { id: session.id, timeout_s: 15 });
+    assert.equal(result.reason, 'turn_failed', transport + ' ' + JSON.stringify(result.session.last_error));
+    assert.equal(result.session.last_error.code, 'profile_folder_changed');
+    assert.equal(result.session.last_error.field, 'CODEX_HOME');
+    assert.match(result.session.last_error.message, /no longer identifies the saved folder/);
+    assert.equal(existsSync(opened), false, transport);
+    await h.stop();
+  }
+});

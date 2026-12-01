@@ -25,7 +25,10 @@ class CodexRun {
     requireSessionWorkspace(s);
     return new Promise((resolve, reject) => {
       let proc;
-      try { proc = this.proc = start(this.cfg.command || 'codex', args, { cwd: s.cwd, env: this.cfg.env }); } catch (err) { reject(err); return; }
+      try {
+        this.cfg.recheckProfile?.();
+        proc = this.proc = start(this.cfg.command || 'codex', args, { cwd: s.cwd, env: this.cfg.env });
+      } catch (err) { reject(err); return; }
       proc.stdin.end(text);
       let failure = null, finished = false, stoppedNetwork = false;
       const stopNetwork = (item) => {

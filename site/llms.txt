@@ -38,7 +38,7 @@ The host attempts a checkpoint before a turn and after it completes or fails, an
 
 Named profiles pass configuration folder paths to Claude Code and both Codex transports.
 
-A profile name or folder value is refused when it contains AKIA, ASIA, ghp_, github_pat_ or -----BEGIN in that case, or when sk- starts a token. Inside one path segment, a run of 32 or more letters, digits, plus signs, equals signs, underscores or hyphens is refused unless it is lowercase words joined by single hyphens. Across slashes, a run of 32 or more base64 characters is refused when it contains + or =, or when two or more slash parts mix capital letters with lowercase letters or digits.
+A profile name or folder value is refused when it contains AKIA, ASIA, ghp_, github_pat_ or -----BEGIN in that case, or when sk- starts a token. Inside one path segment, a run of 32 or more letters, digits, plus signs, equals signs, underscores or hyphens is refused unless it is lowercase words joined by single hyphens. Across slashes, a run of 32 or more base64 characters is refused when it contains + or =, or when two or more slash parts mix capital letters with lowercase letters or digits. Codex checks the profile folder before each start, and a change between that check and the agent opening it is not detected.
 
 A saved plan can start a step after its prerequisites end their first turns with end_turn or stop_sequence. The browser draws the graph.
 

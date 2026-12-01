@@ -183,7 +183,12 @@ export class Hub extends EventEmitter {
         break;
       case 'agent.ready': if (d.model && !s.model) s.model = d.model; break;
       case 'turn.completed': s.state = 'idle'; s.last_turn = 'completed'; s.last_error = null; break;
-      case 'turn.failed': s.state = 'idle'; s.last_turn = 'failed'; s.last_error = { code: d.code, message: d.message, fix: d.fix }; break;
+      case 'turn.failed': {
+        s.state = 'idle'; s.last_turn = 'failed';
+        s.last_error = { code: d.code, message: d.message, fix: d.fix };
+        if (d.field) s.last_error.field = d.field;
+        break;
+      }
       case 'session.closed': s.state = 'closed'; break;
     }
   }
@@ -350,7 +355,10 @@ export class Hub extends EventEmitter {
       store: this.store,
     };
     const cfg = this.config.agents?.[session.agent] || {};
-    run = adapter.create(session, io, env ? { ...cfg, env: { ...cfg.env, ...env } } : cfg);
+    run = adapter.create(session, io, env ? {
+      ...cfg, env: { ...cfg.env, ...env },
+      recheckProfile: () => this.profiles.envFor(session.profile, session.agent),
+    } : cfg);
     this.runs.set(session.id, run);
     return run;
   }
@@ -390,6 +398,7 @@ export class Hub extends EventEmitter {
         return this.#finishTurn(session, turn, 'turn.failed', {
           code: err.code || 'agent_error', message: clip(String(err.message || err), 2000),
           fix: err.fix || `Check that ${label} runs from a terminal on this machine and is signed in, then send the message again.`,
+          ...(err.field ? { field: err.field } : {}),
         });
       },
     );
