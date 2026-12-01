@@ -6,7 +6,9 @@ import {
 } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { NEW_FILE_LIMIT } from './changes.js';
 import { requireScope } from './devices.js';
+import { requestPeer } from './peer-request.js';
 import { ApiError, newId, now } from './util.js';
 
 export const forbidden = () => new ApiError(403, 'op_not_forwardable',
@@ -23,6 +25,7 @@ export class PeerReply {
 const badField = (field, message, fix) => new ApiError(400, 'bad_field', message, fix, field);
 const unreachable = () => new ApiError(502, 'peer_unreachable', 'The peer did not answer.',
   'Check the peer URL and whether its host is running.');
+const peerTimedOut = 'The forwarding deadline expired while the peer’s reply was still pending.';
 export const badReply = () => new ApiError(502, 'peer_bad_response', 'The peer did not return the expected Cortex response.',
   'Check the peer URL and update the peer host if necessary.');
 
@@ -39,13 +42,36 @@ const blockedPath = /^\/v1\/(peers|devices|terminals|pair|events)(\/|$)/;
 const methods = ['get', 'post', 'put', 'patch', 'delete'];
 const MAX_REPLY_BYTES = 2_000_000;
 const MAX_CALLS_PER_PEER = 8;
+const DEFAULT_DEADLINE = 3000;
+const GIT_COMMAND_TIMEOUT = 15_000;
+const SESSION_WORK_DEADLINE = 180_000;
 const GIT_WRITE_DEADLINES = new Map([
   ['git.commit', 90_000], ['git.push', 100_000], ['git.pr', 130_000],
 ]);
 // Leave time for Git, agent shutdown, and checkpoint Git operations plus the restore worker.
 const SESSION_WRITE_DEADLINES = new Map([
   ['sessions.create', 120_000], ['sessions.spawn', 120_000],
-  ['sessions.close', 180_000], ['sessions.restore', 180_000],
+  ['sessions.close', SESSION_WORK_DEADLINE], ['sessions.restore', SESSION_WORK_DEADLINE],
+]);
+const gitDeadline = (stages) => stages * GIT_COMMAND_TIMEOUT + DEFAULT_DEADLINE;
+const OPERATION_DEADLINES = new Map([
+  ['host.info', 3 * 8000 + DEFAULT_DEADLINE], ['agents.list', 3 * 8000 + DEFAULT_DEADLINE],
+  ['memory.status', 8000 + DEFAULT_DEADLINE], ['memory.propose', 90_000],
+  ['folders.inspect', gitDeadline(4)], ['sessions.checkpoints', gitDeadline(1)],
+  // Checkout binding takes six stages. Status then runs checkout and gh in parallel
+  // before one parallel batch of probes. Review resolves the base before reading its diff.
+  ['git.status', gitDeadline(6 + 3 + 1)], ['git.review', gitDeadline(6 + 3 + 5 + 2)],
+  // The working-tree path has six preparation/diff stages and up to 40 serial new-file diffs.
+  ['sessions.changes', gitDeadline(6 + NEW_FILE_LIMIT)],
+  ['sessions.purge_checkpoints', SESSION_WORK_DEADLINE],
+  // Race approval revalidates the checkout, runs the merge and inspects the result.
+  ['permissions.decide', gitDeadline(24)],
+  ['permissions.list', SESSION_WORK_DEADLINE], ['races.get', SESSION_WORK_DEADLINE],
+  ['races.create', SESSION_WORK_DEADLINE], ['races.compare', SESSION_WORK_DEADLINE],
+  ['races.merge', SESSION_WORK_DEADLINE], ['races.apply', gitDeadline(13)],
+  // A push test may be queued behind 128 other sends. The owner can test 64
+  // subscriptions, with at most four sends in flight and 375 ms of removal retry delays.
+  ['push.test', (128 + 64) / 4 * (10_000 + 375) + DEFAULT_DEADLINE],
 ]);
 const unavailableJournal = () => new ApiError(503, 'peer_action_journal_unavailable',
   'The host could not safely read or save its peer Git action journal.',
@@ -402,10 +428,15 @@ export class Peers {
     return { name, removed: true };
   }
 
-  record(peer, status) {
+  record(peer, status, reachable = status !== null) {
     if (this.entries.get(peer.name) !== peer) return;
-    const last_reach = { at: now(), reachable: status !== null, status };
+    const last_reach = { at: now(), reachable, status };
     peer.last_reach = last_reach;
+  }
+
+  operationDeadline(name, input) {
+    if (name === 'sessions.wait') return DEFAULT_DEADLINE + 1000 * Math.max(1, Math.min(Number(input.timeout_s ?? 60) || 60, 600));
+    return GIT_WRITE_DEADLINES.get(name) ?? SESSION_WRITE_DEADLINES.get(name) ?? OPERATION_DEADLINES.get(name) ?? DEFAULT_DEADLINE;
   }
 
   async call(peer, name, input, { identity, signal, recheck, delegatedSession }, { stream = false, bindSession = false } = {}) {
@@ -428,8 +459,9 @@ export class Peers {
     };
     const signals = [this.connections.get(peer.name).signal];
     if (signal) signals.push(signal);
-    const discoverySignal = AbortSignal.any([...signals, AbortSignal.timeout(3000)]);
-    let spec, result, timer, memoryForward, action = null, dispatched = false;
+    const discoverySignal = AbortSignal.any([...signals, AbortSignal.timeout(DEFAULT_DEADLINE)]);
+    const deadline = new AbortController();
+    let spec, result, timer, memoryForward, action = null, sent = false, mutates = false;
     try {
       spec = await fetch(peer.url + '/openapi.json', { redirect: 'manual', signal: discoverySignal });
       this.record(peer, spec.status);
@@ -452,14 +484,9 @@ export class Peers {
       if (this.must(peer.name, peer.id) !== peer) throw unreachable();
       recheck?.();
 
-      const writeDeadline = GIT_WRITE_DEADLINES.get(name) ?? SESSION_WRITE_DEADLINES.get(name) ??
-        (name === 'memory.propose' ? 90_000 : undefined); // Capture can take 60 seconds after export.
-      const time = name === 'sessions.wait'
-        ? 3000 + 1000 * Math.max(1, Math.min(Number(input.timeout_s ?? 60) || 60, 600))
-        : writeDeadline ?? 3000;
-      const controller = new AbortController();
-      const requestSignal = AbortSignal.any([...signals, controller.signal]);
-      timer = setTimeout(() => controller.abort(), time);
+      mutates = route.method !== 'get';
+      const requestSignal = AbortSignal.any([...signals, deadline.signal]);
+      timer = setTimeout(() => deadline.abort(), this.operationDeadline(name, input));
       requestSignal.throwIfAborted();
       if (name === 'memory.propose') memoryForward = this.reserveMemoryForward(peer, input.id);
       if (GIT_WRITE_DEADLINES.has(name)) {
@@ -469,15 +496,15 @@ export class Peers {
         this.inFlightActions.add(action.id);
       }
       const planReceiptOnly = (name === 'plans.run' || name === 'plans.cancel') && !identity.scopes.includes('read');
-      dispatched = true;
-      result = await fetch(url, {
-        method: route.method.toUpperCase(), body, redirect: 'manual', signal: requestSignal,
+      result = await requestPeer(url, {
+        method: route.method.toUpperCase(), body, signal: requestSignal,
         headers: {
           authorization: `Bearer ${peer.token}`, 'x-cortex-peer-call': '1',
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
           accept: stream ? 'text/event-stream' : 'application/json',
         },
-      });
+      }, () => { sent = true; });
+      sent = true;
       this.record(peer, result.status);
       if (stream && result.ok && result.headers.get('content-type')?.startsWith('text/event-stream')) {
         transferLease = true;
@@ -500,23 +527,35 @@ export class Peers {
       return new PeerReply(result.status, reply,
         type === 'application/json' ? 'application/json; charset=utf-8' : 'application/octet-stream');
     } catch (error) {
-      const outcomeUnknown = dispatched && (action || SESSION_WRITE_DEADLINES.has(name) || name === 'memory.propose');
-      this.record(peer, result?.status ?? (outcomeUnknown ? spec?.status : null) ?? null);
+      const timedOut = sent && deadline.signal.aborted;
+      const outcomeUnknown = sent && (action || SESSION_WRITE_DEADLINES.has(name) || memoryForward || (timedOut && mutates));
+      const status = result?.status ?? (!timedOut && outcomeUnknown ? spec?.status : null) ?? null;
+      this.record(peer, status, status !== null || timedOut);
       if (error instanceof ApiError) throw error;
+      if (!sent) {
+        if (action) this.saveActions(this.actions.filter(({ id }) => id !== action.id));
+        if (memoryForward) this.clearMemoryForward(memoryForward);
+      }
       recheck?.();
+      if (!sent) throw unreachable();
       if (action) {
-        throw new ApiError(409, 'peer_outcome_unknown', 'The peer connection ended before the Git action’s outcome was known.',
+        const message = timedOut ? peerTimedOut : 'The peer connection ended before the Git action’s outcome was known.';
+        throw new ApiError(409, 'peer_outcome_unknown', message,
           `Inspect session ${delegatedSession || input.id} on peer ${peer.name} before retrying. The uncertain action is ${action.id}.`);
       }
       if (outcomeUnknown) {
-        const subject = name === 'memory.propose' ? 'memory capture' : name;
         const fix = memoryForward ? memoryForwardFix(memoryForward)
           : name === 'sessions.create' && input._delegation_id
             ? 'Retry delegated sessions.create with the same peer and request_id to reconcile it. If no request_id was sent, inspect the peer before retrying.'
-            : 'Inspect the session, its children and its files on the peer before retrying.';
-        throw new ApiError(409, 'peer_outcome_unknown', `The peer reply ended before the outcome of ${subject} was known.`, fix);
+            : SESSION_WRITE_DEADLINES.has(name)
+              ? 'Inspect the session, its children and its files on the peer before retrying.'
+              : 'Inspect the result on the peer before retrying.';
+        const subject = memoryForward ? 'memory capture' : name;
+        const message = timedOut ? peerTimedOut : `The peer reply ended before the outcome of ${subject} was known.`;
+        throw new ApiError(409, 'peer_outcome_unknown', message, fix);
       }
-      throw unreachable();
+      if (timedOut) throw new ApiError(504, 'peer_timeout', peerTimedOut, 'Wait for the peer to finish, then try the read again.');
+      throw badReply();
     } finally {
       if (action) this.inFlightActions.delete(action.id);
       if (timer) clearTimeout(timer);

@@ -9,6 +9,7 @@ import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
+import { deflateRawSync, gzipSync } from 'node:zlib';
 import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
 import { callOp } from '../src/client.js';
 import { serveMcp } from '../src/mcp.js';
@@ -262,6 +263,121 @@ test('a stalled peer refuses within the discovery timeout', async (t) => {
   assert.equal(peer.last_reach.reachable, false);
 });
 
+test('forwarded Git status and checkpoint purge can finish after four seconds', { timeout: 12_000 }, async (t) => {
+  const { root } = workspace(t);
+  const a = await start(t, join(root, 'a'));
+  const status = { git: true, branch: 'main', commits: [] };
+  const purge = { purged: true };
+  const peer = await listen(t, createServer((req, res) => {
+    if (req.url === '/openapi.json') return res.end(JSON.stringify({ paths: {
+      '/v1/sessions/{id}/git': { get: { operationId: 'git.status', 'x-cortex-scope': 'read' } },
+      '/v1/sessions/{id}/checkpoints': { delete: { operationId: 'sessions.purge_checkpoints', 'x-cortex-scope': 'admin' } },
+    } }));
+    const reply = req.method === 'DELETE' ? purge : status;
+    const timer = setTimeout(() => {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(reply));
+    }, 4000);
+    res.once('close', () => clearTimeout(timer));
+  }));
+  await a.ok('PUT', '/v1/peers/b', { url: peer, token: 'x'.repeat(43) });
+  const cases = [['git.status', status], ['sessions.purge_checkpoints', purge]];
+  const replies = cases.map(([op]) => a.request('POST', '/v1/peers/b/call', { op, input: { id: 'ses_fixture' } }));
+  for (const [i, [op, expected]] of cases.entries()) {
+    await t.test(op, async () => {
+      const res = await replies[i];
+      const body = await res.json();
+      assert.equal(res.status, 200, JSON.stringify(body));
+      assert.deepEqual(body, expected);
+    });
+  }
+});
+
+test('forwarded deadlines distinguish an unfinished read from an uncertain write', { timeout: 12_000 }, async (t) => {
+  const { root } = workspace(t);
+  const a = await start(t, join(root, 'a'));
+  t.mock.method(Peers.prototype, 'operationDeadline', () => 600);
+  const routes = {
+    '/v1/sessions/git': { get: { operationId: 'git.status', 'x-cortex-scope': 'read' } },
+    '/v1/sessions/checkpoints': { delete: { operationId: 'sessions.purge_checkpoints', 'x-cortex-scope': 'admin' } },
+    '/v1/permissions/approval': { post: { operationId: 'permissions.decide', 'x-cortex-scope': 'approve' } },
+  };
+  const seen = new Set();
+  const attemptedReply = new Set();
+  const allRepliesAttempted = Promise.withResolvers();
+  const server = createServer((req, res) => {
+    if (req.url === '/openapi.json') return res.end(JSON.stringify({ paths: routes }));
+    seen.add(req.url);
+    setTimeout(() => {
+      res.end('{}');
+      attemptedReply.add(req.url);
+      if (attemptedReply.size === Object.keys(routes).length) allRepliesAttempted.resolve();
+    }, 1200);
+  });
+  const peer = await listen(t, server);
+  const cases = [
+    ['git.status', 504, 'peer_timeout'],
+    ['sessions.purge_checkpoints', 409, 'peer_outcome_unknown'],
+    ['permissions.decide', 409, 'peer_outcome_unknown'],
+  ];
+  const replies = cases.map(async ([op], i) => {
+    const name = 'peer' + i;
+    await a.ok('PUT', '/v1/peers/' + name, { url: peer, token: 'x'.repeat(43) });
+    return a.request('POST', '/v1/peers/' + name + '/call', { op, input: {} });
+  });
+  for (const [i, [op, status, code]] of cases.entries()) {
+    await t.test(op, async () => {
+      const res = await replies[i];
+      const { error } = await res.json();
+      assert.equal(res.status, status, JSON.stringify(error));
+      assert.equal(error.code, code);
+      assert.match(error.message, /deadline/);
+      const { peers } = await a.ok('GET', '/v1/peers');
+      const reach = peers.find(({ name }) => name === 'peer' + i).last_reach;
+      assert.equal(reach.reachable, true);
+      assert.equal(reach.status, null);
+    });
+  }
+  await allRepliesAttempted.promise;
+  assert.deepEqual(seen, new Set(Object.keys(routes)));
+});
+
+test('a peer that stops accepting requests after discovery is unreachable', { timeout: 5000 }, async (t) => {
+  const { root } = workspace(t);
+  const a = await start(t, join(root, 'a'));
+  const server = createServer((req, res) => {
+    if (req.url !== '/openapi.json') return res.writeHead(500).end();
+    server.close();
+    res.writeHead(200, { connection: 'close' }).end(JSON.stringify({ paths: {
+      '/v1/sessions/{id}/git/commits': { post: { operationId: 'git.commit', 'x-cortex-scope': 'git' } },
+    } }));
+  });
+  const peer = await listen(t, server);
+  await a.ok('PUT', '/v1/peers/b', { url: peer, token: 'x'.repeat(43) });
+  const reply = await a.request('POST', '/v1/peers/b/call', { op: 'git.commit', input: { id: 'ses_fixture' } });
+  await refusal(reply, 502, 'peer_unreachable');
+  assert.deepEqual(JSON.parse(readFileSync(join(a.home, 'peer-actions.json'), 'utf8')), []);
+  const { peers: [saved] } = await a.ok('GET', '/v1/peers');
+  assert.equal(saved.last_reach.reachable, false);
+  assert.equal(saved.last_reach.status, null);
+});
+
+test('forwarded compressed operation replies keep the decoded body and response status', async (t) => {
+  const { root } = workspace(t);
+  const a = await start(t, join(root, 'a'));
+  const body = { branch: 'main' };
+  const peer = await listen(t, createServer((req, res) => {
+    if (req.url === '/openapi.json') return res.end(JSON.stringify({ paths: {
+      '/v1/sessions/{id}/git': { get: { operationId: 'git.status', 'x-cortex-scope': 'read' } },
+    } }));
+    res.writeHead(202, { 'content-type': 'application/json', 'content-encoding': 'deflate, gzip' })
+      .end(gzipSync(deflateRawSync(JSON.stringify(body))));
+  }));
+  await a.ok('PUT', '/v1/peers/b', { url: peer, token: 'x'.repeat(43) });
+  const reply = await a.request('POST', '/v1/peers/b/call', { op: 'git.status', input: { id: 'ses_fixture' } });
+  assert.equal(reply.status, 202);
+  assert.deepEqual(await reply.json(), body);
+});
+
 test('peer discovery and replies are size bounded and forwarding concurrency is capped', async (t) => {
   const { root } = workspace(t);
   const a = await start(t, join(root, 'a'));
@@ -303,7 +419,8 @@ test('peer discovery and replies are size bounded and forwarding concurrency is 
   };
   try {
     const deadline = Date.now() + 15_000;
-    while (discoveries < before + 8 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5));
+    while (releases.length < 8 && Date.now() < deadline) await delay(20);
+    assert.equal(releases.length, 8);
     assert.equal(discoveries, before + 8);
     assert.ok(firstDiscovery > 0);
     const ninth = await a.request('POST', '/v1/peers/bounded/call', { op: 'extra.slow', input: {} });

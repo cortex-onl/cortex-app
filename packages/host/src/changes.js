@@ -2,7 +2,7 @@
 import { reviewGit } from './review-git.js';
 
 const WORD = { M: 'modified', A: 'added', D: 'deleted', T: 'modified' };
-const NEW_FILE_LIMIT = 40;
+export const NEW_FILE_LIMIT = 40;
 
 export async function changes(cwd, maxBytes = 200_000) {
   const result = await reviewGit(cwd, async ({ base, branch, git, others }) => {
