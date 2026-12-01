@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,12 +14,16 @@ const cell = (line, index, value) => {
   cells[index + 1] = ` ${value} `;
   return cells.join('|');
 };
+const checkOf = (line) => line.split(/(?<!\\)\|/)[5].trim();
+const table = '| # | Row | Cortex | T3 Code | Check |\n|---|---|---|---|---|\n| 34 | Extra | Fixture. | Fixture. | |\n';
 
 // Copy the repository, change one file and run the check there. The fixture must change the file, so a test
-// cannot pass because its text no longer matches the page. prepare(temp) can add files around the copy.
+// cannot pass because its text no longer matches the page. Each copy is the repo folder inside its own private
+// parent, so prepare(temp) can add files in the copy or beside it in dirname(temp) without touching a shared path.
 function changedCopy(t, file, transform, prepare) {
-  const temp = mkdtempSync(join(tmpdir(), 'cortex-claims-'));
-  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const parent = mkdtempSync(join(tmpdir(), 'cortex-claims-'));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const temp = join(parent, 'repo');
   cpSync(repo, temp, { recursive: true, filter: (path) => !['.git', 'node_modules'].includes(basename(path)) });
   const changed = join(temp, file);
   const before = readFileSync(changed, 'utf8');
@@ -86,14 +90,22 @@ test('the claims check refuses a T3 Code source that is not a file link right af
     'Read 2026-12-01: pending; https://github.com/pingdotgg/t3code/blob/main/README.md',
     'Read 2026-12-01: https://github.com/pingdotgg/t3code/tree/main/docs',
     'Read 2026-12-01: https://github.com/pingdotgg/t3code/blob/main/README.md and https://github.com/pingdotgg/t3code/blob/main/docs',
+    'Read 2026-12-01: https://github.com/pingdotgg/t3code/blob/../../../README.md',
+    'Read 2026-12-01: https://github.com/pingdotgg/t3code/blob/main/docs/%2e%2e/README.md',
+    'Read 2026-12-01: https://github.com/pingdotgg/t3code/blob/main/docs%2fuser/README.md',
+    'See https://github.com/pingdotgg/t3code/tree/main/docs. Read 2026-12-01: https://github.com/pingdotgg/t3code/blob/main/README.md',
+    'See http://example.com/t3code.md. Read 2026-12-01: https://github.com/pingdotgg/t3code/blob/main/README.md',
   ]) {
     const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8), (line) => cell(line, 3, source)));
     assert.equal(result.status, 1, `${source}\n${result.stdout}`);
-    assert.match(result.stderr, /row 8 cites T3 Code without a file link right after the read date/);
+    assert.match(result.stderr, /row 8 cites T3 Code with a link that is not a T3 Code file, or without one right after the read date/);
   }
   const anchored = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
     (line) => cell(line, 3, 'Read 2026-12-01: https://github.com/pingdotgg/t3code/blob/89ba000/apps/server/src/a.test.ts#L1-L9')));
   assert.equal(anchored.status, 0, anchored.stderr);
+  const license = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+    (line) => cell(line, 3, 'Read 2026-12-01: https://github.com/pingdotgg/t3code/blob/main/LICENSE')));
+  assert.equal(license.status, 0, license.stderr);
 });
 
 test('the claims check refuses a blank or unknown check', (t) => {
@@ -110,15 +122,30 @@ test('the claims check refuses a blank or unknown check', (t) => {
 });
 
 test('the claims check refuses a check path outside the repository', (t) => {
-  let outside;
-  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8), (line) => cell(line, 4, '`docs/../../cortex-claims-outside.txt`')),
-    (temp) => {
-      outside = join(dirname(temp), 'cortex-claims-outside.txt');
-      writeFileSync(outside, 'outside the repository\n');
-    });
-  t.after(() => rmSync(outside, { force: true }));
+  const outside = (temp) => writeFileSync(join(dirname(temp), 'cortex-claims-outside.txt'), 'outside the repository\n');
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8), (line) => cell(line, 4, '`docs/../../cortex-claims-outside.txt`')), outside);
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /row 8's check names a path that does not exist in this repository: docs\/\.\.\/\.\.\/cortex-claims-outside\.txt/);
+  // Beside a test that exists, an absolute, parent-relative or home path is still resolved and refused.
+  for (const path of ['/etc/hosts', '../cortex-claims-outside.txt', './../cortex-claims-outside.txt', '~/cortex-claims-outside.txt']) {
+    const beside = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8), (line) => cell(line, 4, `${checkOf(line)} \`${path}\``)), outside);
+    assert.equal(beside.status, 1, `${path}\n${beside.stdout}`);
+    assert.ok(beside.stderr.includes(`row 8's check names a path that does not exist in this repository: ${path}`), beside.stderr);
+  }
+  const inside = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8), (line) => cell(line, 4, `${checkOf(line)} \`docs/../README.md\``)));
+  assert.equal(inside.status, 0, inside.stderr);
+});
+
+test('the claims check does not read tests from a test file that links outside the repository', (t) => {
+  const name = 'a fixture test declared only in a file outside the repository';
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8), (line) => cell(line, 4, `Test "${name}"`)), (temp) => {
+    const outside = join(dirname(temp), 'outside.test.js');
+    writeFileSync(outside, `import { test } from 'node:test';\ntest('${name}', () => {});\n`);
+    symlinkSync(outside, join(temp, 'packages/host/test/zz-outside.test.js'));
+  });
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /packages\/host\/test\/zz-outside\.test\.js: the test file resolves outside this repository/);
+  assert.ok(result.stderr.includes(`row 8's check names a test that does not exist: "${name}"`), result.stderr);
 });
 
 test('the claims check refuses a test named in the wrong test file', (t) => {
@@ -130,17 +157,61 @@ test('the claims check refuses a test named in the wrong test file', (t) => {
   const right = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
     (line) => cell(line, 4, `Test "${name}" in \`packages/host/test/host.test.js\``)));
   assert.equal(right.status, 0, right.stderr);
+  // The file after "in" is read the way test files are indexed: any spacing, and ./ or a normalized path.
+  for (const where of ['in  `packages/host/test/peers.test.js`', 'in `./packages/host/test/peers.test.js`', 'in `packages/host/src/../test/peers.test.js`']) {
+    const spaced = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8), (line) => cell(line, 4, `Test "${name}" ${where}`)));
+    assert.equal(spaced.status, 1, `${where}\n${spaced.stdout}`);
+    assert.ok(spaced.stderr.includes(`row 8's check names a test that is not in packages/host/test/peers.test.js: "${name}"`), spaced.stderr);
+  }
+  const unread = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+    (line) => cell(line, 4, `Test "${name}" in \`packages/host/test/nothing.test.js\``)));
+  assert.equal(unread.status, 1, unread.stdout);
+  assert.match(unread.stderr, /row 8's check names tests in a test file this script cannot read: packages\/host\/test\/nothing\.test\.js/);
+});
+
+test('the claims check indexes active test declarations by the names Node shows', (t) => {
+  const name = 'a fixture test inside a block comment';
+  const commented = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+    (line) => cell(line, 4, `Test "${name}" in \`packages/host/test/memory.test.js\``)),
+  (temp) => appendFileSync(join(temp, 'packages/host/test/memory.test.js'), `\n/*\ntest('${name}', () => {});\n*/\n`));
+  assert.equal(commented.status, 1, commented.stdout);
+  assert.ok(commented.stderr.includes(`row 8's check names a test that does not exist: "${name}"`), commented.stderr);
+  const pin = "the scorecard lists the memory row as not assessed until T3 Code's session code is read";
+  const shown = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+    (line) => cell(line, 4, `Test "${pin}" in \`packages/host/test/memory.test.js\``)));
+  assert.equal(shown.status, 0, shown.stderr);
 });
 
 test('the claims check refuses a second scored section', (t) => {
   const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace('## How to change a row',
-    '## Level\n\n| # | Row | Cortex | T3 Code | Check |\n|---|---|---|---|---|\n| 34 | Extra | Fixture. | Fixture. | |\n\n## How to change a row'));
+    `## Level\n\n${table}\n## How to change a row`));
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /the section "Level" appears 2 times/);
   const other = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace('## How to change a row',
-    '## Level, continued\n\n| # | Row | Cortex | T3 Code | Check |\n|---|---|---|---|---|\n| 34 | Extra | Fixture. | Fixture. | |\n\n## How to change a row'));
+    `## Level, continued\n\n${table}\n## How to change a row`));
   assert.equal(other.status, 1, other.stdout);
   assert.match(other.stderr, /unexpected section "Level, continued"/);
+});
+
+test('the claims check reads scorecard sections as Markdown renders them', (t) => {
+  const fenced = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(/^## Level\n[\s\S]*?(?=^## Behind today)/m,
+    (part) => `\`\`\`markdown\n${part}\`\`\`\n\n`));
+  assert.equal(fenced.status, 1, fenced.stdout);
+  assert.match(fenced.stderr, /the section "Level" is missing/);
+  const setext = changedCopy(t, 'docs/SUPERIORITY.md', (md) => `${md}\nLevel\n-----\n\n${table}`);
+  assert.equal(setext.status, 1, setext.stdout);
+  assert.match(setext.stderr, /the section "Level" appears 2 times/);
+  const howTo = changedCopy(t, 'docs/SUPERIORITY.md', (md) => `${md}\n${table}`);
+  assert.equal(howTo.status, 1, howTo.stdout);
+  assert.match(howTo.stderr, /a table outside the scored sections \(under "How to change a row"\)/);
+});
+
+test('the claims check refuses a row number used twice', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(7), (line) => `${line}\n${line.replace(
+    /The host source is [\d,]+ lines and browser assets are [\d,]+ lines/, 'The host source is 0 lines and browser assets are 0 lines')}`)
+    .replace(/ahead on (\d+) rows/, (_, n) => `ahead on ${Number(n) + 1} rows`));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /row 7 appears 2 times/);
 });
 
 test('the claims check reads the row 7 line counts from its Cortex cell', (t) => {

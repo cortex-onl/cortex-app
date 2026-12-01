@@ -935,9 +935,19 @@ test('the scorecard lists the memory row as not assessed until T3 Code\'s sessio
   for (const scored of ['Ahead today', 'Level', 'Behind today']) assert.doesNotMatch(section(scored), /^\| 30 \|/m);
   const cells = row.split('|').map((cell) => cell.trim());
   assert.match(cells[3], /inside the account home/);
+  assert.match(cells[3], /passes the host’s ownership, permission and link checks/);
+  assert.match(cells[3], /does not exercise a real proposal queue\./);
   assert.match(cells[4], /^Not assessed\./);
-  assert.match(cells[4], /The session and orchestration code was not read\./);
-  assert.match(cells[5], /exact proposal-only argv/);
-  assert.match(cells[5], /memory refuses a host home outside the account home and a symlinked output directory/);
+  assert.match(cells[4], /T3 Code’s server source, including its session and orchestration code, was not read for this row\./);
+  assert.doesNotMatch(cells[4], /apps\/server\/src/);
+  for (const name of [
+    'memory capture runs only on request and uses the exact proposal-only argv',
+    'memory refuses a host home outside the account home and a symlinked output directory',
+    'memory refuses a substituted event log symlink',
+    'memory refuses a transcript destination below an unsafe writable ancestor',
+    'memory refuses running and approval-waiting turns without writing or spawning',
+    'memory operations enforce the read and control scopes for paired devices',
+  ]) assert.ok(cells[5].includes(`"${name}"`), name);
+  assert.match(scorecard, /Row 30 is not scored; its sources were read 2026-12-01\./);
   assert.match(scorecard, /One row is not assessed\./);
 });

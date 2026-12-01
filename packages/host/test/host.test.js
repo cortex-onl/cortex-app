@@ -422,6 +422,33 @@ test('every refusal names the field and says how to fix it', async () => {
   }
 });
 
+// Count the top-level arguments of a call from just after its opening parenthesis. A trailing comma with nothing
+// after it does not count as an argument, and neither does a comment.
+function countArgs(source, start) {
+  let depth = 0; let commas = 0; let content = false; let quote = null;
+  for (let i = start; i < source.length; i += 1) {
+    const c = source[i];
+    if (quote) { if (c === '\\') i += 1; else if (c === quote) quote = null; continue; }
+    if (c === '/' && source[i + 1] === '/') { const end = source.indexOf('\n', i); i = end < 0 ? source.length : end; continue; }
+    if (c === '/' && source[i + 1] === '*') { const end = source.indexOf('*/', i + 2); i = end < 0 ? source.length : end + 1; continue; }
+    if (c === "'" || c === '"' || c === '`') { quote = c; content = true; }
+    else if ('([{'.includes(c)) { depth += 1; content = true; }
+    else if (')]}'.includes(c)) { if (depth === 0) break; depth -= 1; }
+    else if (c === ',' && depth === 0) { commas += 1; content = false; }
+    else if (!/\s/.test(c)) content = true;
+  }
+  return commas + (content ? 1 : 0);
+}
+
+test('the bad_field scan counts arguments, not a trailing comma or a comment', () => {
+  const args = (source) => countArgs(source, source.indexOf('(') + 1);
+  assert.equal(args("new ApiError(400, 'bad_field', 'm', 'f',\n  // the field\n)"), 4);
+  assert.equal(args("new ApiError(400, 'bad_field', 'm', 'f', /* the field */)"), 4);
+  assert.equal(args("new ApiError(400, 'bad_field', 'm', 'f', 'x',\n)"), 5);
+  assert.equal(args("new ApiError(400, 'bad_field', 'm', fix(a, b), 'x', // the field\n)"), 5);
+  assert.equal(args("new ApiError(400, 'bad_field', 'it\\'s, here', 'f / g', 'x')"), 5);
+});
+
 test('every bad_field refusal in the host names its field', () => {
   const dir = new URL('../src/', import.meta.url);
   const files = ['', 'agents/'].flatMap((sub) => readdirSync(new URL(sub, dir))
@@ -430,19 +457,8 @@ test('every bad_field refusal in the host names its field', () => {
   for (const file of files) {
     const source = readFileSync(file, 'utf8');
     for (const match of source.matchAll(/new ApiError\(\s*\d+,\s*'bad_field',/g)) {
-      // Count the top-level arguments of this call: status, code, message, fix and field. A trailing comma
-      // with nothing after it does not count as an argument.
-      let depth = 0; let commas = 0; let content = false; let quote = null;
-      for (let i = match.index + 'new ApiError('.length; i < source.length; i += 1) {
-        const c = source[i];
-        if (quote) { if (c === '\\') i += 1; else if (c === quote) quote = null; continue; }
-        if (c === "'" || c === '"' || c === '`') { quote = c; content = true; }
-        else if ('([{'.includes(c)) { depth += 1; content = true; }
-        else if (')]}'.includes(c)) { if (depth === 0) break; depth -= 1; }
-        else if (c === ',' && depth === 0) { commas += 1; content = false; }
-        else if (!/\s/.test(c)) content = true;
-      }
-      const args = commas + (content ? 1 : 0);
+      // The arguments are status, code, message, fix and field.
+      const args = countArgs(source, match.index + 'new ApiError('.length);
       seen += 1;
       const line = source.slice(0, match.index).split('\n').length;
       assert.equal(args, 5, `${file.pathname.split('/src/')[1]}:${line} must pass the field`);
