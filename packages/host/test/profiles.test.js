@@ -1117,6 +1117,10 @@ test('git status and review refuse a repository that contains a saved profile fo
   const denied = (err) => refusal(err, 409, 'profile_workspace_overlap', 'cwd');
   await assert.rejects(h.call('git.status', { id: session.id }), denied);
   await assert.rejects(h.call('git.review', { id: session.id }), denied);
+  // Writes refuse the same known overlap before any Git command runs.
+  await assert.rejects(h.call('git.commit', { id: session.id, message: 'overlap', paths: ['account-config'] }), denied);
+  await assert.rejects(h.call('git.push', { id: session.id }), denied);
+  await assert.rejects(h.call('git.pr', { id: session.id, title: 'overlap' }), denied);
   assert.equal(existsSync(log), false);
   restoreBins();
   await h.call('profiles.delete', { name: 'nested' });

@@ -822,11 +822,16 @@ export class GitOps {
 
   isWriting(session) { return [...this.#writing].some((entry) => overlaps(session, entry.session)); }
 
-  async #write(session, action, event, input) {
+  // Writes refuse a known profile overlap before any Git command runs, as reads do.
+  #write(session, action, event, input) {
+    return this.#guarded(session, (discovery) => this.#writeBound(session, action, event, input, discovery));
+  }
+
+  async #writeBound(session, action, event, input, discovery) {
     const checkpoints = this.#hub.checkpoints;
     if ([...checkpoints.active.keys()].some((other) => overlaps(session, other)) ||
         this.#hub.pending(session.id).length || session.state === 'running' || session.state === 'waiting') throw busy();
-    const ctx = await bindCheckout(session, this.#children);
+    const ctx = await bindCheckout(session, this.#children, discovery);
     if ([...this.#writing].some((entry) => entry.lock === ctx.lock || overlaps(session, entry.session))) throw busy();
     let release;
     try { release = checkpoints.reserveWorkspace(session); }
