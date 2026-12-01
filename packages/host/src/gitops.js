@@ -4,8 +4,10 @@ import { constants, lstatSync, readdirSync, realpathSync, rmSync } from 'node:fs
 import { homedir } from 'node:os';
 import { chmod, copyFile, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { committedChanges } from './changes.js';
 import { bindWorkspace, directoryIdentity, identity, overlaps, signature, statIfPresent } from './checkpoint-workspace.js';
+import { DESTINATION_CHANGED } from './git-pack-guard.js';
 import { repository } from './worktrees.js';
 import { ApiError, newId } from './util.js';
 
@@ -602,8 +604,23 @@ async function guardPushDestination({ path, canonical, configured, id }) {
         directoryIdentity(canonical) === id &&
         !(await statIfPresent(join(canonical, '.git')))) return;
   } catch { /* The destination disappeared or became inaccessible. */ }
-  throw new ApiError(409, 'push_rejected', 'The local push destination changed during the operation.',
+  throw new ApiError(409, 'push_rejected', DESTINATION_CHANGED,
     'Inspect the configured local remote and its branch before retrying.');
+}
+
+function shellQuote(value) {
+  return `'${String(value).replaceAll("'", `'\\''`)}'`;
+}
+
+function localPackCommand(pack, id) {
+  const match = /^(\d+):(\d+)$/.exec(String(id));
+  if ((pack !== 'git-receive-pack' && pack !== 'git-upload-pack') || !match) throw new Error('pack identity');
+  const script = fileURLToPath(new URL('./git-pack-guard.js', import.meta.url));
+  return `${shellQuote(process.execPath)} ${shellQuote(script)} ${match[1]} ${match[2]} ${pack}`;
+}
+
+function destinationChanged(stderr = '') {
+  return String(stderr).split(/\r?\n/).includes(DESTINATION_CHANGED);
 }
 
 async function destination(ctx, remote, { push = false } = {}) {
@@ -676,9 +693,8 @@ async function destination(ctx, remote, { push = false } = {}) {
   if (push && localPath) {
     try {
       const bound = await bindLocalRepository(localPath);
-      // A terminal /. keeps Git's implicit .git suffix inside the bound directory.
-      const url = (bound.canonical === sep ? bound.canonical : bound.canonical + sep) + '.';
-      return { url, github, helpers, localDestination: bound };
+      // The pack guard runs Git inside this directory, so a nested or sibling .git is not selected.
+      return { url: bound.canonical, github, helpers, localDestination: bound };
     } catch (error) {
       if (error instanceof ApiError) throw error;
       throw rejected('fatal: remote is not a Git repository', 'Check the remote and reconcile any divergent commits before pushing again.');
@@ -694,7 +710,10 @@ function githubRepo(host, path) {
 }
 
 async function publishedHead(ctx, transport, ref) {
-  const output = await git(ctx, ['ls-remote', '--heads', '--', 'cortex-target', ref],
+  const upload = transport.localDestination
+    ? [`--upload-pack=${localPackCommand('git-upload-pack', transport.localDestination.id)}`]
+    : [];
+  const output = await git(ctx, ['ls-remote', '--heads', ...upload, '--', 'cortex-target', ref],
     { timeout: REMOTE_TIMEOUT, env: transport.env, localDestination: transport.localDestination });
   const suffix = '\t' + ref;
   const exact = output.split('\n').filter((line) => line.endsWith(suffix) && line.indexOf('\t') === line.length - suffix.length);
@@ -722,11 +741,18 @@ async function push(ctx, input, home) {
       throw rejected('Git could not prepare the push.', 'Check the repository configuration on the host.');
     }
     try {
+      const receivePack = transport.localDestination
+        ? localPackCommand('git-receive-pack', transport.localDestination.id)
+        : 'git-receive-pack';
       await git(ctx, ['push', '--no-verify', '--no-force', '--no-follow-tags', '--recurse-submodules=no',
-        '--receive-pack=git-receive-pack', '--', 'cortex-target', ref],
+        `--receive-pack=${receivePack}`, '--', 'cortex-target', ref],
       { timeout: REMOTE_TIMEOUT, env: transport.env, localDestination: transport.localDestination });
     } catch (error) {
       if (error instanceof ApiError) throw error;
+      if (destinationChanged(error.stderr)) {
+        throw new ApiError(409, 'push_rejected', DESTINATION_CHANGED,
+          'Inspect the configured local remote and its branch before retrying.');
+      }
       throw rejected(pushError(error.stderr), 'Check the remote and reconcile any divergent commits before pushing again.');
     }
     try {
@@ -735,6 +761,10 @@ async function push(ctx, input, home) {
       }
     } catch (error) {
       if (error instanceof ApiError) throw error;
+      if (destinationChanged(error.stderr)) {
+        throw new ApiError(409, 'push_rejected', DESTINATION_CHANGED,
+          'Inspect the configured local remote and its branch before retrying.');
+      }
       throw rejected('The push could not be confirmed.', 'Inspect the remote branch before retrying.');
     }
     const answer = { sha, remote, branch };

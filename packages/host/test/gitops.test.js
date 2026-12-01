@@ -1173,6 +1173,52 @@ test('Git push refuses a .git entry that is not a repository directory or gitfil
   assert.equal(headOrNull(remote, 'refs/heads/main'), null);
 });
 
+test('Git push refuses a repository swapped for the duration of the push', async (t) => {
+  for (const kind of ['new commit', 'commit the original already has']) {
+    await t.test(kind, async (t) => {
+      const { root, repo, remote, call, session } = await setup(t, { bare: true });
+      const other = join(root, 'replacement.git');
+      const away = join(root, 'away.git');
+      const marker = join(root, 'hook-ran');
+      const ref = 'refs/heads/main';
+      git(root, 'init', '-q', '--bare', '-b', 'main', other);
+      writeFileSync(join(other, 'hooks', 'post-receive'), `#!${process.execPath}
+require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran\\n');
+`, { mode: 0o755 });
+      if (kind === 'commit the original already has') git(repo, 'push', remote, 'main');
+      else git(repo, 'commit', '--allow-empty', '-qm', 'next work');
+      const sha = git(repo, 'rev-parse', 'HEAD');
+      const originalBefore = headOrNull(remote, ref);
+      const path = await session();
+      installGitWrapper(root, (gitBin) => `#!${process.execPath}
+const { spawnSync } = require('node:child_process');
+const { renameSync } = require('node:fs');
+const args = process.argv.slice(2);
+const swapping = args.includes('push');
+if (swapping) {
+  renameSync(${JSON.stringify(remote)}, ${JSON.stringify(away)});
+  renameSync(${JSON.stringify(other)}, ${JSON.stringify(remote)});
+}
+const child = spawnSync(${JSON.stringify(gitBin)}, args, { stdio: 'inherit' });
+if (swapping) {
+  renameSync(${JSON.stringify(remote)}, ${JSON.stringify(other)});
+  renameSync(${JSON.stringify(away)}, ${JSON.stringify(remote)});
+}
+process.exit(child.status ?? 1);
+`);
+      const response = await call('POST', path + '/git/push', {});
+      assert.equal(response.status, 409, JSON.stringify(response.data));
+      assert.equal(response.data.error?.code, 'push_rejected');
+      assert.equal(response.data.error?.message, 'The local push destination changed during the operation.');
+      assert.equal(existsSync(marker), false);
+      assert.equal(headOrNull(other, ref), null);
+      assert.equal(headOrNull(remote, ref), originalBefore);
+      if (kind === 'commit the original already has') assert.equal(originalBefore, sha);
+      else assert.equal(originalBefore, null);
+    });
+  }
+});
+
 test('A failed push confirmation does not return the remote URL', async (t) => {
   const { root, repo, call, session } = await setup(t, { bare: true });
   git(repo, 'remote', 'set-url', 'origin', 'http://127.0.0.1:9/org/repo.git');
