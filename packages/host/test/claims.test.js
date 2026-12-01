@@ -501,3 +501,51 @@ test('the claims check refuses test text hidden in link markup', (t) => {
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /row 8's check must use prose and balanced single-backtick code spans/);
 });
+
+// The separators are written as escapes so this file stays ASCII. The fixture source contains the raw characters.
+function lineSeparatorSource(separator, body) {
+  return 'import { test } from "node:test";\n' + body(separator);
+}
+
+function runFixtureTest(temp, file) {
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  const actual = spawnSync(process.execPath, ['--test', '--test-reporter=tap', file], { cwd: temp, env, encoding: 'utf8' });
+  assert.equal(actual.status, 0, actual.stderr);
+  return actual.stdout;
+}
+
+test('the claims check does not index a test call inside a string that contains U+2028 or U+2029', (t) => {
+  const file = 'packages/host/test/line-separator.test.js';
+  for (const separator of ['\u2028', '\u2029']) {
+    const source = lineSeparatorSource(separator, (mark) =>
+      'const s = "hello' + mark + 'test(\'phantom-ls\', () => {})";\n' + "test('real-one', () => {});\n");
+    const hidden = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+      (line) => cell(line, 4, 'Test "phantom-ls" in `' + file + '`')), (temp) => {
+      writeFileSync(join(temp, file), source);
+      const stdout = runFixtureTest(temp, file);
+      assert.match(stdout, /ok 1 - real-one/);
+      assert.doesNotMatch(stdout, /phantom-ls/);
+    });
+    assert.equal(hidden.status, 1, hidden.stdout + hidden.stderr);
+    assert.match(hidden.stderr, /row 8's check names a test that does not exist: "phantom-ls"/);
+    const shown = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+      (line) => cell(line, 4, 'Test "real-one" in `' + file + '`')), (temp) => writeFileSync(join(temp, file), source));
+    assert.equal(shown.status, 0, shown.stderr);
+  }
+});
+
+test('the claims check indexes a test name that contains U+2028 or U+2029', (t) => {
+  const file = 'packages/host/test/line-separator-name.test.js';
+  for (const separator of ['\u2028', '\u2029']) {
+    const name = 'hello' + separator + 'world';
+    const source = lineSeparatorSource(separator, (mark) => 'test("hello' + mark + 'world", () => {});\n');
+    const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+      (line) => cell(line, 4, 'Test "' + name + '" in `' + file + '`')), (temp) => {
+      writeFileSync(join(temp, file), source);
+      const stdout = runFixtureTest(temp, file);
+      assert.ok(stdout.includes('ok 1 - ' + name), stdout);
+    });
+    assert.equal(result.status, 0, result.stderr);
+  }
+});
