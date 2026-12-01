@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { constants } from 'node:fs';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { changes } from '../src/changes.js';
+import { which } from '../src/util.js';
 const changesHref = new URL('../src/changes.js', import.meta.url).href;
 
 function rootDir(t) {
@@ -83,4 +85,59 @@ process.stdout.write(JSON.stringify({
   const flags = Number(readFileSync(flagFile, 'utf8'));
   assert.ok(flags & constants.O_NOFOLLOW, `flags ${flags}`);
   assert.ok(flags & constants.O_NONBLOCK, `flags ${flags}`);
+});
+
+test('one index read keeps the review when a stand-in changes the index between reads', async (t) => {
+  const root = rootDir(t);
+  const repo = join(root, 'repo');
+  mkdirSync(repo, { mode: 0o700 });
+  git(repo, ['init', '-q', '-b', 'main']);
+  writeFileSync(join(repo, 'note.txt'), 'before\n');
+  git(repo, ['add', 'note.txt']);
+  git(repo, ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base']);
+  writeFileSync(join(repo, 'note.txt'), 'before\nedited\n');
+  const probe = spawnSync('git', ['-C', repo, 'ls-files', '-v', '--stage', '-z', '--full-name', '--', ':/'], { encoding: 'buffer' });
+  if (probe.status !== 0 || probe.stdout?.[1] !== 0x20 || !probe.stdout.includes(0x09)) {
+    t.skip('git ls-files -v --stage did not return a tag and a stage in one record');
+    return;
+  }
+  const realGit = which('git');
+  const bin = join(root, 'bin');
+  const trace = join(root, 'git.log');
+  mkdirSync(bin, { mode: 0o700 });
+  writeFileSync(join(bin, 'git'), `#!/usr/bin/env node
+const { appendFileSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(trace)}, JSON.stringify(args) + '\\n');
+const listed = args.includes('ls-files');
+const stage = listed && args.includes('--stage');
+const flags = listed && (args.includes('-v') || args.includes('-t'));
+if (listed && stage !== flags) {
+  spawnSync(${JSON.stringify(realGit)}, ['update-index', '--assume-unchanged', 'note.txt'], { stdio: 'ignore' });
+  if (flags && !stage) {
+    process.stdout.write('S missing-from-index.txt\\0');
+    process.exit(0);
+  }
+}
+const result = spawnSync(${JSON.stringify(realGit)}, args, { stdio: 'inherit' });
+process.exit(result.status ?? 1);
+`, { mode: 0o700 });
+  const previous = process.env.PATH;
+  process.env.PATH = `${bin}:${previous}`;
+  let result;
+  try {
+    result = await changes(realpathSync(repo));
+  } finally {
+    process.env.PATH = previous;
+  }
+  assert.equal(result.git, true, result.summary);
+  assert.equal(result.truncated, false, result.summary);
+  assert.deepEqual(result.files.map((file) => file.path), ['note.txt']);
+  assert.match(result.patch, /\n\+edited\n/);
+  const calls = readFileSync(trace, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const indexReads = calls.filter((args) => args.includes('ls-files') && (args.includes('--stage') || args.includes('-v') || args.includes('-t')));
+  assert.equal(indexReads.length, 1);
+  assert.ok(indexReads[0].includes('--stage'));
+  assert.ok(indexReads[0].includes('-v') || indexReads[0].includes('-t'));
 });

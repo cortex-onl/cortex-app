@@ -125,14 +125,50 @@ async function findWorktreeObjects(cwd) {
   }
 }
 
-function skipWorktreePaths(flags) {
-  const paths = [];
+// One `ls-files -v --stage` record is `TAG SPACE mode SPACE hash SPACE stage TAB path NUL`.
+// The tag and the stage come from that same record, so a flag cannot be applied to another snapshot.
+function parseCombinedIndex(buf) {
+  if (!Buffer.isBuffer(buf)) return null;
+  const records = [];
   let start = 0;
-  for (let i = 0; i <= flags.length; i++) {
-    if (i !== flags.length && flags[i] !== 0) continue;
-    const entry = flags.subarray(start, i);
+  for (let i = 0; i <= buf.length; i++) {
+    if (i !== buf.length && buf[i] !== 0) continue;
+    const entry = buf.subarray(start, i);
     start = i + 1;
-    if (entry.length >= 2 && (entry[0] === 0x53 || entry[0] === 0x73) && entry[1] === 0x20) paths.push(entry.subarray(2));
+    if (!entry.length) continue;
+    if (entry.length < 4 || entry[1] !== 0x20) return null;
+    const tag = entry[0];
+    const letter = (tag >= 0x41 && tag <= 0x5a) || (tag >= 0x61 && tag <= 0x7a) || tag === 0x3f;
+    if (!letter) return null;
+    const info = entry.subarray(2);
+    const tab = info.indexOf(0x09);
+    if (tab <= 0) return null;
+    const path = info.subarray(tab + 1);
+    if (!path.length) return null;
+    records.push({ tag, info: Buffer.concat([info, Buffer.from([0])]), path });
+  }
+  return records;
+}
+
+async function readCombinedIndex(git) {
+  for (const flag of ['-v', '-t']) {
+    const buf = await git(['ls-files', flag, '--stage', '-z', '--full-name', '--', ':/'], { encoding: 'buffer' });
+    if (buf === null) continue;
+    const parsed = parseCombinedIndex(buf);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
+function skipPaths(records) {
+  const paths = [];
+  const seen = new Set();
+  for (const record of records) {
+    if (record.tag !== 0x53 && record.tag !== 0x73) continue;
+    const key = record.path.toString('latin1');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    paths.push(record.path);
   }
   return paths;
 }
@@ -146,16 +182,15 @@ export async function reviewGit(cwd, compare) {
   const metadata = runGit(cwd, env);
   const inside = await metadata(['rev-parse', '--is-inside-work-tree']);
   if (inside?.trim() !== 'true') return null;
-  const [root, objects, format, head, branchName, entries, others, flags] = await Promise.all([
+  const [root, objects, format, head, branchName, others] = await Promise.all([
     metadata(['rev-parse', '--show-toplevel']),
     metadata(['rev-parse', '--path-format=absolute', '--git-path', 'objects']),
     metadata(['rev-parse', '--show-object-format']),
     metadata(['rev-parse', '--verify', '-q', 'HEAD']),
     metadata(['branch', '--show-current']),
-    metadata(['ls-files', '--stage', '--full-name', '-z', '--', ':/'], { encoding: 'buffer' }),
     metadata(['ls-files', '--others', '--exclude-standard', '-z']),
-    metadata(['ls-files', '-v', '-z', '--full-name', '--', ':/'], { encoding: 'buffer' }),
   ]);
+  const indexRecords = await readCombinedIndex(metadata);
   const branch = branchName?.trim() || null;
   const incomplete = () => compare({ branch, git: async () => null, others });
   const objectFormat = format?.trim();
@@ -163,7 +198,8 @@ export async function reviewGit(cwd, compare) {
   try { if (objects) reported = await realpath(objects.replace(/\n$/, '')); }
   catch { reported = null; }
   if (reported !== owned) return null;
-  if (!root || !['sha1', 'sha256'].includes(objectFormat) || entries === null || flags === null) return incomplete();
+  if (!root || !['sha1', 'sha256'].includes(objectFormat) || !indexRecords) return incomplete();
+  const entries = Buffer.concat(indexRecords.map((record) => record.info));
 
   const directory = await mkdtemp(join(tmpdir(), 'cortex-review-')).catch(() => null);
   if (!directory) return incomplete();
@@ -181,7 +217,7 @@ export async function reviewGit(cwd, compare) {
       await writeFile(join(directory, 'info', 'attributes'), rawAttributes, { mode: 0o600 });
     } catch { return incomplete(); }
     const index = await git(['update-index', '-z', '--index-info'], { input: entries });
-    const skipped = skipWorktreePaths(flags);
+    const skipped = skipPaths(indexRecords);
     const marked = skipped.length
       ? await git(['update-index', '--skip-worktree', '-z', '--stdin'], { input: Buffer.concat(skipped.map((path) => Buffer.concat([path, Buffer.from([0])]))) })
       : '';
