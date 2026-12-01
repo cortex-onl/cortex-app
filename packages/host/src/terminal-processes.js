@@ -27,6 +27,42 @@ async function until(check, ms) {
   return false;
 }
 
+// A shell the launcher has not reaped is still visible to kill(pid, 0). State Z or X is dead.
+export async function shellAlive(pid) {
+  if (!validPid(pid)) return false;
+  let signaled = false;
+  try {
+    process.kill(pid, 0);
+    signaled = true;
+  } catch (error) {
+    if (error.code !== 'EPERM') return false;
+    signaled = true;
+  }
+  if (process.platform === 'linux') {
+    try {
+      const row = linuxProcess(pid);
+      return !!row && !row.zombie;
+    } catch {
+      return false;
+    }
+  }
+  if (process.platform === 'darwin') {
+    try {
+      const { stdout } = await exec('/bin/ps', ['-o', 'stat=', '-p', String(pid)], {
+        encoding: 'utf8', timeout: 1000, maxBuffer: 1024, env: { LC_ALL: 'C' },
+      });
+      const state = stdout.trim();
+      if (!state) return false;
+      return !/^[ZX]/.test(state);
+    } catch (error) {
+      // A timed-out ps does not prove the process is a zombie. Keep the signal result.
+      if (error.killed) return signaled;
+      return false;
+    }
+  }
+  return signaled;
+}
+
 export function linuxProcess(pid) {
   if (!validPid(pid)) return null;
   let stat;

@@ -5,7 +5,7 @@ import * as sea from 'node:sea';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { ApiError, newId } from './util.js';
-import { stopLinuxPty } from './terminal-processes.js';
+import { shellAlive, stopLinuxPty } from './terminal-processes.js';
 import { TerminalReplay } from './terminal-replay.js';
 
 const inputLimit = 64 * 1024;
@@ -18,10 +18,6 @@ const quote = (arg) => "'" + arg.replaceAll("'", "'\\''") + "'";
 const macRelay = 'exec 3<&0; /bin/cat <&3 3<&- | { "$0" -q /dev/null /bin/sh -c "$1" 3<&-; s=$?; /usr/bin/pkill -P $$ -x cat 2>/dev/null; exit "$s"; }';
 const unavailable = () => new ApiError(501, 'terminal_unavailable', 'The system script program could not start an interactive terminal.',
   'Use macOS with BSD script or Linux with util-linux script on PATH, then open a new terminal.');
-
-function running(pid) {
-  try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
-}
 
 export function terminalWorkerArgs(config, moduleUrl = import.meta.url) {
   const payload = Buffer.from(JSON.stringify(config)).toString('base64url');
@@ -155,9 +151,11 @@ class Terminal {
         this.pty = startup.pty;
         this.append(Buffer.from(prefix.slice(newline + 1), 'latin1'));
         prefix = '';
-        // An interactive shell that exits immediately is a failed open.
-        Promise.race([this.done.then(() => false), delay(350).then(() => running(this.shellPid))])
-          .then((alive) => finish(alive && !this.exited && !this.workerClosing ? undefined : unavailable()));
+        // An interactive shell that has exited, including one its parent has not reaped, is a failed open.
+        Promise.race([
+          this.done.then(() => false),
+          delay(350).then(() => shellAlive(this.shellPid)).catch(() => false),
+        ]).then((alive) => finish(alive && !this.exited && !this.workerClosing ? undefined : unavailable()));
       };
       const onError = () => finish(unavailable());
       const timer = setTimeout(() => finish(unavailable()), 3000);

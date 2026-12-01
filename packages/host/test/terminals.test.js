@@ -417,6 +417,37 @@ test('terminal startup refuses a shell that exits immediately', async (t) => {
   } finally { process.env.SHELL = shell; }
 });
 
+function cCompiler() {
+  for (const name of ['gcc', 'clang', 'cc']) {
+    const probe = spawnSync(name, ['-dumpmachine'], { encoding: 'utf8', timeout: 5000 });
+    if (probe.status === 0 && probe.stdout.trim()) return name;
+  }
+  return '';
+}
+
+test('terminal startup refuses a shell that exits and stays unreaped', { timeout: 60000 }, async (t) => {
+  const h = await setup(t);
+  const compiler = cCompiler();
+  assert.ok(compiler, 'need a C compiler to build the unreaped-shell stand-in');
+  const bin = join(h.home, 'bin');
+  mkdirSync(bin);
+  const source = fileURLToPath(new URL('./terminal-unreaped-standin.c', import.meta.url));
+  const output = join(bin, 'script');
+  let built;
+  for (const link of [['-lutil'], []]) {
+    built = spawnSync(compiler, ['-O2', '-o', output, source, ...link], { encoding: 'utf8', timeout: 20000 });
+    if (built.status === 0) break;
+  }
+  assert.equal(built.status, 0, built.stderr || built.stdout);
+  chmodSync(output, 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = bin;
+  try {
+    await h.refuse(501, 'terminal_unavailable', 'POST', root, { cwd: h.project });
+    assert.deepEqual(await h.ok('GET', root), { terminals: [] });
+  } finally { process.env.PATH = path; }
+});
+
 test('terminal operations are documented over HTTP and callable from MCP and CLI where applicable', async (t) => {
   const h = await setup(t);
   const api = await h.ok('GET', '/openapi.json');
