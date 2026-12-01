@@ -9,7 +9,7 @@ const gid = process.getegid?.();
 function trustedDirectory(stat) {
   if (!stat.isDirectory() || (stat.uid !== uid && stat.uid !== 0)) return false;
   if (stat.mode & 0o1000) return true;
-  // An account may use umask 0002 with its own primary group.
+  // A non-sticky directory owned by this account and this effective group may be group-writable.
   const writableByOthers = stat.uid === uid && stat.gid === gid ? 0o002 : 0o022;
   return !(stat.mode & writableByOthers);
 }

@@ -76,6 +76,8 @@ Pair a phone from Devices, or with the CLI. Each invitation expires and works on
 
 When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription. Racer approvals go through the ordinary best-effort Web Push queue to eligible subscriptions, which can be absent, full, or fail. Race-merge requests are not sent by Web Push and are approved in the browser or the iPhone app. The iPhone Race view shows their approval card.
 
+Every ancestor of the push directory is checked. A non-sticky group-writable directory is accepted only when it is owned by the host account, its group is the effective group of the host process, and it is not world-writable, so members of that group are trusted. A sticky directory is accepted when it is owned by the host account or by root, without a group or world write check.
+
 The owner token file is mode 0600. The host stores only SHA-256 hashes of tokens it issues to paired devices in `devices.json`, also mode 0600.
 
 The calling host stores the peer’s full device token in mode 0600 `peers.json`.

@@ -1027,11 +1027,28 @@ test('push works in a private host directory beneath an owner-primary-group pare
 });
 
 test('the notifications section states when a push directory parent may be group-writable', () => {
-  const readme = readFileSync(new URL('../../../README.md', import.meta.url), 'utf8');
-  const notifications = readme.split('## Notifications')[1].split('\n## ')[0];
-  const sentence = 'The host folder\u2019s parent may be group-writable when its group is the host account\u2019s primary group.';
-  assert.equal(notifications.includes(sentence), true);
-  assert.equal(notifications.includes('protected from writes by untrusted local accounts'), false);
+  const sentences = [
+    'Every ancestor of the push directory is checked.',
+    'A non-sticky group-writable directory is accepted only when it is owned by the host account, its group is the effective group of the host process, and it is not world-writable, so members of that group are trusted.',
+    'A sticky directory is accepted when it is owned by the host account or by root, without a group or world write check.',
+  ];
+  const retired = 'The host folder\u2019s parent may be group-writable when its group is the host account\u2019s primary group.';
+  const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const readme = read('../../../README.md');
+  const passages = [
+    readme.split('## Notifications')[1].split('\n## ')[0],
+    read('../../../docs/CLAIMS.md'),
+    read('../../../site/index.html'),
+    read('../../../site/index.md'),
+    read('../src/docs.js'),
+    read('../../../site/llms.txt'),
+    read('../../../site/cortex-host.llms.txt'),
+  ];
+  for (const passage of passages) {
+    for (const sentence of sentences) assert.equal(passage.includes(sentence), true, sentence);
+    assert.equal(passage.includes(retired), false);
+  }
+  assert.equal(passages[0].includes('protected from writes by untrusted local accounts'), false);
 });
 
 test('a credential cap counts every stored subscription and refuses the ninth', (t) => {
