@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -257,4 +257,19 @@ test('the claims check refuses a row with a test name that does not exist', (t) 
   ));
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /C6: no test named "nonexistent fixture test"/);
+});
+
+test('the claims check resolves parent segments after following directory links', (t) => {
+  const path = 'docs/fixture-dir/../README.md';
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+    (line) => cell(line, 4, '`' + path + '`')), (temp) => {
+    const outside = join(dirname(temp), 'outside');
+    mkdirSync(outside);
+    // Both files exist, so the refusal depends on how the parent segment is resolved.
+    writeFileSync(join(temp, 'docs/README.md'), 'inside the repository\n');
+    writeFileSync(join(dirname(temp), 'README.md'), 'outside the repository\n');
+    symlinkSync(outside, join(temp, 'docs/fixture-dir'), 'dir');
+  });
+  assert.equal(result.status, 1, result.stdout);
+  assert.ok(result.stderr.includes("row 8's check names a path that does not exist in this repository: " + path), result.stderr);
 });

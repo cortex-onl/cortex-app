@@ -1,7 +1,7 @@
 // Check proof references and the annotations on the public pages. The host suite runs the tests.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, realpathSync } from 'node:fs';
-import { join, posix, resolve, sep } from 'node:path';
+import { isAbsolute, join, posix, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
@@ -116,13 +116,14 @@ function decodeLiteral(body) {
   });
 }
 
-// A path inside this repository after resolving links. Returns false for a path that leaves it or is missing.
-function inRepository(root, path) {
+// Let the filesystem resolve links before parent segments, and return the canonical in-tree path.
+function repositoryPath(root, path) {
   try {
-    const real = realpathSync(resolve(root, path));
-    return real === root || real.startsWith(root + sep);
+    const base = root.endsWith(sep) ? root : root + sep;
+    const real = realpathSync.native(isAbsolute(path) ? path : base + path);
+    if (real === root || real.startsWith(base)) return real;
   } catch {
-    return false;
+    // Missing or unresolvable paths cannot supply evidence.
   }
 }
 
@@ -136,7 +137,7 @@ function testNames(root) {
   const outside = [];
   for (const file of readdirSync(dir).filter((name) => name.endsWith('.test.js'))) {
     const key = `packages/host/test/${file}`;
-    if (!inRepository(root, key)) { outside.push(key); continue; }
+    if (!repositoryPath(root, key)) { outside.push(key); continue; }
     const source = activeSource(readFileSync(join(dir, file), 'utf8'));
     const own = new Set();
     for (const match of source.matchAll(/^\s*test\(\s*(['"])((?:\\[\s\S]|(?!\1)[^\\\n])*)\1\s*,/gm)) {
@@ -265,7 +266,7 @@ function checkCellProblems(root, cell, names, claimIds) {
   const refs = [...prose.matchAll(/\bclaim (C\d+)\b/g)].map((match) => match[1]);
   for (const test of tests) if (!names.has(test)) problems.push(`names a test that does not exist: "${test}"`);
   for (const path of paths) {
-    if (path.startsWith('~') || !inRepository(root, path)) problems.push(`names a path that does not exist in this repository: ${path}`);
+    if (path.startsWith('~') || !repositoryPath(root, path)) problems.push(`names a path that does not exist in this repository: ${path}`);
   }
   for (const id of refs) if (!claimIds.has(id)) problems.push(`names a claim that does not exist: ${id}`);
   if (!tests.length && !paths.length && !refs.length) problems.push('names no test, repository path or claim');
@@ -273,7 +274,7 @@ function checkCellProblems(root, cell, names, claimIds) {
 }
 
 export async function checkClaims(directory = repo) {
-  const root = realpathSync(directory);
+  const root = realpathSync.native(directory);
   const errors = [];
   const warnings = [];
   const claims = new Map();
