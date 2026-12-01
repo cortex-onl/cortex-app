@@ -3,6 +3,9 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { identity, signature } from '../checkpoint-workspace.js';
 
+// The ask-mode patch sentence: the API mode text, the guides and the app-server transport share it.
+export const CODEX_PATCH = 'In ask, Cortex offers one-time approval for supported Codex patch requests with a complete preview and verified in-folder targets. Existing targets must be regular files without links. Cortex refuses other patch requests in ask.';
+
 const PROTECTED_DIRS = new Set(['.git', '.codex', '.agents']);
 const COMMAND_LABELS = { command: 'shell', humanCommand: 'Codex human checkpoint', writeStdin: 'terminal input' };
 const DEFAULT_DECISIONS = ['accept', 'acceptForSession', 'decline', 'cancel'];

@@ -11,6 +11,7 @@ import { runInNewContext } from 'node:vm';
 import { createHost } from '../src/server.js';
 import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
 import { procHooks } from '../src/agents/proc.js';
+import { CODEX_PATCH } from '../src/ops.js';
 
 const command = fileURLToPath(new URL('./fixtures/codex-app-server.js', import.meta.url));
 
@@ -139,6 +140,10 @@ test('Codex ask waits for one-time approval and applies the complete in-folder p
   const codex = agents.find((a) => a.id === 'codex');
   assert.equal(codex.transport, 'codex app-server (stdio)');
   assert.match(codex.approvals, /relays Codex approval requests/);
+  // Site round 4 grok F2: the running host states the shared ask-mode patch sentence, not the older one.
+  assert.ok(codex.approvals.includes(CODEX_PATCH), codex.approvals);
+  assert.doesNotMatch(codex.approvals, /asks once for each in-folder patch/);
+  assert.match(codex.approvals, /The exec JSON fallback records each file change Codex reports after the device and inode check and the link check, without that path check/);
   assert.equal(h.trace().filter((m) => m.probe === 'app-server').length, beforeRefresh + 1);
 });
 
@@ -612,6 +617,28 @@ test('Codex sees a same-path executable upgrade before starting a new session', 
   assert.equal(refreshed.agents.find((a) => a.id === 'codex').transport, 'codex app-server (stdio)');
 });
 
+test('Codex workspace audit accepts a delete whose file is gone or still one regular file, as the edits sentence says', async (t) => {
+  const { isWorkspaceChange } = await import('../src/agents/codex-approval.js');
+  const { directoryIdentity } = await import('../src/checkpoint-workspace.js');
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'cortex-codex-delete-')));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, 'dir'));
+  writeFileSync(join(cwd, 'dir', 'still.txt'), 'still\n');
+  writeFileSync(join(cwd, 'dir', 'twice.txt'), 'twice\n');
+  linkSync(join(cwd, 'dir', 'twice.txt'), join(cwd, 'dir', 'twice-link.txt'));
+  writeFileSync(join(cwd, 'moved-to.txt'), 'moved\n');
+  const id = directoryIdentity(cwd);
+  const change = (path, kind) => [{ path, kind, diff: '' }];
+
+  assert.equal(isWorkspaceChange(cwd, change(join(cwd, 'dir', 'gone.txt'), { type: 'delete' }), id), true);
+  assert.equal(isWorkspaceChange(cwd, change(join(cwd, 'dir', 'still.txt'), { type: 'delete' }), id), true);
+  assert.equal(isWorkspaceChange(cwd, change(join(cwd, 'dir', 'twice.txt'), { type: 'delete' }), id), false);
+  assert.equal(isWorkspaceChange(cwd, change(join(cwd, 'dir', 'twice.txt'), { type: 'update' }), id), false);
+  assert.equal(isWorkspaceChange(cwd, change(join(cwd, 'dir', 'absent.txt'), { type: 'update' }), id), false);
+  assert.equal(isWorkspaceChange(cwd, change(join(cwd, 'old-name.txt'), { type: 'update', move_path: join(cwd, 'moved-to.txt') }), id), true);
+  assert.equal(isWorkspaceChange(cwd, change(join(cwd, 'moved-to.txt'), { type: 'update', move_path: join(cwd, 'never-made.txt') }), id), false);
+});
+
 test('Codex workspace audit accepts an alias above the canonical workspace', async (t) => {
   const { isWorkspaceChange } = await import('../src/agents/codex-approval.js');
   const { directoryIdentity } = await import('../src/checkpoint-workspace.js');
@@ -919,6 +946,11 @@ test('Codex public mode and decision descriptions reach the host guide, OpenAPI 
   assert.match(mode, /no approval for an MCP tool call/);
   assert.match(mode, /Full keeps Codex's web search and MCP server defaults/);
   assert.match(mode, /device and inode saved when the session was created/);
+  // Site round 4 grok F1: the recorded-change sentence says what each transport checks.
+  assert.match(mode, /the app server records a completed file change only when/);
+  assert.match(mode, /a deleted path \(for a move, its old path\) is either gone or still a regular file with one link/);
+  assert.match(mode, /The exec JSON fallback records each file change Codex reports after the device and inode check and the link check, without that path check/);
+  assert.doesNotMatch(mode, /absent only as the final name/);
   assert.match(mode, /before the Codex transport starts, before each turn, and when recording an edit/);
   assert.match(mode, /does not replace that saved identity/);
   assert.match(mode, /hard link or symbolic link/);
@@ -1197,6 +1229,9 @@ test('the iPhone mode help says what the browser says about each mode', () => {
   assert.match(ask, /any path component inside the session folder/);
   const edits = new RegExp('\\("edits", "[^"]+", "([^"]*)"\\)').exec(swift)[1];
   assert.match(edits, /device and inode saved when the session was created/);
+  assert.match(edits, /a deleted path \(for a move, its old path\) is gone or still a regular file with one link/);
+  assert.match(edits, /The exec JSON fallback records reported edits after the folder and link checks/);
+  assert.doesNotMatch(edits, /deleted name is missing only/);
   assert.doesNotMatch(edits, /from thread start/);
   assert.doesNotMatch(edits, /captured at thread start/);
 });

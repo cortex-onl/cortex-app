@@ -853,7 +853,8 @@ test('a spawned child accepts a profile and a same-agent child inherits the pare
   assert.equal(spawnBody.profile.type, 'string');
   assert.match(guide, /inherits the parent profile when profile is omitted/);
   assert.match(guide, /still the one the parent used/);
-  assert.match(guide, /needs a peer that advertises identity-bound profile spawning, which this version and later do/);
+  assert.match(guide, /needs a peer that advertises identity-bound profile spawning, which this version does/);
+  assert.doesNotMatch(guide, /this version and later/);
   assert.equal(api.paths['/v1/sessions/{id}/children'].post['x-cortex-spawn-profile'], 'id');
 });
 
