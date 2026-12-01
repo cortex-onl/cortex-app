@@ -352,3 +352,40 @@ test('the claims check refuses indented blocks and blockquotes', (t) => {
     assert.match(result.stderr, /docs\/SUPERIORITY\.md:\d+: (?:scorecard lines must start at the left margin|blockquotes are forbidden)/);
   }
 });
+
+const t3Blob = 'https://github.com/pingdotgg/t3code/blob/';
+
+test('the claims check refuses a dated source hidden in an HTML comment', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+    (line) => cell(line, 3, '<!-- Read 2026-12-01: ' + t3Blob + 'main/README.md -->')));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /docs\/SUPERIORITY\.md:\d+: HTML is forbidden/);
+});
+
+test('the claims check refuses a Check citation hidden in an HTML comment', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+    (line) => cell(line, 4, '<!-- ' + checkOf(line) + ' -->')));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /docs\/SUPERIORITY\.md:\d+: HTML is forbidden/);
+});
+
+test('the claims check requires a bare URL after the read date', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+    (line) => cell(line, 3, 'Read 2026-12-01: [README](' + t3Blob + 'main/README.md)')));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /docs\/SUPERIORITY\.md:\d+: row 8: T3 Code source URLs must be bare/);
+});
+
+test('the claims check refuses a relative Markdown link beside a bare source', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+    (line) => cell(line, 3, 'Read 2026-12-01: ' + t3Blob + 'main/README.md and [tree](/pingdotgg/t3code/tree/main/docs)')));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /row 8: T3 Code source URLs must be bare/);
+});
+
+test('the claims check refuses a dated URL inside an inline code span', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+    (line) => cell(line, 3, '`Read 2026-12-01: ' + t3Blob + 'main/README.md`')));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /row 8: T3 Code source URLs must be bare/);
+});

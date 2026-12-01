@@ -253,6 +253,26 @@ function realDate(text) {
   return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d && date.getTime() <= Date.now();
 }
 
+function sourceProblems(evidence, section, location) {
+  const prose = evidence.replace(/`[^`]*`/g, (code) => ' '.repeat(code.length));
+  const urls = [...evidence.matchAll(/\b(?:[a-z][a-z0-9+.-]*:\/\/|www\.|mailto:)\S+/gi)];
+  if (/[\[\]]/.test(prose) || urls.some(({ 0: url, index }) => prose.slice(index, index + url.length) !== url)) {
+    return [`${location}: T3 Code source URLs must be bare. Markdown links and URLs in code spans are forbidden`];
+  }
+
+  const scored = section === 'Ahead today' || section === 'Level';
+  const source = /\bRead (\d{4}-\d{2}-\d{2}): /.exec(prose);
+  const problems = [];
+  if (scored && (!source || !realDate(source[1]))) {
+    problems.push(`${location} is in ${section} without a dated T3 Code source`);
+  }
+  if (urls.some(([url]) => !t3FileLink(url.replace(/[.,;)]+$/, '')))
+    || (scored && source && !urls.some(({ index }) => index === source.index + source[0].length))) {
+    problems.push(`${location} cites T3 Code with a link that is not a T3 Code file, or without one right after the read date`);
+  }
+  return problems;
+}
+
 // What is wrong with a scorecard Check cell: every quoted test name outside code must exist, and a test named
 // before "in `<test file>`" must be in that file; every repository path inside code must exist inside this
 // repository; and the cell must name at least one test, path or claim this script can find.
@@ -345,17 +365,9 @@ export async function checkClaims(directory = repo) {
 
     const claimIds = new Set([...read('docs/CLAIMS.md').matchAll(/^\|\s*(C\d+)\b/gm)].map((match) => match[1]));
     for (const { section, cells: [id, , , evidence, check], line } of rows) {
-      if (section !== 'Ahead today' && section !== 'Level') continue;
       const location = `${scorecardFile}:${line}: row ${id}`;
-      const source = /Read (\d{4}-\d{2}-\d{2}): (.+)$/.exec(evidence);
-      if (!source || !realDate(source[1])) {
-        errors.push(`${location} is in ${section} without a dated T3 Code source`);
-      } else {
-        const urls = (evidence.match(/[a-z][a-z0-9+.-]*:\/\/\S+/gi) || []).map((url) => url.replace(/[.,;)]+$/, ''));
-        if (!source[2].startsWith('https://') || !urls.length || urls.some((url) => !t3FileLink(url))) {
-          errors.push(`${location} cites T3 Code with a link that is not a T3 Code file, or without one right after the read date`);
-        }
-      }
+      errors.push(...sourceProblems(evidence, section, location));
+      if (section !== 'Ahead today' && section !== 'Level') continue;
       if (!check) { errors.push(`${location} is in ${section} without a check`); continue; }
       for (const problem of checkCellProblems(root, check, names, claimIds)) {
         errors.push(`${location}'s check ${problem}`);
