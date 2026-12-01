@@ -247,7 +247,7 @@ function sourceProblems(evidence, section, row, location) {
 // What is wrong with a scorecard Check cell: every quoted test name outside code must exist, and a test named
 // before "in `<test file>`" must be in that file; every repository path inside code must exist inside this
 // repository; and the cell must name at least one test, path or claim this script can find.
-function checkCellProblems(root, cell, names, claimIds) {
+function checkCellProblems(root, cell, names, claims) {
   const problems = [];
   // Blank code spans to spaces of the same length so positions in prose match positions in the cell.
   const prose = cell.replace(/`[^`]*`/g, (code) => ' '.repeat(code.length));
@@ -291,7 +291,7 @@ function checkCellProblems(root, cell, names, claimIds) {
   for (const path of paths) {
     if (path.startsWith('~') || !repositoryPath(root, path)) problems.push(`names a path that does not exist in this repository: ${path}`);
   }
-  for (const id of refs) if (!claimIds.has(id)) problems.push(`names a claim that does not exist: ${id}`);
+  for (const id of refs) if (!claims.has(id)) problems.push(`names a claim that does not exist: ${id}`);
   if (!tests.length && !paths.length && !refs.length) problems.push('names no test, repository path or claim');
   return problems;
 }
@@ -310,41 +310,6 @@ export async function checkClaims(directory = repo) {
   }
 
   for (const file of names.outside) errors.push(`${file}: the test file resolves outside this repository, so its tests are not read`);
-
-  const scorecard = scorecardRows(read(scorecardFile), errors);
-  if (scorecard) {
-    const { rows, intro } = scorecard;
-    const hostLines = sourceLines(root, 'packages/host/src', '.js') + sourceLines(root, 'packages/host/src/agents', '.js');
-    const webLines = sourceLines(root, 'packages/host/web');
-    const count = new Intl.NumberFormat('en-US');
-    const lineClaim = `The host source is ${count.format(hostLines)} lines and browser assets are ${count.format(webLines)} lines by \`wc -l\`.`;
-    // Row 7's line counts are checked in its Cortex cell, wherever the row is scored.
-    const weight = rows.find(({ cells }) => cells[0] === '7');
-    if (!weight?.cells[2].includes(lineClaim)) errors.push(`${scorecardFile}: stale source line counts. Expected: ${lineClaim}`);
-
-    const [unscored, ahead, level, behind] = scorecardSections.slice(0, 4)
-      .map((heading) => rows.filter(({ section }) => section === heading).length);
-    const unassessed = { 0: '', 1: ' One row is not assessed.' }[unscored] ?? ` ${unscored} rows are not assessed.`;
-    const tally = `Cortex is ahead on ${ahead} rows, level on ${level} and behind on ${behind}.${unassessed}`;
-    const sentences = intro.split(/(?<=[.!?])\s+/);
-    const at = sentences.findIndex((sentence) => sentence.startsWith('Cortex is ahead on '));
-    const said = at < 0 ? '' : [sentences[at], ...(/ not assessed\.$/.test(sentences[at + 1] || '') ? [sentences[at + 1]] : [])].join(' ');
-    const summaries = sentences.filter((sentence) => sentence.startsWith('Cortex is ahead on ') || / not assessed\.$/.test(sentence));
-    if (summaries.length !== (unscored ? 2 : 1) || said !== tally) {
-      errors.push(`${scorecardFile}: stale scorecard tally. Expected: ${tally}`);
-    }
-
-    const claimIds = new Set([...read('docs/CLAIMS.md').matchAll(/^\|\s*(C\d+)\b/gm)].map((match) => match[1]));
-    for (const { section, cells: [id, , , evidence, check], line } of rows) {
-      const location = `${scorecardFile}:${line}: row ${id}`;
-      errors.push(...sourceProblems(evidence, section, id, location));
-      if (section !== 'Ahead today' && section !== 'Level') continue;
-      if (!check) { errors.push(`${location} is in ${section} without a check`); continue; }
-      for (const problem of checkCellProblems(root, check, names, claimIds)) {
-        errors.push(`${location}'s check ${problem}`);
-      }
-    }
-  }
 
   const table = read('docs/CLAIMS.md').split(/^## Claims we make\s*$/m)[1]?.split(/^## /m)[0] || '';
   for (const line of table.split('\n').filter((row) => /^\|\s*C/.test(row))) {
@@ -377,6 +342,40 @@ export async function checkClaims(directory = repo) {
     }
   }
   if (!claims.size) errors.push('docs/CLAIMS.md: no claim rows found');
+
+  const scorecard = scorecardRows(read(scorecardFile), errors);
+  if (scorecard) {
+    const { rows, intro } = scorecard;
+    const hostLines = sourceLines(root, 'packages/host/src', '.js') + sourceLines(root, 'packages/host/src/agents', '.js');
+    const webLines = sourceLines(root, 'packages/host/web');
+    const count = new Intl.NumberFormat('en-US');
+    const lineClaim = `The host source is ${count.format(hostLines)} lines and browser assets are ${count.format(webLines)} lines by \`wc -l\`.`;
+    // Row 7's line counts are checked in its Cortex cell, wherever the row is scored.
+    const weight = rows.find(({ cells }) => cells[0] === '7');
+    if (!weight?.cells[2].includes(lineClaim)) errors.push(`${scorecardFile}: stale source line counts. Expected: ${lineClaim}`);
+
+    const [unscored, ahead, level, behind] = scorecardSections.slice(0, 4)
+      .map((heading) => rows.filter(({ section }) => section === heading).length);
+    const unassessed = { 0: '', 1: ' One row is not assessed.' }[unscored] ?? ` ${unscored} rows are not assessed.`;
+    const tally = `Cortex is ahead on ${ahead} rows, level on ${level} and behind on ${behind}.${unassessed}`;
+    const sentences = intro.split(/(?<=[.!?])\s+/);
+    const at = sentences.findIndex((sentence) => sentence.startsWith('Cortex is ahead on '));
+    const said = at < 0 ? '' : [sentences[at], ...(/ not assessed\.$/.test(sentences[at + 1] || '') ? [sentences[at + 1]] : [])].join(' ');
+    const summaries = sentences.filter((sentence) => sentence.startsWith('Cortex is ahead on ') || / not assessed\.$/.test(sentence));
+    if (summaries.length !== (unscored ? 2 : 1) || said !== tally) {
+      errors.push(`${scorecardFile}: stale scorecard tally. Expected: ${tally}`);
+    }
+
+    for (const { section, cells: [id, , , evidence, check], line } of rows) {
+      const location = `${scorecardFile}:${line}: row ${id}`;
+      errors.push(...sourceProblems(evidence, section, id, location));
+      if (section !== 'Ahead today' && section !== 'Level') continue;
+      if (!check) { errors.push(`${location} is in ${section} without a check`); continue; }
+      for (const problem of checkCellProblems(root, check, names, claims)) {
+        errors.push(`${location}'s check ${problem}`);
+      }
+    }
+  }
 
   function scan(file, check) {
     const source = read(file);

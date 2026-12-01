@@ -454,3 +454,13 @@ function assertContinuedName(t, continuation) {
   });
   assert.equal(result.status, 0, result.stderr);
 }
+
+test('the claims check refuses a claim outside the Claims we make registry', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8),
+    (line) => cell(line, 4, 'See claim C999.')), (temp) => {
+    appendFileSync(join(temp, 'docs/CLAIMS.md'),
+      '\n## Fixture appendix\n\n| C999 | Fixture prose | `file: README.md` `has: Cortex` |\n');
+  });
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /row 8's check names a claim that does not exist: C999/);
+});
