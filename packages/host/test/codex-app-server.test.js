@@ -220,6 +220,12 @@ test('Codex interrupts a pending approval and resumes its saved thread after a r
   const resumed = await h.call('POST', `/v1/sessions/${s.id}/turns`, { text: 'just reply' });
   assert.equal((await h.wait(s.id, 'turn_completed', resumed.after)).last_message, 'Resumed');
   assert.equal(h.trace().find((m) => m.method === 'thread/resume').params.threadId, 'fixture-thread');
+  const resumedConfig = h.trace().find((m) => m.method === 'thread/resume').params.config;
+  assert.equal(resumedConfig.web_search, 'disabled');
+  assert.deepEqual(resumedConfig.mcp_servers, {});
+  const startedConfig = h.trace().find((m) => m.method === 'thread/start').params.config;
+  assert.equal(startedConfig.web_search, 'disabled');
+  assert.deepEqual(startedConfig.mcp_servers, {});
   const last = await h.call('POST', `/v1/sessions/${s.id}/turns`, { text: 'command' });
   await h.wait(s.id, 'permission_requested', last.after);
   const { pid } = h.trace().findLast((m) => m.pid);
@@ -246,10 +252,53 @@ test('Codex without app-server support still runs and resumes through exec JSON'
   assert.equal((await h.wait(s.id, 'turn_completed', next.after)).last_message, 'Legacy reply');
   const [initial, resume] = h.trace().filter((m) => m.exec).map((m) => m.exec);
   assert.ok(initial.includes('read-only'));
+  assert.ok(initial.includes('web_search="disabled"'));
+  assert.ok(initial.includes('mcp_servers={}'));
   assert.deepEqual(resume.slice(0, 3), ['exec', 'resume', 'legacy-thread']);
   assert.ok(resume.includes('sandbox_mode="read-only"'));
+  assert.ok(resume.includes('web_search="disabled"'));
+  assert.ok(resume.includes('mcp_servers={}'));
+  const full = await h.session('full', 'first');
+  await h.wait(full.id, 'turn_completed');
+  const fullArgs = h.trace().filter((m) => m.exec).at(-1).exec;
+  assert.ok(fullArgs.includes('danger-full-access'));
+  assert.equal(fullArgs.includes('web_search="disabled"'), false);
+  assert.equal(fullArgs.includes('mcp_servers={}'), false);
   const { agents } = await h.call('GET', '/v1/agents?fresh=true');
   assert.equal(agents.find((a) => a.id === 'codex').transport, 'codex exec --json');
+});
+
+test('Codex ask and edits stop a web search or MCP tool call that still starts', async (t) => {
+  const h = await setup(t);
+  for (const mode of ['ask', 'edits']) {
+    for (const type of ['webSearch', 'mcpToolCall']) {
+      const s = await h.session(mode, `fixture network ${type}`);
+      const end = await h.wait(s.id, 'turn_failed');
+      assert.match(end.session.last_error.message, /web search or MCP tool call/);
+      assert.match(end.events.find((e) => e.type === 'permission.skipped').data.note, /stops the turn/);
+      assert.equal(h.trace().filter((m) => m.method === 'thread/start').at(-1).params.config.web_search, 'disabled');
+    }
+  }
+  const edits = h.trace().find((m) => m.method === 'thread/start' && m.params.sandbox === 'workspace-write').params.config;
+  assert.deepEqual(edits.mcp_servers, {});
+  assert.equal(edits.sandbox_workspace_write.network_access, false);
+  const full = await h.session('full', 'fixture network webSearch');
+  const done = await h.wait(full.id, 'turn_completed');
+  assert.equal(done.last_message, 'Network item');
+  assert.equal(h.trace().find((m) => m.method === 'thread/start' && m.params.sandbox === 'danger-full-access').params.config, undefined);
+});
+
+test('Codex exec fallback stops a web search or MCP tool call in ask and edits', async (t) => {
+  const h = await setup(t, { legacy: true });
+  for (const [mode, text] of [['ask', 'web search'], ['edits', 'mcp tool']]) {
+    const s = await h.session(mode, text);
+    const end = await h.wait(s.id, 'turn_failed');
+    assert.match(end.session.last_error.message, /web search or MCP tool call/);
+    assert.ok(end.events.some((e) => e.type === 'permission.skipped'));
+    const args = h.trace().filter((m) => m.exec).at(-1).exec;
+    assert.ok(args.includes('web_search="disabled"'));
+    assert.ok(args.includes('mcp_servers={}'));
+  }
 });
 
 const fixturePatch = (options) => `fixture patch ${JSON.stringify(options)}`;
@@ -469,6 +518,7 @@ test('Codex sees a same-path executable upgrade before starting a new session', 
 
 test('Codex workspace audit accepts an alias above the canonical workspace', async (t) => {
   const { isWorkspaceChange } = await import('../src/agents/codex-approval.js');
+  const { directoryIdentity } = await import('../src/checkpoint-workspace.js');
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'cortex-codex-alias-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const parent = join(root, 'physical');
@@ -478,11 +528,20 @@ test('Codex workspace audit accepts an alias above the canonical workspace', asy
   symlinkSync(parent, alias);
   mkdirSync(join(cwd, 'dir'));
   symlinkSync(join(cwd, 'dir'), join(cwd, 'link'));
+  writeFileSync(join(cwd, 'kept.txt'), 'kept\n');
+  const id = directoryIdentity(cwd);
+  const change = (path, type = 'add') => [{ path, kind: { type }, diff: '' }];
 
-  const change = (path) => [{ path, kind: { type: 'add' }, diff: '' }];
-  assert.equal(isWorkspaceChange(cwd, change(join(alias, 'project', 'new.txt'))), true);
-  assert.equal(isWorkspaceChange(cwd, change(join(alias, 'project', 'link', 'new.txt'))), false);
-  assert.equal(isWorkspaceChange(cwd, change(join(alias, 'new.txt'))), false);
+  assert.equal(isWorkspaceChange(cwd, change(join(alias, 'project', 'new.txt')), id), false);
+  assert.equal(isWorkspaceChange(cwd, change(join(alias, 'project', 'kept.txt'), 'update'), id), true);
+  assert.equal(isWorkspaceChange(cwd, change(join(alias, 'project', 'link', 'new.txt')), id), false);
+  assert.equal(isWorkspaceChange(cwd, change(join(alias, 'new.txt')), id), false);
+  assert.equal(isWorkspaceChange(cwd, change(join(cwd, 'dir', 'gone.txt'), 'delete'), id), true);
+  assert.equal(isWorkspaceChange(cwd, change(join(cwd, 'missing-dir', 'gone.txt'), 'delete'), id), false);
+  renameSync(cwd, cwd + '-old');
+  mkdirSync(cwd);
+  writeFileSync(join(cwd, 'kept.txt'), 'kept\n');
+  assert.equal(isWorkspaceChange(cwd, change(join(cwd, 'kept.txt'), 'update'), id), false);
 });
 
 test('Codex stand-in tests disable unrelated vendor discovery', async (t) => {
@@ -563,13 +622,23 @@ test('Codex supervised edits cannot overwrite an outside sentinel through a hard
   const outside = join(h.root, 'sentinel');
   writeFileSync(outside, 'keep\n');
   linkSync(outside, join(h.project, 'linked.txt'));
-  for (const mode of ['edits', 'ask']) {
-    const s = await h.session(mode, fixturePatch({ change: { path: 'linked.txt' } }));
-    const end = await h.wait(s.id, 'turn_completed');
-    assert.equal(readFileSync(outside, 'utf8'), 'keep\n');
-    assert.equal(end.last_message, 'Patch declined');
-    assert.ok(!end.events.some((e) => e.type === 'permission.auto'));
+  symlinkSync(outside, join(h.project, 'linked-sym.txt'));
+  const warning = /hard link or symbolic link/;
+  for (const path of ['linked.txt', 'linked-sym.txt']) {
+    for (const mode of ['edits', 'ask']) {
+      const s = await h.session(mode, fixturePatch({ change: { path } }));
+      const end = await h.wait(s.id, 'turn_failed');
+      assert.equal(readFileSync(outside, 'utf8'), 'keep\n');
+      assert.match(end.session.last_error.message, warning);
+      assert.match(end.events.find((e) => e.type === 'permission.skipped').data.note, warning);
+      assert.ok(!end.events.some((e) => e.type === 'permission.auto' || e.type === 'permission.requested'));
+    }
   }
+  const written = await h.session('edits', fixturePatch({ change: { path: 'linked.txt' }, writeBeforeStart: true }));
+  const stopped = await h.wait(written.id, 'turn_failed');
+  assert.equal(readFileSync(outside, 'utf8'), 'changed\n');
+  assert.match(stopped.session.last_error.message, warning);
+  assert.match(stopped.events.find((e) => e.type === 'permission.skipped').data.note, /may have written through that link/);
 });
 
 test('Codex ask declines a pending patch if its parent becomes a link or a different directory', async (t) => {
@@ -657,6 +726,12 @@ test('Codex public mode and decision descriptions reach the host guide, OpenAPI 
   assert.match(mode, /Cortex rechecks the paths when you allow/);
   assert.match(mode, /A process that can already write there could still change the paths after that check/);
   assert.match(mode, /Local Codex settings and configured arguments can override it/);
+  assert.match(mode, /web search to disabled on app-server thread start/);
+  assert.match(mode, /no approval for an MCP tool call/);
+  assert.match(mode, /stops the turn and records a warning/);
+  assert.match(mode, /Full keeps Codex's web search and MCP server defaults/);
+  assert.match(mode, /device and inode captured at thread start/);
+  assert.match(mode, /hard link or symbolic link/);
   assert.ok(guide.includes(mode));
   assert.equal(tools.find((x) => x.name === 'cortex_sessions_create').inputSchema.properties.mode.description, mode);
   const decision = spec.paths['/v1/permissions/{id}'].post.requestBody.content['application/json'].schema.properties.decision.description;

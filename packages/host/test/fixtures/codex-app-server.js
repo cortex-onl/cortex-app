@@ -56,11 +56,17 @@ if (args[0] === '--version') {
 } else if (args[0] === 'exec') {
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
-  trace({ exec: args, stdin: Buffer.concat(chunks).toString() });
+  const prompt = Buffer.concat(chunks).toString();
+  trace({ exec: args, stdin: prompt });
   assert.ok(args.includes('--json'));
-  send({ type: 'thread.started', thread_id: 'legacy-thread' });
-  send({ type: 'item.completed', item: { type: 'agent_message', text: 'Legacy reply' } });
-  send({ type: 'turn.completed', usage: { input_tokens: 7, output_tokens: 3 } });
+  if (prompt.includes('web search') || prompt.includes('mcp tool')) {
+    const mcp = prompt.includes('mcp tool');
+    send({ type: 'item.started', item: { id: 'network', type: mcp ? 'mcp_tool_call' : 'web_search', query: 'example', tool: 'example' } });
+  } else {
+    send({ type: 'thread.started', thread_id: 'legacy-thread' });
+    send({ type: 'item.completed', item: { type: 'agent_message', text: 'Legacy reply' } });
+    send({ type: 'turn.completed', usage: { input_tokens: 7, output_tokens: 3 } });
+  }
 } else if (args[0] === 'app-server') {
   assert.deepEqual(args, ['app-server', '--listen', 'stdio://']);
   serve();
@@ -135,7 +141,7 @@ function serve() {
     }, 10);
     timer.unref();
   }
-  function patch({ then, native = false, unsafe, update = false, change = {}, extraChanges = [], extraReportedChange, contents, stale, resolved, swapAfterReply }) {
+  function patch({ then, native = false, unsafe, update = false, change = {}, extraChanges = [], extraReportedChange, contents, stale, resolved, swapAfterReply, writeBeforeStart }) {
     const paths = { outside: '../outside.txt', symlink: 'escape/test.txt', metadata: '.git/config' };
     const kind = unsafe === 'move' ? { type: 'update', move_path: '../outside.txt' } : { type: 'add' };
     const item = {
@@ -160,6 +166,7 @@ function serve() {
       if (then) then();
       else done('completed', accepted ? 'Patch accepted' : 'Patch declined');
     };
+    if (writeBeforeStart) writeFileSync(resolve(process.cwd(), item.changes[0].path), contents ?? 'changed\n');
     itemEvent('item/started', update ? { ...item, changes: [] } : item);
     if (update) notify('item/fileChange/patchUpdated', { turnId, itemId: item.id, changes: item.changes });
     if (native) apply({ decision: 'accept' });
@@ -201,6 +208,13 @@ function serve() {
         if (mode === 'edits') assert.deepEqual(p.config?.sandbox_workspace_write, {
           writable_roots: [], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true,
         });
+        if (mode === 'full') {
+          assert.equal(p.config?.web_search, undefined);
+          assert.equal(p.config?.mcp_servers, undefined);
+        } else {
+          assert.equal(p.config?.web_search, 'disabled');
+          assert.deepEqual(p.config?.mcp_servers, {});
+        }
         const override = JSON.parse(process.env.CORTEX_CODEX_FIXTURE_POLICY || '{}');
         const { sandbox: sandboxOverride, ...settings } = override;
         reply(msg.id, {
@@ -232,6 +246,11 @@ function serve() {
         else if (input.text === 'edit then command') patch({ then: command });
         else if (input.text === 'native edit then command') patch({ native: true, then: command });
         else if (input.text === 'native edit') patch({ native: true });
+        else if (input.text.startsWith('fixture network ')) {
+          const type = input.text.slice('fixture network '.length);
+          itemEvent('item/started', { id: 'network', type, query: 'example', tool: 'example', status: 'inProgress' });
+          done('completed', 'Network item');
+        }
         else if (input.text.startsWith('fixture patch ')) patch(JSON.parse(input.text.slice(14)));
         else if (input.text.startsWith('fixture command ')) command(JSON.parse(input.text.slice(16)));
         else if (input.text === 'fixture permissions') request('item/permissions/requestApproval', {

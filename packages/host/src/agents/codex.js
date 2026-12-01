@@ -19,6 +19,7 @@ class CodexRun {
     args.push('--json', '--skip-git-repo-check');
     if (!s.native.thread_id) args.push('-s', SANDBOX[s.mode] || 'read-only');
     else args.push('-c', `sandbox_mode="${SANDBOX[s.mode] || 'read-only'}"`);
+    if (s.mode === 'ask' || s.mode === 'edits') args.push('-c', 'web_search="disabled"', '-c', 'mcp_servers={}');
     if (s.model) args.push('-m', s.model);
     args.push(...this.extra, ...(this.cfg.args || []), '--', '-');
     requireSessionWorkspace(s);
@@ -26,13 +27,22 @@ class CodexRun {
       let proc;
       try { proc = this.proc = start(this.cfg.command || 'codex', args, { cwd: s.cwd, env: this.cfg.env }); } catch (err) { reject(err); return; }
       proc.stdin.end(text);
-      let failure = null, finished = false;
+      let failure = null, finished = false, stoppedNetwork = false;
+      const stopNetwork = (item) => {
+        if (stoppedNetwork || s.mode === 'full' || (item?.type !== 'web_search' && item?.type !== 'mcp_tool_call')) return false;
+        stoppedNetwork = true;
+        failure = 'Codex started a web search or MCP tool call in ask or edits. Cortex stops the turn.';
+        this.io.emit('permission.skipped', { id: item.id, kind: 'other', title: 'Codex network tool', note: failure });
+        try { proc.kill('SIGTERM'); } catch { /* The process may already have exited. */ }
+        return true;
+      };
       onLines(proc.stdout, (line) => {
         let ev; try { ev = JSON.parse(line); } catch { return; }
         const item = ev.item || {};
         switch (ev.type) {
           case 'thread.started': s.native.thread_id = ev.thread_id; this.io.save(); this.io.emit('agent.ready', { model: s.model }); break;
           case 'item.started':
+            if (stopNetwork(item)) break;
             if (item.type === 'command_execution') this.io.emit('tool.started', { id: item.id, name: 'shell', kind: 'execute', title: `shell: ${String(item.command || '').slice(0, 160)}`, input: { command: item.command } });
             break;
           case 'item.completed':
@@ -44,6 +54,7 @@ class CodexRun {
               this.io.emit('tool.started', { id: item.id, name: 'apply_patch', kind: 'edit', title, input: { changes: item.changes } });
               this.io.emit('tool.completed', { id: item.id, status: item.status === 'failed' ? 'failed' : 'completed', output: '' });
             } else if (item.type === 'mcp_tool_call' || item.type === 'web_search') {
+              if (s.mode !== 'full') { stopNetwork(item); break; }
               const title = `${item.type}: ${item.tool || item.query || ''}`.slice(0, 200);
               this.io.emit('tool.started', { id: item.id, name: item.type, kind: item.type === 'web_search' ? 'fetch' : 'other', title, input: clip(item.arguments ?? item.query, 4000) });
               this.io.emit('tool.completed', { id: item.id, status: item.status === 'failed' ? 'failed' : 'completed', output: clip(item.result ?? '') });
@@ -77,7 +88,7 @@ const approvals = 'Cortex requests the mode’s Codex sandbox without approval p
 const execTransport = { transport: 'codex exec --json', approvals };
 const appTransport = {
   transport: 'codex app-server (stdio)',
-  approvals: 'Cortex relays Codex approval requests it can show in full. Ask starts read-only. In ask, Codex asks once for each in-folder patch with a complete preview. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Edits allows sandboxed workspace writes. Cortex declines explicit patch requests in edits. Codex can run trusted commands without asking in either mode. Full runs unrestricted without approval prompts.',
+  approvals: 'Cortex relays Codex approval requests it can show in full. Ask starts read-only. In ask and edits, Cortex sets Codex web search to disabled on app-server thread start, on thread resume, and on the exec JSON fallback. This app-server protocol has no approval for an MCP tool call, so ask and edits start with MCP servers turned off. If a web search or MCP tool call still starts in ask or edits, Cortex stops the turn and records a warning. Full keeps Codex\'s web search and MCP server defaults. In ask, Codex asks once for each in-folder patch with a complete preview. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Edits allows sandboxed workspace writes. Cortex declines explicit patch requests in edits. In edits, a completed file change is recorded only when the session folder still has the device and inode captured at thread start, an added or updated path exists, and a deleted path is absent only as the final name under real directories. If a file change in ask or edits starts on a hard link or symbolic link, Cortex stops the turn and records a warning, because Codex may have written through that link before Cortex saw the change. Codex can run trusted commands without asking in either mode. Full runs unrestricted without approval prompts.',
 };
 const probes = new WeakMap();
 const defaultConfig = {};

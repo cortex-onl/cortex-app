@@ -632,9 +632,9 @@ function renderNew() {
   const agentNotes = { local: 'Local option', hosted: 'Configured model server', test: 'Scripted test agent' };
   const pick = (a, type) => h('label', { class: 'pick' }, h('input', { type, name: 'agent', value: a.id, disabled: !a.available }), h('b', null, a.label), h('span', null, a.available ? (agentNotes[a.runs] || 'Uses the agent’s own login') : 'Unavailable on this host'));
   const modes = [
-    ['ask', 'Ask', 'The local tool loop asks about edits and commands. The Codex app server starts read-only. Cortex shows complete in-folder patches for one-time approval and rechecks their paths on Allow. Cortex shows supported command approvals. Trusted Codex commands can run without asking.'],
-    ['edits', 'Edits', 'The host allows local edit requests. The Codex app server can write in the sandboxed workspace. Cortex declines explicit patch requests and shows supported command approvals. Trusted commands can run without asking.'],
-    ['full', 'Full', 'The host skips approval prompts. Codex runs unrestricted.'],
+    ['ask', 'Ask', 'The local tool loop asks about edits and commands. The Codex app server starts read-only. Cortex shows complete in-folder patches for one-time approval and rechecks their paths on Allow. Cortex shows supported command approvals. Trusted Codex commands can run without asking. Ask and edits set Codex web search to disabled and start with MCP servers turned off. A web search, MCP tool call, hard link, or symbolic link stops the turn.'],
+    ['edits', 'Edits', 'The host allows local edit requests. The Codex app server can write in the sandboxed workspace. Cortex declines explicit patch requests and shows supported command approvals. Trusted commands can run without asking. A completed edit is recorded only when the session folder still has the device and inode from thread start, an added or updated path exists, and a deleted name is missing only under real directories. Ask and edits set Codex web search to disabled and start with MCP servers turned off. A web search, MCP tool call, hard link, or symbolic link stops the turn.'],
+    ['full', 'Full', 'The host skips approval prompts. Codex runs unrestricted and keeps its web search and MCP server defaults.'],
   ];
   const modeHelp = h('p', { class: 'note' }, modes[0][2]);
   const modeSel = h('select', { name: 'mode', 'aria-label': 'Approval mode', onchange: (e) => { modeHelp.textContent = modes.find((m) => m[0] === e.target.value)[2]; } }, modes.map((m) => h('option', { value: m[0] }, m[1])));

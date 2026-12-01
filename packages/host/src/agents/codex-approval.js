@@ -71,9 +71,65 @@ export function workspaceSnapshot(cwd, changes, { allowAliases = false } = {}) {
   }
 }
 
-/** Audit reported paths, including sources and move targets, after a sandboxed edit. */
-export function isWorkspaceChange(cwd, changes) {
-  return workspaceSnapshot(cwd, changes, { allowAliases: true }) !== null;
+function auditPath(cwd, target, missingLeaf) {
+  if (typeof target !== 'string' || !target || target.includes('\0') || target.split(/[\\/]/).includes('..')) return false;
+  const rel = workspaceRelative(cwd, target);
+  if (!rel) return false;
+  const parts = rel.split(sep);
+  if (parts.some((part) => PROTECTED_DIRS.has(part.toLowerCase()))) return false;
+  let parent = cwd;
+  for (const [index, part] of parts.entries()) {
+    const last = index === parts.length - 1;
+    const stat = lstatSync(resolve(parent, part), { bigint: true, throwIfNoEntry: false });
+    if (!stat) return last && missingLeaf;
+    if (last) return !stat.isSymbolicLink() && stat.isFile() && stat.nlink === 1n;
+    if (!stat.isDirectory()) return false;
+    parent = resolve(parent, part);
+  }
+  return false;
+}
+
+/**
+ * Audit a completed sandboxed edit. The session folder must still be the directory captured at
+ * thread start. An add or update must exist. A delete may omit only its final name, and every
+ * parent must be a real directory. A move may omit its source and must leave its destination.
+ */
+export function isWorkspaceChange(cwd, changes, expectedIdentity) {
+  if (typeof expectedIdentity !== 'string' || !expectedIdentity || !validChanges(changes)) return false;
+  try {
+    if (realpathSync(cwd) !== cwd) return false;
+    const root = lstatSync(cwd, { bigint: true });
+    if (!root.isDirectory() || identity(root) !== expectedIdentity) return false;
+    for (const { path, kind } of changes) {
+      const specs = kind.move_path == null
+        ? [{ target: path, missingLeaf: kind.type === 'delete' }]
+        : [{ target: path, missingLeaf: true }, { target: kind.move_path, missingLeaf: false }];
+      for (const spec of specs) {
+        if (!auditPath(cwd, spec.target, spec.missingLeaf)) return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The leaf of a file change when it is a symbolic link or a hard link. Directories are not hard links. */
+export function linkedFileTarget(cwd, changes) {
+  if (!validChanges(changes)) return null;
+  try {
+    if (realpathSync(cwd) !== cwd) return null;
+    for (const { path, kind } of changes) {
+      const targets = kind.move_path == null ? [path] : [path, kind.move_path];
+      for (const target of targets) {
+        const rel = workspaceRelative(cwd, target);
+        if (!rel) continue;
+        const stat = lstatSync(resolve(cwd, rel), { bigint: true, throwIfNoEntry: false });
+        if (stat?.isSymbolicLink() || (stat?.isFile() && stat.nlink > 1n)) return rel;
+      }
+    }
+  } catch { /* A missing path is not a link. */ }
+  return null;
 }
 
 export function filePermission(changes, reason) {

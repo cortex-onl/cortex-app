@@ -1,15 +1,25 @@
 // Codex app-server v2 over newline-delimited JSON-RPC on stdio.
 import { isDeepStrictEqual } from 'node:util';
 import { start, retryableStop } from './proc.js';
-import { commandChoices, commandPermission, filePermission, isWorkspaceChange, terminalRecipient, validChanges, workspaceSnapshot } from './codex-approval.js';
+import { commandChoices, commandPermission, filePermission, isWorkspaceChange, linkedFileTarget, terminalRecipient, validChanges, workspaceSnapshot } from './codex-approval.js';
+import { directoryIdentity } from '../checkpoint-workspace.js';
 import { requireSessionWorkspace } from '../session-workspace.js';
 import { APPROVAL_INPUT_LIMIT, clip, onLines, VERSION } from '../util.js';
 
+// This app-server protocol has no approval for an MCP tool call. Ask and edits turn those servers off.
+const SUPERVISED_CONFIG = { web_search: 'disabled', mcp_servers: {} };
+
 export const MODES = {
-  ask: { approvalPolicy: 'untrusted', sandbox: 'read-only', sandboxPolicy: { type: 'readOnly', networkAccess: false } },
+  ask: {
+    approvalPolicy: 'untrusted', sandbox: 'read-only', config: SUPERVISED_CONFIG,
+    sandboxPolicy: { type: 'readOnly', networkAccess: false },
+  },
   edits: {
     approvalPolicy: 'untrusted', sandbox: 'workspace-write',
-    config: { sandbox_workspace_write: { writable_roots: [], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true } },
+    config: {
+      sandbox_workspace_write: { writable_roots: [], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true },
+      ...SUPERVISED_CONFIG,
+    },
     sandboxPolicy: { type: 'workspaceWrite', writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true },
   },
   full: { approvalPolicy: 'never', sandbox: 'danger-full-access', sandboxPolicy: { type: 'dangerFullAccess' } },
@@ -100,6 +110,8 @@ export class CodexAppServerRun {
     const { approvalPolicy, sandbox, sandboxPolicy, config } = this.mode;
     const params = { cwd: s.cwd, model: s.model || undefined, approvalPolicy, approvalsReviewer: 'user', sandbox, config };
     requireSessionWorkspace(s);
+    try { this.workspaceIdentity = directoryIdentity(s.cwd); }
+    catch { throw agentError('The session folder is not a directory.'); }
     const opened = s.native.thread_id
       ? await this.#request('thread/resume', { ...params, threadId: s.native.thread_id, excludeTurns: true })
       : await this.#request('thread/start', params);
@@ -151,6 +163,20 @@ export class CodexAppServerRun {
         pending.resolve(msg.result);
       }
     }
+  }
+
+  #stopSupervisedItem(turn, item) {
+    if (!item || this.session.mode === 'full') return false;
+    const network = item.type === 'webSearch' || item.type === 'mcpToolCall';
+    const linked = item.type === 'fileChange' && linkedFileTarget(this.session.cwd, item.changes);
+    if (!network && !linked) return false;
+    const message = network
+      ? 'Codex started a web search or MCP tool call in ask or edits. Cortex stops the turn.'
+      : 'Codex started a file change on a hard link or symbolic link. Codex may have written through that link before Cortex saw the change.';
+    this.#skipped(item.id, network ? 'other' : 'edit', network ? 'Codex network tool' : 'Codex file change', message);
+    turn.auditError = agentError(message);
+    this.#disconnect(turn.auditError);
+    return true;
   }
 
   #skipped(id, kind, title, note) {
@@ -267,10 +293,12 @@ export class CodexAppServerRun {
       case 'item/started':
         if (p.item?.type === 'commandExecution') turn.terminals.set(p.item.id, terminalRecipient(p.item));
         if (p.item?.type === 'fileChange' && this.session.mode === 'ask') turn.patches.set(p.item.id, p.item.changes);
+        if (this.#stopSupervisedItem(turn, p.item)) break;
         this.#toolStarted(turn, p.item);
         break;
       case 'item/fileChange/patchUpdated':
         if (this.session.mode === 'ask') turn.patches.set(p.itemId, p.changes);
+        if (this.#stopSupervisedItem(turn, { type: 'fileChange', id: p.itemId, changes: p.changes })) break;
         this.#toolStarted(turn, { type: 'fileChange', id: p.itemId, changes: p.changes });
         break;
       case 'item/completed':
@@ -327,7 +355,7 @@ export class CodexAppServerRun {
     }
     if (type === 'fileChange' && item.status === 'completed' && this.session.mode !== 'full') {
       const nativeEdit = this.session.mode === 'edits' && !turn.explicitPatches.has(id)
-        && isWorkspaceChange(this.session.cwd, item.changes);
+        && isWorkspaceChange(this.session.cwd, item.changes, this.workspaceIdentity);
       const approvedChanges = turn.explicitPatches.get(id);
       if (nativeEdit) {
         this.io.permission(filePermission(item.changes)).catch((err) => this.#disconnect(agentError(err.message)));
