@@ -32,52 +32,79 @@ export function start(bin, args, { cwd, env } = {}) {
   return child;
 }
 
-/** Wait for the direct child to exit before a caller removes its working folder. */
-export function stopChild(child, { graceful = false } = {}) {
+// Darwin can return EPERM for unreaped zombies. Inspect the whole group because the
+// leader's exit alone tells us nothing about descendants.
+function darwinGroupExited(pid, signal) {
+  return new Promise((resolve) => {
+    execFile('/bin/ps', ['-ax', '-o', 'pgid=', '-o', 'stat='], { timeout: 1000, signal }, (error, stdout) => {
+      if (error || !stdout.trim()) return resolve(false);
+      resolve(stdout.trim().split('\n').every((line) => {
+        const row = /^\s*(\d+)\s+(\S+)\s*$/.exec(line);
+        return row && (Number(row[1]) !== pid || row[2].startsWith('Z'));
+      }));
+    });
+  });
+}
+
+// Tests replace groupExited to model a Darwin group that ps still lists; the host never changes it.
+export const procHooks = { groupExited: darwinGroupExited };
+
+/** Wait for the agent process group to stop before a caller removes its working folder. */
+export function stopChild(child, { graceful = false, platform = process.platform, groupKill = process.kill,
+  groupExited = procHooks.groupExited } = {}) {
   if (!child?.pid) return;
-  const grouped = child.cortexProcessGroup && process.platform !== 'win32';
+  const grouped = child.cortexProcessGroup && platform !== 'win32';
+  const darwinGroup = grouped && platform === 'darwin';
   const exited = () => child.exitCode !== null || child.signalCode !== null;
-  // macOS answers EPERM, not ESRCH, for a group whose members have all exited but are not yet reaped. Once
-  // the direct child has exited, such a group holds nothing that can still run.
-  const gone = (error) => error.code === 'ESRCH' || (error.code === 'EPERM' && exited());
-  const alive = () => {
-    if (!grouped) return !exited();
-    try { process.kill(-child.pid, 0); return true; }
-    catch (error) { if (gone(error)) return false; throw error; }
-  };
-  if (!alive()) return;
+  let permissionError;
   const signal = (name) => {
     try {
-      if (grouped) process.kill(-child.pid, name);
+      if (grouped) groupKill(-child.pid, name);
       else child.kill(name);
+      return true;
     } catch (error) {
-      if (!gone(error)) throw error;
+      if (error.code === 'ESRCH') return false;
+      if (!darwinGroup || error.code !== 'EPERM') throw error;
+      permissionError = error;
+      return null;
     }
   };
+  const probe = () => grouped ? signal(0) : !exited();
+  if (probe() === false) return;
   return new Promise((resolve, reject) => {
-    let finished = false;
+    let finished = false, inspecting = false;
+    const inspection = new AbortController();
     const finish = (error) => {
       if (finished) return;
       finished = true;
       clearTimeout(kill);
       clearTimeout(deadline);
       clearInterval(check);
-      child.off('exit', onExit);
+      child.off('exit', checkGroup);
+      inspection.abort();
       error ? reject(error) : resolve();
     };
-    const stopped = () => {
-      try { return !alive(); }
-      catch (error) { finish(error); return false; }
+    const checkGroup = async () => {
+      if (finished || inspecting || (permissionError && !exited())) return;
+      try {
+        const state = probe();
+        if (state === false) return finish();
+        if (state !== null || !exited()) return;
+        inspecting = true;
+        if (await groupExited(child.pid, inspection.signal) && !finished && probe() !== true) finish();
+      } catch (error) {
+        finish(error);
+      } finally { inspecting = false; }
     };
-    const onExit = () => { if (stopped()) finish(); };
-    const check = setInterval(() => { if (stopped()) finish(); }, 40);
+    const check = setInterval(checkGroup, darwinGroup ? 200 : 40);
     const kill = setTimeout(() => { try { signal('SIGKILL'); } catch (error) { finish(error); } }, 1500);
-    const deadline = setTimeout(() => finish(new Error('The agent process group did not exit.')), 5000);
-    child.once('exit', onExit);
+    const deadline = setTimeout(() => finish(permissionError || new Error('The agent process group did not exit.')), 5000);
+    child.once('exit', checkGroup);
     if (graceful) child.stdin.end();
     else {
       try { signal('SIGTERM'); } catch (error) { finish(error); }
     }
+    if (permissionError && exited()) void checkGroup();
   });
 }
 

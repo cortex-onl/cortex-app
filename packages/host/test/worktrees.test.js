@@ -13,7 +13,7 @@ import { runInNewContext } from 'node:vm';
 import { acpAdapter } from '../src/agents/acp.js';
 import { codex } from '../src/agents/codex.js';
 import { localAdapter } from '../src/agents/local.js';
-import { stopChild } from '../src/agents/proc.js';
+import { procHooks, stopChild } from '../src/agents/proc.js';
 import { Hub } from '../src/hub.js';
 import { Store } from '../src/store.js';
 import { bindOps } from '../src/ops.js';
@@ -712,6 +712,9 @@ test('worktree removal retries unconfirmed ACP and Codex app-server stops', { sk
         }
         return kill(pid, sig);
       });
+      // On macOS EPERM is ambiguous and stopChild asks ps; model a group ps still lists while probes are denied.
+      const groupExited = procHooks.groupExited;
+      procHooks.groupExited = async (...args) => !denied && groupExited(...args);
       const remove = () => fixture.hub.close(session.id, { worktree: 'remove', force: true });
       try {
         await assert.rejects(remove(), reject('worktree_remove_failed', 'worktree'));
@@ -722,9 +725,11 @@ test('worktree removal retries unconfirmed ACP and Codex app-server stops', { sk
         group = undefined;
       } finally {
         signal.mock.restore();
+        procHooks.groupExited = groupExited;
         if (group) {
+          // Cleanup only; macOS reports EPERM for a group whose members exited but are not reaped.
           try { kill(group, 'SIGKILL'); }
-          catch (err) { if (err.code !== 'ESRCH') throw err; }
+          catch (err) { if (err.code !== 'ESRCH' && err.code !== 'EPERM') throw err; }
         }
         await fixture.hub.shutdown();
       }
