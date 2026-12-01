@@ -839,11 +839,15 @@ test('the browser requires control scope to offer memory proposals', async (t) =
   assert.ok((await browser(host, id, false, allowed)).find(memoryButton));
 });
 
-test('the scorecard excludes the unassessed memory comparison from the Ahead count', () => {
+test('the scorecard counts the memory row in Ahead only with a dated T3 Code source', () => {
   const scorecard = readFileSync(new URL('../../../docs/SUPERIORITY.md', import.meta.url), 'utf8');
   const section = (name) => scorecard.split(`## ${name}\n`)[1].split('\n## ')[0];
   const ahead = section('Ahead today');
-  assert.equal(/^\| 30 \|/m.test(ahead), false, 'The unassessed memory row belongs outside Ahead.');
-  assert.match(section('Not assessed'), /^\| 30 \|.*\| Not assessed \|.*exact proposal-only argv/m);
+  const row = ahead.split('\n').find((line) => /^\| 30 \|/.test(line));
+  assert.ok(row, 'The memory row is scored in Ahead.');
+  const cells = row.split('|').map((cell) => cell.trim());
+  assert.match(cells[4], /Read \d{4}-\d{2}-\d{2}: https:\/\/github\.com\/pingdotgg\/t3code\//);
+  assert.match(cells[5], /exact proposal-only argv/);
+  assert.doesNotMatch(section('Not assessed'), /^\| 30 \|/m);
   assert.ok(scorecard.includes(`ahead on ${ahead.match(/^\| \d+ \|/gm).length} rows`));
 });

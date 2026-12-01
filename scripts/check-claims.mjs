@@ -117,6 +117,18 @@ export async function checkClaims(directory = repo) {
   if (ahead === null || level === null || behind === null || summaries.length !== 1 || summaries[0] !== tally) {
     errors.push(`docs/SUPERIORITY.md: stale scorecard tally. Expected: ${tally}`);
   }
+  // "How to change a row": a row counts as Ahead or Level only with a dated T3 Code source and a Cortex check.
+  for (const heading of ['Ahead today', 'Level']) {
+    const part = scorecard.split(`## ${heading}\n`)[1]?.split('\n## ')[0] || '';
+    for (const line of part.split('\n').filter((row) => /^[ \t]*\|[ \t]*\d+[ \t]*\|/.test(row))) {
+      const cells = line.split('|').map((cell) => cell.trim());
+      if (cells.length !== 7) { errors.push(`docs/SUPERIORITY.md: row ${cells[1]} does not have five cells`); continue; }
+      if (!/Read \d{4}-\d{2}-\d{2}: https:\/\/github\.com\/pingdotgg\/t3code\//.test(cells[4])) {
+        errors.push(`docs/SUPERIORITY.md: row ${cells[1]} is in ${heading} without a dated T3 Code source`);
+      }
+      if (!cells[5]) errors.push(`docs/SUPERIORITY.md: row ${cells[1]} is in ${heading} without a check`);
+    }
+  }
 
   const table = read('docs/CLAIMS.md').split(/^## Claims we make\s*$/m)[1]?.split(/^## /m)[0] || '';
   for (const line of table.split('\n').filter((row) => /^\|\s*C/.test(row))) {

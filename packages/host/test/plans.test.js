@@ -935,10 +935,12 @@ test('a plan records its worktree allocation before Git and does not reallocate 
   assert.ok((await git(['show-ref', '--verify', 'refs/heads/' + allocation.worktree_intent.tree.branch])).stdout);
 });
 
-test('the unassessed plan comparison is outside the Ahead section', () => {
+test('the plan row is Level against T3 Code workflows and outside Ahead', () => {
   const scorecard = readFileSync(new URL('../../../docs/SUPERIORITY.md', import.meta.url), 'utf8');
-  const ahead = scorecard.split('## Ahead today\n')[1].split('\n## ')[0];
+  const section = (name) => scorecard.split(`## ${name}\n`)[1].split('\n## ')[0];
+  const ahead = section('Ahead today');
   assert.doesNotMatch(ahead, /^\| 31 \|/m);
   assert.ok(scorecard.includes(`ahead on ${ahead.match(/^\| \d+ \|/gm).length} rows`));
-  assert.match(scorecard.split('## Not assessed\n')[1], /^\| 31 \| A plan you can watch run \|/m);
+  assert.match(section('Level'),
+    /^\| 31 \| A plan you can watch run \|.*Read \d{4}-\d{2}-\d{2}: https:\/\/github\.com\/pingdotgg\/t3code\/blob\/main\/docs\/user\/workflows\.md/m);
 });

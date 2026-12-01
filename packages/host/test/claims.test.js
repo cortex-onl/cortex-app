@@ -50,6 +50,12 @@ test('the claims check refuses a trailing digit in the last scorecard count', (t
   assert.match(result.stderr, /docs\/SUPERIORITY.md: stale scorecard tally/);
 });
 
+test('the claims check refuses an Ahead or Level row without a dated T3 Code source', (t) => {
+  const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(/^(\| 30 \|.*?)Read \d{4}-\d{2}-\d{2}: \S+( and \S+)?/m, '$1Not read.'));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /row 30 is in Ahead today without a dated T3 Code source/);
+});
+
 test('the claims check counts scorecard rows regardless of cell spacing', (t) => {
   const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(/^\| 1 \|.+$/m,
     (line) => line.split('|').map((cell) => cell.trim()).join('|')));
