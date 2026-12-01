@@ -477,9 +477,9 @@ struct NewSessionView: View {
     @FocusState private var taskFocused: Bool
 
     private let modes: [(id: String, label: String, help: String)] = [
-        ("ask", "Ask", "The local tool loop asks about edits and commands. The Codex app server starts read-only. Cortex shows complete in-folder patches for one-time approval and rechecks their paths on Allow. Cortex shows supported command approvals. Trusted Codex commands can run without asking."),
-        ("edits", "Edits", "The host allows local edit requests. The Codex app server can write in the sandboxed workspace. Cortex declines explicit patch requests and shows supported command approvals. Trusted commands can run without asking."),
-        ("full", "Full", "The host skips approval prompts. Codex runs unrestricted."),
+        ("ask", "Ask", "The local tool loop asks about edits and commands. The Codex app server starts read-only. Cortex shows complete in-folder patches for one-time approval and rechecks their paths on Allow. Cortex shows supported command approvals. Trusted Codex commands can run without asking. Ask and edits set Codex web search to disabled and start with MCP servers turned off. A web search, MCP tool call, hard link, or symbolic link stops the turn."),
+        ("edits", "Edits", "The host allows local edit requests. The Codex app server can write in the sandboxed workspace. Cortex declines explicit patch requests and shows supported command approvals. Trusted commands can run without asking. A completed edit is recorded only when the session folder still has the device and inode from thread start, an added or updated path exists, and a deleted name is missing only under real directories. Ask and edits set Codex web search to disabled and start with MCP servers turned off. A web search, MCP tool call, hard link, or symbolic link stops the turn."),
+        ("full", "Full", "The host skips approval prompts. Codex runs unrestricted and keeps its web search and MCP server defaults."),
     ]
     private var listed: [Agent] { model.agents.filter { $0.runs != "test" || $0.available } }
     private var picked: Agent? { chosen.first.flatMap { id in model.agents.first { $0.id == id } } }
