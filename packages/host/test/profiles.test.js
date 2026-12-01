@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { once } from 'node:events';
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -823,6 +825,7 @@ test('a spawned child accepts a profile and a same-agent child inherits the pare
   assert.equal(spawnBody.profile.type, 'string');
   assert.match(guide, /inherits the parent profile when profile is omitted/);
   assert.match(guide, /still the one the parent used/);
+  assert.match(guide, /needs this version on both hosts/);
 });
 
 test('a closed parent does not inherit a replaced profile unless the spawn names it', async (t) => {
@@ -907,4 +910,58 @@ test('one unavailable profile does not block the rest of the catalog', async (t)
   const screens = readFileSync(new URL('../../../apps/ios/Cortex/Views/Screens.swift', import.meta.url), 'utf8');
   assert.match(models, /let unavailable: Bool\?/);
   assert.match(screens, /\$0\.unavailable != true/);
+});
+
+test('a forwarded profiled spawn refuses an older peer and does not send the spawn', async (t) => {
+  const h = await setup(t);
+  const spawned = [];
+  const remoteId = 'ses_peerprofile1';
+  const summary = {
+    id: remoteId, agent: 'mock', agent_label: 'Mock', cwd: h.cwd, mode: 'ask', title: 'Remote',
+    state: 'idle', seq: 1, turns: 0, created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+    usage: { input_tokens: 0, output_tokens: 0, cost_usd: 0 },
+    last_prompt: null, last_message: null, last_turn: null, last_error: null, profile: 'work',
+  };
+  const server = createServer((req, res) => {
+    if (req.url === '/openapi.json') {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ paths: {
+        '/v1/sessions': { post: { operationId: 'sessions.create', 'x-cortex-scope': 'control',
+          requestBody: { content: { 'application/json': { schema: { type: 'object', properties: {
+            agent: { type: 'string' }, cwd: { type: 'string' }, profile: { type: 'string' },
+          } } } } } } },
+        '/v1/sessions/{id}/children': { post: { operationId: 'sessions.spawn', 'x-cortex-scope': 'control',
+          requestBody: { content: { 'application/json': { schema: { type: 'object', properties: {
+            agent: { type: 'string' }, prompt: { type: 'string' },
+          } } } } } } },
+      } }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v1/sessions') {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(summary));
+      return;
+    }
+    if (req.method === 'POST' && req.url.includes('/children')) {
+      spawned.push(req.url);
+      res.writeHead(500);
+      res.end();
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise((resolve) => { server.closeAllConnections?.(); server.close(resolve); }));
+  const port = server.address().port;
+  assert.ok(port > 7700);
+  await h.call('peers.add', { name: 'old', url: `http://127.0.0.1:${port}`, token: 'x'.repeat(43) });
+  const parent = await h.call('sessions.create', { agent: 'mock', cwd: h.cwd, peer: 'old' });
+  assert.equal(parent.profile, 'work');
+  const older = (err) => refusal(err, 422, 'peer_profile_unsupported', 'profile')
+    && /older/.test(err.message) && /updated/.test(err.message);
+  await assert.rejects(h.call('sessions.spawn', { id: parent.id, profile: 'work' }), older);
+  await assert.rejects(h.call('sessions.spawn', { id: parent.id }), older);
+  assert.deepEqual(spawned, []);
 });

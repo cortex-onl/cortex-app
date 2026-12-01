@@ -144,8 +144,10 @@ export class DelegatedSessions {
     }
     const peer = this.peers.must(pointer.peer, pointer._peer_id);
     const { after_outcome: afterOutcome = 0, outcome_limit: outcomeLimit = 100, ...forward } = input;
+    const namedProfile = typeof input.profile === 'string' && input.profile !== '';
+    const profileSpawn = op === 'sessions.spawn' && (namedProfile || (typeof pointer.profile === 'string' && pointer.profile !== ''));
     const reply = await this.peers.call(peer, op, { ...forward, id: pointer.remote_id },
-      { ...context, delegatedSession: pointer.id }, { stream });
+      { ...context, delegatedSession: pointer.id }, { stream, profileSpawn });
     if (reply.status !== 200) return reply;
     if (op === 'git.status' || op === 'sessions.events') this.settleGitActions(pointer);
     if (stream) {

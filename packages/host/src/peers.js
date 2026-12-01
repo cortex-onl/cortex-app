@@ -439,7 +439,7 @@ export class Peers {
     return GIT_WRITE_DEADLINES.get(name) ?? SESSION_WRITE_DEADLINES.get(name) ?? OPERATION_DEADLINES.get(name) ?? DEFAULT_DEADLINE;
   }
 
-  async call(peer, name, input, { identity, signal, recheck, delegatedSession }, { stream = false, bindSession = false } = {}) {
+  async call(peer, name, input, { identity, signal, recheck, delegatedSession }, { stream = false, bindSession = false, profileSpawn = false } = {}) {
     if (blockedName.test(name) || name === 'events.feed' || (name === 'sessions.create' && Object.hasOwn(input, 'peer'))) throw forbidden();
     if (this.scopes.has(name)) requireScope(identity, this.scopes.get(name));
     const count = this.active.get(peer.name) || 0;
@@ -478,6 +478,15 @@ export class Peers {
       if (!paths || typeof paths !== 'object' || Array.isArray(paths)) throw badReply();
       const route = operation(paths, name);
       if (bindSession && !route.entry.requestBody?.content?.['application/json']?.schema?.properties?.session) throw forbidden();
+      const namedProfile = typeof input?.profile === 'string' && input.profile !== '';
+      if (name === 'sessions.spawn' && (profileSpawn || namedProfile)) {
+        const properties = route.entry.requestBody?.content?.['application/json']?.schema?.properties;
+        if (!properties || !Object.hasOwn(properties, 'profile')) {
+          throw new ApiError(422, 'peer_profile_unsupported',
+            'The peer host is older and must be updated before a profiled spawn can be forwarded.',
+            'Update the peer host to this version, then try the spawn again.', 'profile');
+        }
+      }
       const { url, body } = requestFor(peer, route, input);
       requireScope(identity, route.entry['x-cortex-scope']);
       if (this.must(peer.name, peer.id) !== peer) throw unreachable();
