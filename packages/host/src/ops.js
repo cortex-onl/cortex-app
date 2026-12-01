@@ -108,11 +108,11 @@ export const OPS = [
       at: { type: 'string', enum: ['start', 'end'], default: 'start', description: 'The checkpoint at the start or end of the specified turn. Use start for saved_as.' } } },
   { name: 'sessions.interrupt', method: 'POST', scope: 'control', path: '/v1/sessions/{id}/interrupt', summary: 'Request interruption of the current turn and cancel its pending approvals. On macOS and Linux, send one SIGTERM to the current built-in model command’s process group and return immediately.', input: { id: ID('session') } },
   { name: 'sessions.close', method: 'DELETE', scope: 'control', path: '/v1/sessions/{id}', summary: 'Close the session and wait for the agent to stop before reporting success. On macOS and Linux, wait for a built-in model command’s process group and send SIGKILL if it is still running. A process that left the group can keep running. The log stays on disk.', input: { id: ID('session'), worktree: { type: 'string', enum: ['keep', 'remove'], default: 'keep', description: 'Keep the session worktree, or remove it when unused, unlocked and on a branch.' }, force: { type: 'boolean', default: false, description: 'Allow removal with uncommitted changes, ignored files or populated submodule folders.' } } },
-  { name: 'sessions.spawn', method: 'POST', scope: 'control', path: '/v1/sessions/{id}/children', summary: 'Create a child session up to three spawn links from its root. The child inherits the parent mode or uses a stricter one. A child of the same agent inherits the parent profile when profile is omitted only if that saved profile is still the one the parent used. If it was replaced, name the profile. An unknown profile is refused, and a profile for another agent is refused. A forwarded spawn that uses a profile needs this version on both hosts.',
+  { name: 'sessions.spawn', method: 'POST', scope: 'control', path: '/v1/sessions/{id}/children', summary: 'Create a child session up to three spawn links from its root. The child inherits the parent mode or uses a stricter one. A child of the same agent inherits the parent profile when profile is omitted only if that saved profile is still the one the parent used. If it was replaced, name the profile. An unknown profile is refused, and a profile for another agent is refused. A forwarded spawn that uses a profile needs a peer that advertises identity-bound profile spawning, which this version and later do.',
     input: {
       id: ID('parent session'),
       agent: { type: 'string', description: 'An agent id from agents.list. Defaults to the parent agent.' },
-      profile: { ...profileChoice, preserveSupplied: true, description: 'A nonempty profile name from profiles.list for this agent. Omit to inherit the parent profile when the child uses the same agent and that saved profile is still the one the parent used. If it was replaced, name the profile. An unknown profile is refused, and a profile for another agent is refused. A forwarded spawn that uses a profile needs this version on both hosts.' },
+      profile: { ...profileChoice, preserveSupplied: true, description: 'A nonempty profile name from profiles.list for this agent. Omit to inherit the parent profile when the child uses the same agent and that saved profile is still the one the parent used. If it was replaced, name the profile. An unknown profile is refused, and a profile for another agent is refused. A forwarded spawn that uses a profile needs a peer that advertises identity-bound profile spawning, which this version and later do.' },
       cwd: { type: 'string', description: 'Folder for the child. Omit to use the parent folder if its recorded identity still matches.' },
       mode: { type: 'string', enum: MODES, description: 'The child approval mode. Omit to inherit the parent mode.' },
       prompt: { type: 'string', description: 'First message. Omit to create an idle child.' },
@@ -242,7 +242,7 @@ export function bindOps({ hub, adapters, config, push, devices, peers, delegated
       delegatedCreates.set(scoped, pending);
       try { return await pending; } finally { delegatedCreates.delete(scoped); }
     }
-    hub.profiles.envFor(input.profile, input.agent);
+    if (!Object.hasOwn(input, 'expected_profile_id')) hub.profiles.envFor(input.profile, input.agent);
     return hub.createSession({ ...input, model: input.model || await defaultModel(input.agent) }, parent);
   };
   const plans = new Plans(hub, defaultModel);
@@ -348,6 +348,13 @@ export function bindOps({ hub, adapters, config, push, devices, peers, delegated
     'peers.add': (input) => peers.add(input),
     'peers.list': () => peers.list(),
     'peers.remove': ({ name }) => peers.remove(name),
-    'peers.call': ({ name, op, input }, context) => peers.call(peers.must(name), op, input, context),
+    'peers.call': ({ name, op, input }, context) => {
+      const options = {};
+      if (op === 'sessions.spawn' && input && typeof input.id === 'string') {
+        const session = hub.sessions.get(input.id);
+        if (session && !session._peer_id) options.spawnParent = { known: true, profile: session.profile };
+      }
+      return peers.call(peers.must(name), op, input, context, options);
+    },
   };
 }

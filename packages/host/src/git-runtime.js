@@ -1,6 +1,11 @@
 // Defaults for host Git that must not inherit the agent or owner's environment.
 import { delimiter, isAbsolute } from 'node:path';
 
+// Git discovery uses these directories, not an ambient PATH. Tests may unshift a
+// stand-in directory for the life of one case; production leaves the list as shipped.
+export const SYSTEM_BIN_DIRS = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'];
+export const systemPath = () => SYSTEM_BIN_DIRS.join(delimiter);
+
 export const minimalEnv = () => ({
   PATH: (process.env.PATH || '/usr/bin:/bin').split(delimiter).filter(isAbsolute).join(delimiter) || '/usr/bin:/bin',
   LANG: 'C',

@@ -357,7 +357,7 @@ export class Hub extends EventEmitter {
     const cfg = this.config.agents?.[session.agent] || {};
     run = adapter.create(session, io, env ? {
       ...cfg, env: { ...cfg.env, ...env },
-      recheckProfile: () => this.profiles.envFor(session.profile, session.agent),
+      recheckProfile: () => this.profiles.envFor(session.profile, session.agent, { recheck: true }),
     } : cfg);
     this.runs.set(session.id, run);
     return run;

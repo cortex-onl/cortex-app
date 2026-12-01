@@ -53,6 +53,12 @@ export function detectAgents(adapters, config = {}, { fresh = false } = {}) {
   return mine && !fresh ? Promise.resolve(mine.list) : pending.run;
 }
 
+// Drops the cached scan so the next default-model selection reads the machine again.
+export function forgetDetectedAgents() {
+  cache = null;
+  pending = null;
+}
+
 async function scan(adapters, config) {
   const all = await Promise.all([...adapters.values()].map(async (a) => {
     let found = null;

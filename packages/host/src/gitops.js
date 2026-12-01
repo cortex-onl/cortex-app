@@ -84,10 +84,10 @@ function originFile(root, raw) {
   return isAbsolute(raw) ? raw : resolve(root, raw);
 }
 
-async function sourceConfig(cwd, repo, children) {
+async function sourceConfig(cwd, repo, children, bound = []) {
   let output;
   try {
-    output = (await run(cwd, 'git', [...gitSettings, 'config', '--show-origin', '--show-scope', '--includes', '-z', '--list'],
+    output = (await run(cwd, 'git', [...bound, ...gitSettings, 'config', '--show-origin', '--show-scope', '--includes', '-z', '--list'],
       LOCAL_TIMEOUT, { GIT_ALLOW_PROTOCOL: '' }, undefined, children)).stdout;
   } catch (error) {
     if (error.code === 1) return { paths: [], entries: [] };
@@ -179,34 +179,56 @@ async function isolateRemoteGit(ctx, home, target, ref, sha) {
   }
 }
 
-function repositoryRoot(cwd) {
-  let dir;
-  try { dir = realpathSync(cwd); } catch { return null; }
-  for (;;) {
-    try {
-      lstatSync(join(dir, '.git'));
-      return dir;
-    } catch { /* This directory is not a checkout root. */ }
-    const parent = dirname(dir);
-    if (parent === dir) return null;
-    dir = parent;
-  }
+function discoveryChanged() {
+  return new ApiError(409, 'git_checkout_changed',
+    'Git discovery did not confirm one stable top-level checkout.',
+    'Choose the session folder again and inspect the repository before retrying.');
 }
 
-async function bindCheckout(session, children) {
+function markerRoot(cwd) {
+  let dir;
+  try { dir = realpathSync(cwd); } catch { return { kind: 'absent' }; }
+  const seen = new Set();
+  while (!seen.has(dir)) {
+    seen.add(dir);
+    try {
+      lstatSync(join(dir, '.git'));
+      try { return { kind: 'found', root: dir, id: directoryIdentity(dir) }; }
+      catch { return { kind: 'ambiguous' }; }
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') return { kind: 'ambiguous' };
+    }
+    const parent = dirname(dir);
+    if (parent === dir) return { kind: 'absent' };
+    dir = parent;
+  }
+  return { kind: 'ambiguous' };
+}
+
+function boundGitArgs(repo) {
+  return [`--git-dir=${repo.sourceAdmin}`, `--work-tree=${repo.repo}`];
+}
+
+async function bindCheckout(session, children, discovery) {
   try {
     if (bindWorkspace(session) !== session.checkpoint_workspace) throw new Error('workspace identity');
     const repo = await repository(session.cwd);
+    if (discovery) {
+      const markerId = discovery.kind === 'found' ? discovery.id : null;
+      const gitId = repo?.working ? repo.repoId : null;
+      if (discovery.kind === 'ambiguous' || markerId !== gitId) throw discoveryChanged();
+    }
     if (!repo?.working) throw new Error('not a worktree');
+    const bound = boundGitArgs(repo);
     const index = resolve(session.cwd, (await run(session.cwd, 'git',
-      [...gitSettings, 'rev-parse', '--path-format=absolute', '--git-path', 'index'],
+      [...bound, ...gitSettings, 'rev-parse', '--path-format=absolute', '--git-path', 'index'],
       LOCAL_TIMEOUT, { GIT_ALLOW_PROTOCOL: '' }, undefined, children)).stdout.trim());
     const configPaths = [
       join(repo.common, 'config'), join(repo.sourceAdmin, 'config.worktree'),
       join(homedir(), '.gitconfig'),
       join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'git', 'config'),
     ];
-    const { paths, entries } = await sourceConfig(session.cwd, repo, children);
+    const { paths, entries } = await sourceConfig(session.cwd, repo, children, bound);
     for (const path of paths) {
       if (!configPaths.includes(path)) configPaths.push(path);
     }
@@ -243,7 +265,8 @@ async function git(ctx, args, { literal = true, timeout = LOCAL_TIMEOUT, env = {
   };
   await guard();
   const literalArgs = literal ? ['--literal-pathspecs'] : [];
-  return (await run(ctx.cwd, 'git', [...literalArgs, ...gitSettings, ...config, ...args],
+  const bound = env.GIT_DIR ? [] : [`--git-dir=${ctx.sourceAdmin}`, `--work-tree=${ctx.repo}`];
+  return (await run(ctx.cwd, 'git', [...bound, ...literalArgs, ...gitSettings, ...config, ...args],
     timeout, { GIT_ALLOW_PROTOCOL: '', ...env }, guardAfter ? guard : undefined, ctx.children)).stdout;
 }
 
@@ -864,13 +887,16 @@ export class GitOps {
   }
 
   async #guarded(session, read) {
-    const root = repositoryRoot(session.cwd);
-    if (!root) return read();
-    return this.#hub.profiles.withWorkspace({ cwd: root }, read);
+    const discovery = markerRoot(session.cwd);
+    if (discovery.kind === 'ambiguous') throw discoveryChanged();
+    const run = () => read(discovery);
+    if (discovery.kind !== 'found') return run();
+    this.#hub.profiles.assertWorkspace({ cwd: discovery.root });
+    return this.#hub.profiles.withWorkspace({ cwd: discovery.root }, run);
   }
 
-  async status(session) { return this.#guarded(session, async () => status(await bindCheckout(session, this.#children))); }
-  async review(session, input) { return this.#guarded(session, async () => review(await bindCheckout(session, this.#children), input)); }
+  async status(session) { return this.#guarded(session, async (discovery) => status(await bindCheckout(session, this.#children, discovery))); }
+  async review(session, input) { return this.#guarded(session, async (discovery) => review(await bindCheckout(session, this.#children, discovery), input)); }
   commit(session, input) { return this.#write(session, commit, 'git.committed', input); }
   push(session, input) { return this.#write(session, push, 'git.pushed', input); }
   pull(session, input) { return this.#write(session, pull, 'git.pr_opened', input); }

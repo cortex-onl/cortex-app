@@ -13,6 +13,36 @@ export function directoryIdentity(path) {
   return identity(stat);
 }
 
+// Device and inode of this directory and each real ancestor. Symlinks are resolved first,
+// so two spellings of one directory share a key. A shared parent such as / is not overlap
+// by itself: callers compare the two endpoints.
+export function ancestryKeys(path) {
+  if (typeof path !== 'string' || !path) return [];
+  let current;
+  try { current = realpathSync(path); } catch { return []; }
+  const keys = [];
+  const seen = new Set();
+  while (!seen.has(current)) {
+    seen.add(current);
+    try {
+      const stat = lstatSync(current, { bigint: true });
+      if (stat.isDirectory()) keys.push(identity(stat));
+    } catch { /* This component is absent. */ }
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return keys;
+}
+
+export function directoriesOverlap(left, right) {
+  const a = ancestryKeys(left);
+  const b = ancestryKeys(right);
+  if (!a.length || !b.length) return false;
+  if (b.includes(a[0])) return true;
+  return a.includes(b[0]);
+}
+
 export function bindWorkspace(session) {
   if (realpathSync(session.cwd) !== session.cwd) throw new Error('Workspace is not at its recorded path.');
   return directoryIdentity(session.cwd);

@@ -3,7 +3,7 @@ import { closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync, readF
 import { homedir } from 'node:os';
 import { isAbsolute, join, sep } from 'node:path';
 import { publishSecretShapes } from './secret-shapes.js';
-import { overlaps } from './checkpoint-workspace.js';
+import { ancestryKeys, directoriesOverlap } from './checkpoint-workspace.js';
 import { ApiError, newId } from './util.js';
 
 // The built-in provider endpoints are configured with base_url, a field rather than an env key.
@@ -40,6 +40,18 @@ const credentialValue = (value) =>
   || credentialLiteral(value)
   || longSegment(value)
   || acrossSlashes(value);
+export function credentialShaped(value) {
+  return credentialValue(String(value ?? ''));
+}
+// Which rule refuses a value, or '' when the value is allowed. Tests use this to separate the rules.
+export function credentialClass(value) {
+  const text = String(value ?? '');
+  if (publishSecretShapes.some(([pattern]) => pattern.test(text))) return 'shape';
+  if (credentialLiteral(text)) return 'literal';
+  if (longSegment(text)) return 'segment';
+  if (acrossSlashes(text)) return 'across';
+  return '';
+}
 const credential = (key) => new ApiError(422, 'credential_in_profile', 'Profiles accept configuration folders and reject credential-shaped entries.',
   'Remove this entry and configure the login through the agent.', key);
 const badField = (field, message, fix) => new ApiError(422, 'bad_field', message, fix, field);
@@ -56,12 +68,13 @@ function checkName(name) {
   }
 }
 
-function checkFolder(key, path) {
+function checkFolder(key, path, { recheck = false } = {}) {
   try {
     const cwd = realpathSync(path);
     const stat = lstatSync(cwd, { bigint: true });
     if (stat.isDirectory()) return { cwd, id: `${stat.dev}:${stat.ino}:${stat.birthtimeNs}` };
   } catch { /* invalid or unavailable folder */ }
+  if (recheck) throw changedFolder(key);
   throw badField(key, 'The profile path does not point to an existing folder.', 'Use an absolute path to a folder on the host.');
 }
 
@@ -96,8 +109,8 @@ const overlapError = () => new ApiError(409, 'profile_workspace_overlap',
   'The session workspace and a saved configuration folder overlap.',
   'Use separate workspace and configuration folders.', 'cwd');
 const publicAgent = (agent) => (typeof agent === 'string' && !credentialValue(agent) ? agent : 'unknown');
-const publicEntry = (entry) => entry.unavailable
-  ? { name: entry.name, agent: publicAgent(entry.agent), unavailable: true }
+const publicEntry = (entry, shown = entry.name) => entry.unavailable
+  ? { name: shown, agent: publicAgent(entry.agent), unavailable: true }
   : { name: entry.name, agent: entry.agent, env: entry.env };
 const stringEnv = (env) => env && typeof env === 'object' && !Array.isArray(env)
   ? Object.fromEntries(Object.entries(env).filter(([, value]) => typeof value === 'string'))
@@ -109,9 +122,20 @@ function legacyProfileId(name, folders, env) {
   return 'prf_' + createHash('sha256').update(`${name}\n${marker}`).digest('hex').slice(0, 12);
 }
 const persisted = (entry) => (entry.unavailable ? entry.stored : entry);
-const workspaceOverlap = (workspace, cwd) => overlaps(
-  { ...workspace, cwd: realpathIfPresent(workspace.cwd) }, { cwd },
-);
+const workspaceOverlap = (workspace, cwd) => directoriesOverlap(workspace?.cwd, cwd)
+  || (typeof workspace?.checkpoint_workspace === 'string' && ancestryKeys(cwd).includes(workspace.checkpoint_workspace));
+function storedFolders(record) {
+  const folders = record?.folders;
+  if (!folders || typeof folders !== 'object' || Array.isArray(folders)) return undefined;
+  const kept = {};
+  for (const [key, folder] of Object.entries(folders)) {
+    if (credentialValue(key)) continue;
+    if (typeof folder?.cwd !== 'string' || !isAbsolute(folder.cwd) || credentialValue(folder.cwd)) continue;
+    if (typeof folder.id !== 'string' || !folder.id) continue;
+    kept[key] = { cwd: folder.cwd, id: folder.id };
+  }
+  return Object.keys(kept).length ? kept : undefined;
+}
 
 function realpathIfPresent(path) {
   try { return realpathSync(path); } catch { return path; }
@@ -121,6 +145,7 @@ export class Profiles {
   #file;
   #holds = new Set();
   #workspaces = new Set();
+  #handles = new Map();
 
   constructor(home, adapters, sessions) {
     this.#file = join(home, 'profiles.json');
@@ -162,12 +187,17 @@ export class Profiles {
           });
         } catch (err) {
           if (err instanceof ApiError && err.code === 'credential_in_profile') {
-            entries.set(name, { name, agent, env: stringEnv(env), unavailable: true, stored: record });
+            const folders = storedFolders(record);
+            entries.set(name, {
+              name, agent, env: stringEnv(env), unavailable: true, stored: record,
+              ...(folders ? { folders } : {}),
+            });
             continue;
           }
           throw storageError();
         }
       }
+      this.#assignHandles(entries);
       return entries;
     } catch (err) {
       if (fd !== undefined || err.code !== 'ENOENT') throw storageError();
@@ -196,10 +226,14 @@ export class Profiles {
   }
 
   list() {
+    const entries = this.#all();
     const allowed_keys_by_agent = Object.fromEntries([...this.adapters]
       .filter(([, adapter]) => adapter.supports_profile !== false)
       .map(([id]) => [id, agentKeys.get(id) || (id === 'mock' ? PROFILE_KEYS : sharedKeys)]));
-    return { profiles: [...this.#all().values()].map(publicEntry), allowed_keys: PROFILE_KEYS, allowed_keys_by_agent };
+    return {
+      profiles: [...entries.values()].map((entry) => publicEntry(entry, this.#shownName(entry))),
+      allowed_keys: PROFILE_KEYS, allowed_keys_by_agent,
+    };
   }
 
   set({ name, agent, env }) {
@@ -242,15 +276,20 @@ export class Profiles {
     return publicEntry(entry);
   }
 
-  delete(name) {
-    if (!validName(name)) {
-      throw badField('name', 'A profile name needs 1 to 64 letters, digits, underscores or hyphens and must start with a letter or digit.',
-        'Choose a short name such as "work".');
-    }
-    this.#requireUnused(name);
+  delete(token) {
     const entries = this.#all();
-    if (entries.delete(name)) this.#save(entries);
-    return { name, deleted: true };
+    const real = entries.has(token) ? token : this.#nameForHandle(token);
+    if (!real) {
+      if (!validName(token)) {
+        throw badField('name', 'A profile name needs 1 to 64 letters, digits, underscores or hyphens and must start with a letter or digit.',
+          'Choose a short name such as "work".');
+      }
+      return { name: token, deleted: true };
+    }
+    this.#requireUnused(real);
+    if (entries.delete(real)) this.#save(entries);
+    const shown = credentialValue(real) ? this.#handles.get(real) : real;
+    return { name: shown || token, deleted: true };
   }
 
   #requireUnused(name) {
@@ -267,7 +306,7 @@ export class Profiles {
     return entry && !entry.unavailable ? entry.id : undefined;
   }
 
-  envFor(profile, agent) {
+  envFor(profile, agent, { recheck = false } = {}) {
     if (profile === undefined) return undefined;
     const entry = typeof profile === 'string' && profile ? this.#all().get(profile) : undefined;
     if (entry?.unavailable) {
@@ -281,19 +320,41 @@ export class Profiles {
       throw badField('profile', 'This adapter does not accept an environment profile.', 'Use an adapter that runs a vendor program.');
     }
     return Object.fromEntries(Object.entries(entry.env).map(([key, path]) => {
-      const current = checkFolder(key, path);
+      const current = checkFolder(key, path, { recheck });
       const saved = entry.folders?.[key];
       if (!saved || current.cwd !== saved.cwd || current.id !== saved.id) throw changedFolder(key);
       return [key, saved.cwd];
     }));
   }
 
+  // The id the parent stored is checked here, at the same point the name is held.
+  inherit(profile, agent, expectedId) {
+    const entry = typeof profile === 'string' && profile ? this.#all().get(profile) : undefined;
+    if (entry?.unavailable) {
+      throw new ApiError(422, 'credential_in_profile', 'This saved profile no longer passes the credential check.',
+        'Delete it with profiles.delete, or replace it with a folder path that passes the check.', 'profile');
+    }
+    if (!entry || entry.id !== expectedId || entry.agent !== agent) throw explicitProfile();
+    try {
+      return this.envFor(profile, agent);
+    } catch (err) {
+      if (err instanceof ApiError && (err.code === 'credential_in_profile' || err.code === 'profile_folder_changed')) throw err;
+      throw explicitProfile();
+    }
+  }
+
   assertWorkspace(workspace) {
-    for (const { env, folders } of this.#all().values()) {
-      for (const [key, path] of Object.entries(env || {})) {
-        if (typeof path !== 'string') continue;
-        if (workspaceOverlap(workspace, folders?.[key]?.cwd ?? path)
-          || workspaceOverlap(workspace, realpathIfPresent(path))) throw overlapError();
+    for (const entry of this.#all().values()) {
+      const paths = [];
+      for (const [key, path] of Object.entries(entry.env || {})) {
+        if (typeof entry.folders?.[key]?.cwd === 'string') paths.push(entry.folders[key].cwd);
+        if (typeof path === 'string') paths.push(realpathIfPresent(path));
+      }
+      for (const folder of Object.values(entry.folders || {})) {
+        if (typeof folder?.cwd === 'string') paths.push(folder.cwd);
+      }
+      for (const path of paths) {
+        if (workspaceOverlap(workspace, path)) throw overlapError();
       }
     }
   }
@@ -309,13 +370,53 @@ export class Profiles {
   // Lock profile definitions across worktree setup and the creation of all racers.
   async duringCreate(selections, create) {
     const names = new Set();
-    for (const { profile, agent } of selections) {
-      if (profile === undefined) continue;
-      this.envFor(profile, agent);
-      names.add(profile);
+    for (const selection of selections) {
+      if (selection.profile === undefined) continue;
+      if (Object.hasOwn(selection, 'expected_profile_id')) this.inherit(selection.profile, selection.agent, selection.expected_profile_id);
+      else this.envFor(selection.profile, selection.agent);
+      names.add(selection.profile);
     }
     this.#holds.add(names);
     try { return await create(); }
     finally { this.#holds.delete(names); }
   }
+
+  #assignHandles(entries) {
+    const taken = new Set(entries.keys());
+    for (const entry of entries.values()) {
+      if (entry.unavailable && credentialValue(entry.name)) this.#handleFor(entry.name, taken);
+    }
+  }
+
+  #handleFor(name, taken) {
+    const current = this.#handles.get(name);
+    if (current && !taken.has(current)) return current;
+    const used = new Set([...this.#handles.values(), ...taken]);
+    let n = 1;
+    let handle = `unavailable-${n}`;
+    while (used.has(handle)) {
+      n += 1;
+      handle = `unavailable-${n}`;
+    }
+    this.#handles.set(name, handle);
+    return handle;
+  }
+
+  #nameForHandle(token) {
+    for (const [name, handle] of this.#handles) if (handle === token) return name;
+    return undefined;
+  }
+
+  #shownName(entry) {
+    if (!(entry.unavailable && credentialValue(entry.name))) return entry.name;
+    const handle = this.#handles.get(entry.name);
+    if (!handle) throw storageError();
+    return handle;
+  }
+}
+
+function explicitProfile() {
+  return new ApiError(422, 'profile_replaced',
+    'Name the profile explicitly so this spawn does not choose an account on its own.',
+    'Name the profile in the spawn request.', 'profile');
 }

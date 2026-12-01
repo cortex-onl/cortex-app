@@ -51,7 +51,7 @@ export const SITE_GUIDE = [
   ['C210', 'Named profiles pass configuration folder paths to Claude Code and both Codex transports.'],
   ['C212', 'A profile name or folder value is refused when it contains AKIA, ASIA, ghp_, github_pat_ or -----BEGIN in that case, or when sk- starts a token. Inside one path segment, a run of 32 or more letters, digits, plus signs, equals signs, underscores or hyphens is refused unless it is lowercase words joined by single hyphens. Across slashes, a run of 32 or more base64 characters is refused when it contains + or =, or when two or more slash parts mix capital letters with lowercase letters or digits. Codex checks the profile folder before each start, and a change between that check and the agent opening it is not detected.'],
   ['C230', 'A saved plan can start a step after its prerequisites end their first turns with end_turn or stop_sequence. The browser draws the graph.'],
-  ['C233', 'sessions.spawn starts a child session at the parent mode or a stricter one, up to three spawn links from the root. A child of the same agent inherits the parent profile when profile is omitted only if that saved profile is still the one the parent used. If it was replaced, name the profile. An unknown profile is refused, and a profile for another agent is refused. A forwarded spawn that uses a profile needs this version on both hosts.'],
+  ['C233', 'sessions.spawn starts a child session at the parent mode or a stricter one, up to three spawn links from the root. A child of the same agent inherits the parent profile when profile is omitted only if that saved profile is still the one the parent used. If it was replaced, name the profile. An unknown profile is refused, and a profile for another agent is refused. A forwarded spawn that uses a profile needs a peer that advertises identity-bound profile spawning, which this version and later do.'],
   ['C220', 'On request, memory.propose can queue proposals for review from a local session with no turn in progress.'],
   ['C184', 'The browser and iPhone can keep more than one host and switch among them.'],
   ['C189', 'A host can delegate a session to a configured peer. Host-wide approval inboxes stay on the host that owns the session.'],
@@ -235,6 +235,7 @@ export function openapi({ live = false } = {}) {
       : { security: [{ bearer: [] }], 'x-cortex-scope': op.scope };
     const entry = { operationId: op.name, summary: op.summary, parameters: params, ...auth,
       responses: { 200: { description: described, content }, default: defaultResponse(op) } };
+    if (op.name === 'sessions.spawn') entry['x-cortex-spawn-profile'] = 'id';
     if (Object.keys(props).length) entry.requestBody = { required: required.length > 0, content: { 'application/json': { schema: { type: 'object', properties: props, required } } } };
     (paths[op.path] ||= {})[op.method.toLowerCase()] = entry;
   }

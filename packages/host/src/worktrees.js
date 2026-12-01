@@ -5,6 +5,7 @@ import { constants, realpathSync, statSync } from 'node:fs';
 import { lstat, mkdir, open, readFile, opendir, readlink, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
+import { systemPath } from './git-runtime.js';
 import { ApiError } from './util.js';
 
 const exec = promisify(execFile);
@@ -30,7 +31,7 @@ const settings = {
   'gc.auto': '0', 'maintenance.auto': 'false', 'submodule.recurse': 'false', 'diff.ignoreSubmodules': 'all',
 };
 const env = {
-  PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin', LC_ALL: 'C',
+  LC_ALL: 'C',
   GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ATTR_NOSYSTEM: '1',
   GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1',
   GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '',
@@ -52,7 +53,7 @@ async function git(cwd, args, options = {}) {
   if (indexFile) config.GIT_INDEX_FILE = indexFile;
   if (alternateObjects) config.GIT_ALTERNATE_OBJECT_DIRECTORIES = JSON.stringify(alternateObjects);
   const { stdout } = await exec('git', [...flags, ...args], {
-    cwd, env: { ...env, ...config }, encoding: 'buffer', timeout: 15000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024,
+    cwd, env: { ...env, PATH: systemPath(), ...config }, encoding: 'buffer', timeout: 15000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024,
   });
   const output = stdout.toString('utf8');
   if (!Buffer.from(output).equals(stdout)) throw changed();

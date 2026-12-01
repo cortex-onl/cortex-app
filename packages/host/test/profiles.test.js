@@ -4,14 +4,17 @@ import { once } from 'node:events';
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { runInNewContext } from 'node:vm';
-import { buildAdapters } from '../src/agents/index.js';
+import { codexLocal } from '../src/agents/codex.js';
+import { buildAdapters, forgetDetectedAgents } from '../src/agents/index.js';
+import { SYSTEM_BIN_DIRS } from '../src/git-runtime.js';
+import { credentialClass, credentialShaped } from '../src/profiles.js';
 import { callOp } from '../src/client.js';
 import { serveMcp } from '../src/mcp.js';
 import { createHost } from '../src/server.js';
@@ -506,6 +509,7 @@ test('the profile page keeps the short credential note and states the longer rul
   await page.find((node) => node.text.includes('Profiles store configuration folder paths and reject known credential shapes.'));
   await page.find((node) => node.text.includes('Inside one path segment, a run of 32 or more letters, digits, plus signs, equals signs, underscores or hyphens is refused unless it is lowercase words joined by single hyphens.'));
   await page.find((node) => node.text.includes('Across slashes, a run of 32 or more base64 characters is refused when it contains + or =, or when two or more slash parts mix capital letters with lowercase letters or digits.'));
+  await page.find((node) => node.text.includes('A name or folder value is refused when it contains AKIA, ASIA, ghp_, github_pat_ or -----BEGIN in that case, or when sk- starts a token.'));
 });
 
 test('credential boundaries refuse encoded runs and still save ordinary labels', async (t) => {
@@ -529,14 +533,38 @@ test('credential boundaries refuse encoded runs and still save ordinary labels',
   const hex31 = join(h.root, 'ab'.repeat(15) + 'c');
   mkdirSync(hex31, { mode: 0o700 });
   assert.equal((await h.put('hex31', hex31)).env.CLAUDE_CONFIG_DIR, hex31);
-  const special = '/tmp/a-very-long-lowercase-hyphenated-folder-name';
-  const createdSpecial = !existsSync(special);
-  if (createdSpecial) {
-    mkdirSync(special, { mode: 0o700 });
-    chmodSync(special, 0o700);
-  }
-  t.after(() => { if (createdSpecial) rmSync(special, { recursive: true, force: true }); });
+  const special = join(h.root, 'a-very-long-lowercase-hyphenated-folder-name');
+  mkdirSync(special, { mode: 0o700 });
+  assert.equal(credentialShaped('/tmp/a-very-long-lowercase-hyphenated-folder-name'), false);
   assert.equal((await h.put('long-label', special)).env.CLAUDE_CONFIG_DIR, special);
+  const underscores = '_'.repeat(32);
+  assert.equal(credentialClass(underscores), 'segment');
+  const underscoreFolder = join(h.root, underscores);
+  mkdirSync(underscoreFolder, { mode: 0o700 });
+  await assert.rejects(h.put('edge', underscoreFolder),
+    (err) => refusal(err, 422, 'credential_in_profile', 'CLAUDE_CONFIG_DIR'));
+  const acrossSave = 'Ab0cdefghijklmno/Pq1rstuvwxyzab';
+  const acrossRefuse = 'Ab0cdefghijklmno/Pq1rstuvwxyzabc';
+  const oneMixed = 'Ab0cdefghijklmno/pqrstuvwxyzabcd';
+  assert.equal(acrossSave.length, 31);
+  assert.equal(acrossRefuse.length, 32);
+  assert.equal(oneMixed.length, 32);
+  assert.equal(credentialClass(acrossSave), '');
+  assert.equal(credentialClass(acrossRefuse), 'across');
+  assert.equal(credentialClass(oneMixed), '');
+  const lowerLiteral = 'ak' + 'ia-config';
+  const mixedLiteral = 'Gh' + 'P_' + 'office';
+  assert.equal(credentialClass(lowerLiteral), '');
+  assert.equal(credentialClass(mixedLiteral), '');
+  assert.equal(credentialClass('-----' + 'BEGIN'), 'literal');
+  assert.equal(credentialClass('-----' + 'begin'), '');
+  assert.equal(credentialClass('ak' + 'ia' + 'a'.repeat(16)), '');
+  assert.notEqual(credentialClass('AK' + 'IA' + 'A'.repeat(16)), '');
+  for (const label of [lowerLiteral, mixedLiteral]) {
+    const folder = join(h.root, label);
+    mkdirSync(folder, { mode: 0o700 });
+    assert.equal((await h.put(label, folder)).env.CLAUDE_CONFIG_DIR, folder);
+  }
   for (const label of ['slovakia-config', 'flask-config']) {
     const folder = join(h.root, label);
     mkdirSync(folder, { mode: 0o700 });
@@ -825,7 +853,8 @@ test('a spawned child accepts a profile and a same-agent child inherits the pare
   assert.equal(spawnBody.profile.type, 'string');
   assert.match(guide, /inherits the parent profile when profile is omitted/);
   assert.match(guide, /still the one the parent used/);
-  assert.match(guide, /needs this version on both hosts/);
+  assert.match(guide, /needs a peer that advertises identity-bound profile spawning, which this version and later do/);
+  assert.equal(api.paths['/v1/sessions/{id}/children'].post['x-cortex-spawn-profile'], 'id');
 });
 
 test('a closed parent does not inherit a replaced profile unless the spawn names it', async (t) => {
@@ -850,6 +879,15 @@ test('a closed parent does not inherit a replaced profile unless the spawn names
   assert.equal(chosen.profile, 'work');
   assert.equal(await h.wait(chosen.id), h.folders.personal);
 });
+
+function realGit() {
+  for (const dir of (process.env.PATH || '').split(delimiter)) {
+    if (!dir) continue;
+    const candidate = join(dir, 'git');
+    try { if (statSync(candidate).isFile()) return candidate; } catch { /* The next PATH entry may have git. */ }
+  }
+  throw new Error('git is required on PATH');
+}
 
 function folderIdentity(folder) {
   const cwd = realpathSync(folder);
@@ -966,7 +1004,7 @@ test('a forwarded profiled spawn refuses an older peer and does not send the spa
   assert.deepEqual(spawned, []);
 });
 
-function writeCodexProbe(root, transport) {
+function writeCodexProbe(root, transport, action = 'swap') {
   const command = join(root, 'codex-fixture.js');
   const opened = join(root, 'turn-opened');
   const protocol = fileURLToPath(new URL('./fixtures/codex-app-server.js', import.meta.url));
@@ -978,9 +1016,21 @@ function writeCodexProbe(root, transport) {
     `const opened = ${JSON.stringify(opened)};`,
     `const protocol = ${JSON.stringify(protocol)};`,
     `const execMode = ${transport === 'exec'};`,
+    `const action = ${JSON.stringify(action)};`,
     'function swap() {',
     '  const home = process.env.CODEX_HOME;',
     "  if (!home || fs.existsSync(home + '.swapped') || !fs.existsSync(home)) return;",
+    "  if (action === 'remove') {",
+    "    fs.writeFileSync(home + '.swapped', '');",
+    '    fs.rmSync(home, { recursive: true, force: true });',
+    '    return;',
+    '  }',
+    "  if (action === 'file') {",
+    "    fs.writeFileSync(home + '.swapped', '');",
+    '    fs.rmSync(home, { recursive: true, force: true });',
+    "    fs.writeFileSync(home, 'not-a-directory');",
+    '    return;',
+    '  }',
     "  fs.renameSync(home, home + '-replaced');",
     '  fs.mkdirSync(home, { mode: 0o700 });',
     "  fs.writeFileSync(home + '.swapped', '');",
@@ -1054,13 +1104,20 @@ test('git status and review refuse a repository that contains a saved profile fo
   writeFileSync(join(bin, 'git'), `#!/bin/sh\necho called >> ${JSON.stringify(log)}\nexit 1\n`, { mode: 0o700 });
   chmodSync(join(bin, 'git'), 0o755);
   const oldPath = process.env.PATH;
-  t.after(() => { process.env.PATH = oldPath; });
+  const gitBin = realGit();
+  SYSTEM_BIN_DIRS.unshift(bin);
+  const restoreBins = () => {
+    process.env.PATH = oldPath;
+    const at = SYSTEM_BIN_DIRS.indexOf(bin);
+    if (at >= 0) SYSTEM_BIN_DIRS.splice(at, 1);
+  };
+  t.after(restoreBins);
   process.env.PATH = bin;
   const denied = (err) => refusal(err, 409, 'profile_workspace_overlap', 'cwd');
   await assert.rejects(h.call('git.status', { id: session.id }), denied);
   await assert.rejects(h.call('git.review', { id: session.id }), denied);
   assert.equal(existsSync(log), false);
-  process.env.PATH = oldPath;
+  restoreBins();
   await h.call('profiles.delete', { name: 'nested' });
   const profiles = h.host.hub.profiles;
   const orig = profiles.withWorkspace.bind(profiles);
@@ -1070,8 +1127,338 @@ test('git status and review refuse a repository that contains a saved profile fo
     await assert.rejects(h.put('during', during), denied);
     return run();
   });
+  const gitOnly = join(h.root, 'git-only');
+  mkdirSync(gitOnly, { mode: 0o700 });
+  symlinkSync(gitBin, join(gitOnly, 'git'));
+  process.env.PATH = gitOnly;
   const status = await h.call('git.status', { id: session.id });
   assert.equal(status.git, true);
+  assert.equal(status.gh.installed, false);
+});
+
+function explicitProfile(err) {
+  assert.equal(err.message, 'Name the profile explicitly so this spawn does not choose an account on its own.');
+  assert.equal(err.fix, 'Name the profile in the spawn request.');
+  assert.equal(/was replaced/.test(err.message), false);
+  return refusal(err, 422, 'profile_replaced', 'profile');
+}
+
+function rewriteProfiles(file, mutate) {
+  const records = JSON.parse(readFileSync(file, 'utf8'));
+  mutate(records);
+  writeFileSync(file, JSON.stringify(records, null, 2) + '\n', { mode: 0o600 });
+}
+
+test('an implicit codex-local spawn refuses a profile replaced during default model selection', async (t) => {
+  let replaceNow = null;
+  const original = codexLocal.detect;
+  codexLocal.detect = async (cfg = {}) => {
+    if (!cfg.fixture_model) return original(cfg);
+    replaceNow?.();
+    return { ok: true, version: 'fixture', models: [cfg.fixture_model] };
+  };
+  t.after(() => { codexLocal.detect = original; });
+  const h = await setup(t, { agentConfigs: { 'codex-local': () => ({ fixture_model: 'fixture-model', command: 'codex' }) } });
+  await h.call('agents.list');
+  forgetDetectedAgents();
+  await h.call('profiles.set', { name: 'work', agent: 'codex-local', env: { CODEX_HOME: h.folders.office } });
+  const parent = await h.call('sessions.create', { agent: 'codex-local', cwd: h.cwd, profile: 'work', model: 'keep' });
+  await h.call('sessions.close', { id: parent.id });
+  h.host.hub.must(parent.id).model = '';
+  const before = h.host.hub.sessions.size;
+  const replacementId = 'prf_replaced001';
+  replaceNow = () => {
+    rewriteProfiles(h.profileFile, (records) => {
+      records[0].id = replacementId;
+      records[0].env = { CODEX_HOME: h.folders.personal };
+      records[0].folders = { CODEX_HOME: folderIdentity(h.folders.personal) };
+    });
+  };
+  await assert.rejects(h.call('sessions.spawn', { id: parent.id }), explicitProfile);
+  assert.equal(h.host.hub.sessions.size, before);
+  assert.equal([...h.host.hub.sessions.values()].some((session) => session.profile_id === replacementId), false);
+});
+
+test('an implicit spawn names the profile when the saved record does not match', async (t) => {
+  const h = await setup(t);
+  await h.put('work', h.folders.office);
+  const parent = await h.session({ profile: 'work' });
+  await h.call('sessions.close', { id: parent.id });
+  const original = readFileSync(h.profileFile, 'utf8');
+  const cases = [
+    ['deleted', (records) => { records.length = 0; }],
+    ['other-agent', (records) => { records[0].agent = 'codex'; }],
+    ['unusable-folder', (records) => { records[0].env = { CLAUDE_CONFIG_DIR: join(h.root, 'missing-profile-folder') }; }],
+    ['pre-id', (records) => { delete records[0].id; }],
+  ];
+  for (const [label, mutate] of cases) {
+    const records = JSON.parse(original);
+    mutate(records);
+    writeFileSync(h.profileFile, JSON.stringify(records, null, 2) + '\n', { mode: 0o600 });
+    await assert.rejects(h.call('sessions.spawn', { id: parent.id }), explicitProfile, label);
+  }
+  writeFileSync(h.profileFile, original, { mode: 0o600 });
+  rewriteProfiles(h.profileFile, (records) => {
+    records[0] = {
+      name: 'work', agent: 'mock', id: 'prf_quarantine1',
+      env: { CLAUDE_CONFIG_DIR: h.folders.office, API_TOKEN: 'x:not-a-path' },
+      folders: { CLAUDE_CONFIG_DIR: folderIdentity(h.folders.office) },
+    };
+  });
+  await assert.rejects(h.call('sessions.spawn', { id: parent.id }),
+    (err) => refusal(err, 422, 'credential_in_profile', 'profile'));
+});
+
+test('a profiled or implicit spawn is forwarded only to a peer that advertises identity-bound profile spawning', async (t) => {
+  const h = await setup(t);
+  const older = (err) => refusal(err, 422, 'peer_profile_unsupported', 'profile')
+    && /older/.test(err.message) && /updated/.test(err.message) && err.code !== 'unknown_operation';
+  let child = 0;
+  async function peer(name, spawn) {
+    const hit = [];
+    const summary = {
+      id: 'ses_' + name + 'remote1', agent: 'mock', agent_label: 'Mock', cwd: h.cwd, mode: 'ask', title: 'Remote',
+      state: 'idle', seq: 1, turns: 0, created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+      usage: { input_tokens: 0, output_tokens: 0, cost_usd: 0 },
+      last_prompt: null, last_message: null, last_turn: null, last_error: null,
+    };
+    const server = createServer((req, res) => {
+      if (req.url === '/openapi.json') {
+        const paths = {
+          '/v1/sessions': { post: { operationId: 'sessions.create', 'x-cortex-scope': 'control',
+            requestBody: { content: { 'application/json': { schema: { type: 'object', properties: {
+              agent: { type: 'string' }, cwd: { type: 'string' }, profile: { type: 'string' },
+            } } } } } } },
+        };
+        if (spawn !== 'absent') {
+          paths['/v1/sessions/{id}/children'] = { post: {
+            operationId: 'sessions.spawn', 'x-cortex-scope': 'control',
+            ...(spawn === 'marker' ? { 'x-cortex-spawn-profile': 'id' } : {}),
+            requestBody: { content: { 'application/json': { schema: { type: 'object', properties: {
+              agent: { type: 'string' }, prompt: { type: 'string' }, profile: { type: 'string' },
+            } } } } },
+          } };
+        }
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ paths }));
+        return;
+      }
+      const chunks = [];
+      req.on('data', (chunk) => chunks.push(chunk));
+      req.on('end', () => {
+        const body = Buffer.concat(chunks).toString('utf8');
+        if (req.method === 'POST' && req.url === '/v1/sessions') {
+          const input = JSON.parse(body || '{}');
+          res.setHeader('content-type', 'application/json');
+          res.end(JSON.stringify({ ...summary, ...(typeof input.profile === 'string' ? { profile: input.profile } : {}) }));
+          return;
+        }
+        if (req.method === 'POST' && String(req.url).includes('/children')) {
+          hit.push(body);
+          child += 1;
+          res.setHeader('content-type', 'application/json');
+          res.end(JSON.stringify({ ...summary, id: 'ses_childpeer' + child }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => new Promise((resolve) => { server.closeAllConnections?.(); server.close(resolve); }));
+    const port = server.address().port;
+    assert.ok(port > 7700);
+    await h.call('peers.add', { name, url: `http://127.0.0.1:${port}`, token: 'x'.repeat(43) });
+    return hit;
+  }
+  const absent = await peer('bare', 'absent');
+  const property = await peer('prop', 'property');
+  const marker = await peer('mark', 'marker');
+  for (const name of ['bare', 'prop', 'mark']) {
+    const parent = await h.call('sessions.create', { agent: 'mock', cwd: h.cwd, peer: name, profile: 'work' });
+    const hits = name === 'mark' ? marker : name === 'prop' ? property : absent;
+    const before = hits.length;
+    if (name === 'mark') {
+      const named = await h.call('sessions.spawn', { id: parent.id, profile: 'work' });
+      const implicit = await h.call('sessions.spawn', { id: parent.id });
+      assert.equal(typeof named.id, 'string');
+      assert.equal(typeof implicit.id, 'string');
+      assert.equal(hits.length, before + 2);
+    } else {
+      await assert.rejects(h.call('sessions.spawn', { id: parent.id, profile: 'work' }), older);
+      await assert.rejects(h.call('sessions.spawn', { id: parent.id }), older);
+      assert.equal(hits.length, before);
+    }
+    const remote = { id: 'ses_remote' + name };
+    if (name === 'mark') {
+      await h.call('peers.call', { name, op: 'sessions.spawn', input: { ...remote, profile: 'work' } });
+      await h.call('peers.call', { name, op: 'sessions.spawn', input: remote });
+      assert.equal(hits.length, before + 4);
+    } else {
+      await assert.rejects(h.call('peers.call', { name, op: 'sessions.spawn', input: { ...remote, profile: 'work' } }), older);
+      await assert.rejects(h.call('peers.call', { name, op: 'sessions.spawn', input: remote }), older);
+      assert.equal(hits.length, before);
+    }
+  }
+  const plain = await h.call('sessions.create', { agent: 'mock', cwd: h.cwd, peer: 'prop' });
+  assert.equal(plain.profile, undefined);
+  const forwarded = await h.call('sessions.spawn', { id: plain.id });
+  assert.equal(typeof forwarded.id, 'string');
+  assert.equal(property.length, 1);
+  assert.equal(absent.length, 0);
+  const local = await h.session();
+  await h.call('peers.call', { name: 'prop', op: 'sessions.spawn', input: { id: local.id } });
+  assert.equal(property.length, 2);
+});
+
+test('git status refuses when the top level changes before the checkout is bound', async (t) => {
+  const h = await setup(t);
+  const parent = join(h.root, 'moving-repo');
+  const child = join(parent, 'child');
+  mkdirSync(child, { recursive: true, mode: 0o700 });
+  await exec('git', ['init', '-q'], { cwd: child });
+  await exec('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'initial'], { cwd: child });
+  const session = await h.call('sessions.create', { agent: 'mock', cwd: child });
+  await h.call('sessions.close', { id: session.id });
+  const gitBin = realGit();
+  const bin = join(h.root, 'moving-bin');
+  const log = join(h.root, 'moving-git');
+  const marker = join(parent, '.moved-once');
+  mkdirSync(bin, { mode: 0o700 });
+  writeFileSync(join(bin, 'git'), `#!/bin/sh
+printf '%s\\n' "$0" >> ${JSON.stringify(log)}
+if [ ! -f ${JSON.stringify(marker)} ]; then
+  : > ${JSON.stringify(marker)}
+  rm -rf ${JSON.stringify(join(child, '.git'))}
+  ${JSON.stringify(gitBin)} init -q ${JSON.stringify(parent)}
+fi
+exec ${JSON.stringify(gitBin)} "$@"
+`, { mode: 0o700 });
+  chmodSync(join(bin, 'git'), 0o755);
+  SYSTEM_BIN_DIRS.unshift(bin);
+  t.after(() => {
+    const at = SYSTEM_BIN_DIRS.indexOf(bin);
+    if (at >= 0) SYSTEM_BIN_DIRS.splice(at, 1);
+  });
+  await assert.rejects(h.call('git.status', { id: session.id }), (err) => {
+    assert.equal(err.status, 409);
+    assert.equal(err.code, 'git_checkout_changed');
+    assert.match(err.message, /one stable top-level checkout/);
+    return true;
+  });
+  assert.equal(existsSync(log), true);
+});
+
+test('a profile folder under another spelling overlaps the checkout on both sides', async (t) => {
+  const h = await setup(t);
+  await exec('git', ['init', '-q'], { cwd: h.cwd });
+  await exec('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'initial'], { cwd: h.cwd });
+  const account = join(h.cwd, 'account-config');
+  mkdirSync(account, { mode: 0o700 });
+  const alias = join(h.root, 'spelled-alias');
+  symlinkSync(account, alias);
+  const open = await h.session();
+  await assert.rejects(h.put('saved-alias', alias),
+    (err) => refusal(err, 409, 'profile_workspace_overlap', 'cwd'));
+  await h.call('sessions.close', { id: open.id });
+  const saved = folderIdentity(account);
+  writeFileSync(h.profileFile, JSON.stringify([{
+    name: 'alias', agent: 'mock', id: 'prf_spell00001',
+    env: { CLAUDE_CONFIG_DIR: h.folders.office },
+    folders: { CLAUDE_CONFIG_DIR: { cwd: alias, id: saved.id } },
+  }], null, 2) + '\n', { mode: 0o600 });
+  await assert.rejects(h.call('git.status', { id: open.id }),
+    (err) => refusal(err, 409, 'profile_workspace_overlap', 'cwd'));
+});
+
+test('case aliases of one directory are refused when the volume is case-insensitive', async (t) => {
+  const h = await setup(t);
+  const probe = join(h.root, 'CaseProbe');
+  mkdirSync(probe, { mode: 0o700 });
+  if (!existsSync(join(h.root, 'caseprobe'))) {
+    t.skip('this volume is case-sensitive, so case aliases are not distinct spellings of one directory');
+    return;
+  }
+  await exec('git', ['init', '-q'], { cwd: probe });
+  await exec('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'initial'], { cwd: probe });
+  const cwd = realpathSync(probe);
+  const other = join(h.root, 'caseprobe');
+  const session = await h.call('sessions.create', { agent: 'mock', cwd });
+  await assert.rejects(h.put('case-alias', other),
+    (err) => refusal(err, 409, 'profile_workspace_overlap', 'cwd'));
+  await h.call('sessions.close', { id: session.id });
+  const saved = folderIdentity(cwd);
+  writeFileSync(h.profileFile, JSON.stringify([{
+    name: 'case-alias', agent: 'mock', id: 'prf_casealias01',
+    env: { CLAUDE_CONFIG_DIR: other },
+    folders: { CLAUDE_CONFIG_DIR: { cwd: other, id: saved.id } },
+  }], null, 2) + '\n', { mode: 0o600 });
+  await assert.rejects(h.call('git.status', { id: session.id }),
+    (err) => refusal(err, 409, 'profile_workspace_overlap', 'cwd'));
+});
+
+test('a credential-shaped profile name is listed by handle and deleted by that handle', async (t) => {
+  const h = await setup(t);
+  const secret = 'ab'.repeat(16);
+  const saved = folderIdentity(h.folders.office);
+  writeFileSync(h.profileFile, JSON.stringify([
+    { name: 'office', agent: 'mock', id: 'prf_ordinary001', env: { CLAUDE_CONFIG_DIR: saved.cwd }, folders: { CLAUDE_CONFIG_DIR: saved } },
+    { name: secret, agent: 'mock', id: 'prf_secretname1', env: { CLAUDE_CONFIG_DIR: saved.cwd }, folders: { CLAUDE_CONFIG_DIR: saved } },
+  ], null, 2) + '\n', { mode: 0o600 });
+  const listed = (await h.call('profiles.list')).profiles;
+  assert.equal(JSON.stringify(listed).includes(secret), false);
+  const hidden = listed.find((profile) => profile.unavailable && profile.name !== 'office');
+  assert.equal(hidden.name, 'unavailable-1');
+  assert.deepEqual(hidden, { name: 'unavailable-1', agent: 'mock', unavailable: true });
+  assert.equal((await h.call('profiles.list')).profiles.find((profile) => profile.unavailable).name, 'unavailable-1');
+  const removed = await h.call('profiles.delete', { name: 'unavailable-1' });
+  assert.deepEqual(removed, { name: 'unavailable-1', deleted: true });
+  assert.equal(readFileSync(h.profileFile, 'utf8').includes(secret), false);
+  assert.deepEqual((await h.call('profiles.list')).profiles.map((profile) => profile.name), ['office']);
+});
+
+test('an unavailable profile still blocks its original folder after the alias moves', async (t) => {
+  const h = await setup(t);
+  const original = join(h.root, 'original-account');
+  mkdirSync(original, { mode: 0o700 });
+  const saved = folderIdentity(original);
+  const alias = join(h.root, 'alias-link');
+  symlinkSync(original, alias);
+  const elsewhere = join(h.root, 'elsewhere');
+  mkdirSync(elsewhere, { mode: 0o700 });
+  writeFileSync(h.profileFile, JSON.stringify([{
+    name: 'office', agent: 'mock', id: 'prf_originalfld',
+    env: { CLAUDE_CONFIG_DIR: alias, API_TOKEN: 'x:not-a-path' },
+    folders: { CLAUDE_CONFIG_DIR: saved },
+  }], null, 2) + '\n', { mode: 0o600 });
+  rmSync(alias);
+  symlinkSync(elsewhere, alias);
+  const project = join(original, 'project');
+  mkdirSync(project, { mode: 0o700 });
+  await assert.rejects(h.session({ cwd: project }),
+    (err) => refusal(err, 409, 'profile_workspace_overlap', 'cwd'));
+  const listed = (await h.call('profiles.list')).profiles.find((profile) => profile.name === 'office');
+  assert.equal(listed.unavailable, true);
+  assert.equal(JSON.stringify(listed).includes(original), false);
+  assert.equal(JSON.stringify(listed).includes('API_TOKEN'), false);
+});
+
+test('a late codex recheck reports a missing or non-directory profile folder as changed', async (t) => {
+  for (const action of ['remove', 'file']) {
+    const h = await setup(t, { agentConfigs: { codex: ({ root }) => ({ command: writeCodexProbe(root, 'exec', action) }) } });
+    const opened = join(h.root, 'turn-opened');
+    await h.call('profiles.set', { name: 'codex-work', agent: 'codex', env: { CODEX_HOME: h.folders.personal } });
+    const session = await h.session({ agent: 'codex', profile: 'codex-work', prompt: 'hello' });
+    const result = await h.call('sessions.wait', { id: session.id, timeout_s: 15 });
+    assert.equal(result.reason, 'turn_failed', action + ' ' + JSON.stringify(result.session.last_error));
+    assert.equal(result.session.last_error.code, 'profile_folder_changed');
+    assert.equal(result.session.last_error.field, 'CODEX_HOME');
+    assert.equal(existsSync(opened), false, action);
+    await assert.rejects(h.call('profiles.set', { name: 'bad-path', agent: 'codex', env: { CODEX_HOME: join(h.root, 'missing-profile-folder') } }),
+      (err) => refusal(err, 422, 'bad_field', 'CODEX_HOME'));
+    await h.stop();
+  }
 });
 
 test('the readme explains why listing profiles needs read and changing them needs admin', () => {

@@ -1242,13 +1242,16 @@ test('slow forwarded session writes can finish after three seconds and report in
   }));
   await a.ok('PUT', '/v1/peers/b', { url: peer, token: 'x'.repeat(43) });
   const forward = (name, input = {}) => a.request('POST', '/v1/peers/b/call', { op: 'sessions.' + name, input });
-  await Promise.all(Object.keys(operations).map(async (name) => {
+  await Promise.all(Object.keys(operations).filter((name) => name !== 'spawn').map(async (name) => {
     const response = await forward(name);
     assert.equal(response.status, 200, name);
     assert.deepEqual(await response.json(), { operation: name });
   }));
+  const spawn = await forward('spawn');
+  assert.equal(spawn.status, 422, 'spawn');
+  assert.equal((await spawn.json()).error.code, 'peer_profile_unsupported');
   wait = true;
-  const pending = forward('spawn');
+  const pending = forward('create');
   await held.promise;
   await a.ok('DELETE', '/v1/peers/b');
   await refusal(await pending, 409, 'peer_outcome_unknown');

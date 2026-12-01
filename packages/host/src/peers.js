@@ -234,6 +234,19 @@ function leasedStream(body, release) {
   });
 }
 
+function requiresIdentityBoundSpawn(name, input, spawnParent) {
+  if (name !== 'sessions.spawn') return false;
+  if (typeof input?.profile === 'string' && input.profile !== '') return true;
+  if (spawnParent?.known) return typeof spawnParent.profile === 'string' && spawnParent.profile !== '';
+  return true;
+}
+
+function peerProfileUnsupported() {
+  return new ApiError(422, 'peer_profile_unsupported',
+    'The peer host is older and must be updated before a profiled spawn can be forwarded.',
+    'Use a peer that advertises identity-bound profile spawning, then try the spawn again.', 'profile');
+}
+
 function operation(paths, name) {
   for (const [path, entries] of Object.entries(paths)) {
     for (const method of methods) {
@@ -439,7 +452,7 @@ export class Peers {
     return GIT_WRITE_DEADLINES.get(name) ?? SESSION_WRITE_DEADLINES.get(name) ?? OPERATION_DEADLINES.get(name) ?? DEFAULT_DEADLINE;
   }
 
-  async call(peer, name, input, { identity, signal, recheck, delegatedSession }, { stream = false, bindSession = false, profileSpawn = false } = {}) {
+  async call(peer, name, input, { identity, signal, recheck, delegatedSession }, { stream = false, bindSession = false, spawnParent } = {}) {
     if (blockedName.test(name) || name === 'events.feed' || (name === 'sessions.create' && Object.hasOwn(input, 'peer'))) throw forbidden();
     if (this.scopes.has(name)) requireScope(identity, this.scopes.get(name));
     const count = this.active.get(peer.name) || 0;
@@ -476,16 +489,17 @@ export class Peers {
         throw badReply();
       }
       if (!paths || typeof paths !== 'object' || Array.isArray(paths)) throw badReply();
-      const route = operation(paths, name);
-      if (bindSession && !route.entry.requestBody?.content?.['application/json']?.schema?.properties?.session) throw forbidden();
-      const namedProfile = typeof input?.profile === 'string' && input.profile !== '';
-      if (name === 'sessions.spawn' && (profileSpawn || namedProfile)) {
-        const properties = route.entry.requestBody?.content?.['application/json']?.schema?.properties;
-        if (!properties || !Object.hasOwn(properties, 'profile')) {
-          throw new ApiError(422, 'peer_profile_unsupported',
-            'The peer host is older and must be updated before a profiled spawn can be forwarded.',
-            'Update the peer host to this version, then try the spawn again.', 'profile');
+      let route;
+      try { route = operation(paths, name); }
+      catch (error) {
+        if (error instanceof ApiError && error.code === 'unknown_operation' && requiresIdentityBoundSpawn(name, input, spawnParent)) {
+          throw peerProfileUnsupported();
         }
+        throw error;
+      }
+      if (bindSession && !route.entry.requestBody?.content?.['application/json']?.schema?.properties?.session) throw forbidden();
+      if (requiresIdentityBoundSpawn(name, input, spawnParent) && route.entry['x-cortex-spawn-profile'] !== 'id') {
+        throw peerProfileUnsupported();
       }
       const { url, body } = requestFor(peer, route, input);
       requireScope(identity, route.entry['x-cortex-scope']);
