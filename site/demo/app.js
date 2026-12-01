@@ -668,7 +668,7 @@ function renderNew() {
         h('label', { class: 'check' }, allowDefaults, 'Use agent defaults without profiles'));
     }
     for (const agent of selectedAgents()) {
-      const names = profiles.filter((p) => p.agent === agent).map((p) => p.name);
+      const names = profiles.filter((p) => p.agent === agent && !p.unavailable).map((p) => p.name);
       if (!names.length) continue;
       const choices = profileSelections.get(agent) || [''];
       profileSelections.set(agent, choices);
@@ -879,15 +879,16 @@ function renderProfiles() {
   async function load() {
     try {
       const { profiles, allowed_keys, allowed_keys_by_agent, can_manage } = await api('GET', '/v1/profiles');
-      const cards = profiles.map(({ name, agent, env }) => {
+      const cards = profiles.map(({ name, agent, env, unavailable }) => {
         const remove = h('button', { class: 'btn danger', type: 'button', 'aria-label': 'Delete profile ' + name, onclick: async () => {
           remove.disabled = true;
           try { await api('DELETE', '/v1/profiles/' + encodeURIComponent(name)); await load(); }
           catch (error) { toast(error); remove.disabled = false; }
         } }, 'Delete');
-        return h('div', { class: 'card' }, h('h3', null, name), h('p', null, agent),
-          h('ul', null, Object.entries(env).map(([key, value]) => h('li', null, h('code', null, key), ' · ', value))),
-          can_manage && remove);
+        const body = unavailable
+          ? h('p', null, 'Unavailable. This profile stays listed so it can be deleted, and it cannot start a session.')
+          : h('ul', null, Object.entries(env || {}).map(([key, value]) => h('li', null, h('code', null, key), ' · ', value)));
+        return h('div', { class: 'card' }, h('h3', null, name), h('p', null, agent), body, can_manage && remove);
       });
       const title = h('p', { class: 'note' }, 'Profiles store configuration folder paths and reject known credential shapes.');
       const detail = h('p', { class: 'note' }, 'A name or folder value is refused when it contains AKIA, ASIA, ghp_, github_pat_ or -----BEGIN in that case, or when sk- starts a token. Inside one path segment, a run of 32 or more letters, digits, plus signs, equals signs, underscores or hyphens is refused unless it is lowercase words joined by single hyphens. Across slashes, a run of 32 or more base64 characters is refused when it contains + or =, or when two or more slash parts mix capital letters with lowercase letters or digits. HOME changes everything the agent reads from its home directory. The agent can still use inherited settings to choose a login or endpoint.');

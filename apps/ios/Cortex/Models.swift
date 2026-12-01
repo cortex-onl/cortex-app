@@ -337,6 +337,7 @@ struct AgentList: Codable { let agents: [Agent] }
 struct AgentProfile: Decodable, Identifiable {
     let name: String
     let agent: String
+    let unavailable: Bool?
     var id: String { name }
 }
 

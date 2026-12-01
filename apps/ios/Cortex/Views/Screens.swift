@@ -526,7 +526,7 @@ struct NewSessionView: View {
                     EmptyView()
                 }
                 ForEach(chosen, id: \.self) { agent in
-                    let names = profiles.filter { $0.agent == agent }
+                    let names = profiles.filter { $0.agent == agent && $0.unavailable != true }
                     if !names.isEmpty { profilePickers(agent: agent, profiles: names) }
                 }
                 field("Folder on your computer") {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -822,4 +822,65 @@ test('a spawned child accepts a profile and a same-agent child inherits the pare
   const spawnBody = api.paths['/v1/sessions/{id}/children'].post.requestBody.content['application/json'].schema.properties;
   assert.equal(spawnBody.profile.type, 'string');
   assert.match(guide, /inherits the parent profile when profile is omitted/);
+});
+
+function folderIdentity(folder) {
+  const cwd = realpathSync(folder);
+  const stat = lstatSync(cwd, { bigint: true });
+  return { cwd, id: `${stat.dev}:${stat.ino}:${stat.birthtimeNs}` };
+}
+
+test('an upgraded catalog with a lowercase akia folder still lists, deletes and checks other workspaces', async (t) => {
+  const h = await setup(t);
+  const folder = join(h.root, 'slovakia-config');
+  mkdirSync(folder, { mode: 0o700 });
+  const saved = folderIdentity(folder);
+  const catalog = [{
+    name: 'office', agent: 'mock',
+    env: { CLAUDE_CONFIG_DIR: saved.cwd },
+    folders: { CLAUDE_CONFIG_DIR: saved },
+  }];
+  writeFileSync(h.profileFile, JSON.stringify(catalog, null, 2) + '\n', { mode: 0o600 });
+  const listed = (await h.call('profiles.list')).profiles;
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].name, 'office');
+  assert.equal(listed[0].unavailable, undefined);
+  assert.equal(listed[0].env.CLAUDE_CONFIG_DIR, saved.cwd);
+  const session = await h.session({ prompt: echoEnv });
+  assert.equal(await h.wait(session.id), h.folders['host-default']);
+  await h.call('profiles.delete', { name: 'office' });
+  assert.deepEqual((await h.call('profiles.list')).profiles, []);
+});
+
+test('one unavailable profile does not block the rest of the catalog', async (t) => {
+  const h = await setup(t);
+  const good = await h.put('office', h.folders.office);
+  const badFolder = join(h.root, 'ab'.repeat(16));
+  mkdirSync(badFolder, { mode: 0o700 });
+  const records = JSON.parse(readFileSync(h.profileFile, 'utf8'));
+  records.push({ name: 'legacy', agent: 'mock', env: { CLAUDE_CONFIG_DIR: badFolder } });
+  writeFileSync(h.profileFile, JSON.stringify(records, null, 2) + '\n', { mode: 0o600 });
+  const before = readFileSync(h.profileFile, 'utf8');
+  const listed = (await h.call('profiles.list')).profiles;
+  assert.equal(readFileSync(h.profileFile, 'utf8'), before);
+  assert.equal(listed.length, 2);
+  assert.deepEqual(listed.find((profile) => profile.name === 'office'), good);
+  const legacy = listed.find((profile) => profile.name === 'legacy');
+  assert.deepEqual(legacy, { name: 'legacy', agent: 'mock', unavailable: true });
+  assert.equal(JSON.stringify(listed).includes(badFolder), false);
+  await assert.rejects(h.session({ profile: 'legacy', prompt: echoEnv }),
+    (err) => refusal(err, 422, 'credential_in_profile', 'profile'));
+  const parent = await h.session({ profile: 'office' });
+  await assert.rejects(h.call('sessions.spawn', { id: parent.id, profile: 'legacy' }),
+    (err) => refusal(err, 422, 'credential_in_profile', 'profile'));
+  const child = await h.session({ profile: 'office', prompt: echoEnv });
+  assert.equal(await h.wait(child.id), h.folders.office);
+  await h.call('sessions.close', { id: parent.id });
+  await h.call('sessions.close', { id: child.id });
+  await h.call('profiles.delete', { name: 'legacy' });
+  assert.deepEqual((await h.call('profiles.list')).profiles.map((profile) => profile.name), ['office']);
+  const models = readFileSync(new URL('../../../apps/ios/Cortex/Models.swift', import.meta.url), 'utf8');
+  const screens = readFileSync(new URL('../../../apps/ios/Cortex/Views/Screens.swift', import.meta.url), 'utf8');
+  assert.match(models, /let unavailable: Bool\?/);
+  assert.match(screens, /\$0\.unavailable != true/);
 });
