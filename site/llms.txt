@@ -42,7 +42,7 @@ A profile name or folder value is refused when it contains AKIA, ghp_, github_pa
 
 A saved plan can start a step after its prerequisites end their first turns with end_turn or stop_sequence. The browser draws the graph.
 
-sessions.spawn starts a child session at the parent mode or a stricter one, up to three spawn links from the root.
+sessions.spawn starts a child session at the parent mode or a stricter one, up to three spawn links from the root. A child of the same agent inherits the parent profile when profile is omitted. An unknown profile is refused, and a profile for another agent is refused.
 
 On request, memory.propose can queue proposals for review from a local session with no turn in progress.
 

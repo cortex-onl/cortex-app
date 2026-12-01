@@ -51,7 +51,7 @@ export const SITE_GUIDE = [
   ['C210', 'Named profiles pass configuration folder paths to Claude Code and both Codex transports.'],
   ['C212', 'A profile name or folder value is refused when it contains AKIA, ghp_, github_pat_ or -----BEGIN, when sk- starts a token, when a base64 run of 32 or more characters contains + or =, or when a token of 32 or more characters is not a hyphenated lowercase name. Slashes count inside a base64 run.'],
   ['C230', 'A saved plan can start a step after its prerequisites end their first turns with end_turn or stop_sequence. The browser draws the graph.'],
-  ['C233', 'sessions.spawn starts a child session at the parent mode or a stricter one, up to three spawn links from the root.'],
+  ['C233', 'sessions.spawn starts a child session at the parent mode or a stricter one, up to three spawn links from the root. A child of the same agent inherits the parent profile when profile is omitted. An unknown profile is refused, and a profile for another agent is refused.'],
   ['C220', 'On request, memory.propose can queue proposals for review from a local session with no turn in progress.'],
   ['C184', 'The browser and iPhone can keep more than one host and switch among them.'],
   ['C189', 'A host can delegate a session to a configured peer. Host-wide approval inboxes stay on the host that owns the session.'],

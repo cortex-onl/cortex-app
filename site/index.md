@@ -80,7 +80,7 @@ The host produces JSON refusals with an `error` object containing `code`, `messa
 - Named profiles pass configuration folder paths to Claude Code and both Codex transports. <!-- claim:C210 -->
 - A profile name or folder value is refused when it contains AKIA, ghp_, github_pat_ or -----BEGIN, when sk- starts a token, when a base64 run of 32 or more characters contains + or =, or when a token of 32 or more characters is not a hyphenated lowercase name, and slashes count inside that base64 run. <!-- claim:C212 -->
 - A saved plan can start a step after its prerequisites end their first turns with `end_turn` or `stop_sequence`. <!-- claim:C230 --> The browser draws the graph. <!-- claim:C230 -->
-- `sessions.spawn` starts a child session at the parent mode or a stricter one, up to three spawn links from the root. <!-- claim:C233 -->
+- `sessions.spawn` starts a child session at the parent mode or a stricter one, up to three spawn links from the root. <!-- claim:C233 --> A child of the same agent inherits the parent profile when profile is omitted. <!-- claim:C233 --> An unknown profile is refused, and a profile for another agent is refused. <!-- claim:C233 -->
 - On request, `memory.propose` can queue proposals for review from a local session with no turn in progress. <!-- claim:C220 -->
 - The browser and iPhone can keep more than one host and switch among them. <!-- claim:C184 -->
 - A host can delegate a session to a configured peer. <!-- claim:C189 --> Host-wide approval inboxes stay on the host that owns the session. <!-- claim:C189 -->

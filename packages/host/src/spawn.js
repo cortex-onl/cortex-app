@@ -17,9 +17,11 @@ export function spawnSession(hub, createSession, { id, ...input }) {
   const agent = input.agent ?? parent.agent;
   const inheritsFolder = input.cwd === undefined;
   if (inheritsFolder) requireWorkspace(parent.cwd, parent.checkpoint_workspace);
+  const inheritsProfile = !Object.hasOwn(input, 'profile') && agent === parent.agent && parent.profile !== undefined;
   return createSession({
     ...input, agent, mode, cwd: input.cwd ?? parent.cwd,
     ...(inheritsFolder ? { workspace_id: parent.checkpoint_workspace } : {}),
     model: input.model ?? (agent === parent.agent ? parent.model : undefined),
+    ...(inheritsProfile ? { profile: parent.profile } : {}),
   }, { session: id });
 }

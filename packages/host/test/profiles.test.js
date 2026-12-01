@@ -730,3 +730,51 @@ test('a worktree checkout cannot include a saved configuration folder outside th
   await assert.rejects(h.call('races.create', { cwd: project, mode: 'edits', prompt: echoEnv, agents: ['mock', 'mock'] }), denied);
   assert.deepEqual((await h.call('sessions.list')).sessions, []);
 });
+
+test('a spawned child accepts a profile and a same-agent child inherits the parent profile', async (t) => {
+  const h = await setup(t);
+  await h.put('office', h.folders.office);
+  await h.put('personal', h.folders.personal);
+  await h.put('codex-work', h.folders.configured, 'codex');
+  const parent = await h.session({ profile: 'office', prompt: echoEnv });
+  assert.equal(await h.wait(parent.id), h.folders.office);
+
+  const inherited = await h.call('sessions.spawn', { id: parent.id, prompt: echoEnv });
+  assert.equal(inherited.profile, 'office');
+  assert.equal(await h.wait(inherited.id), h.folders.office);
+  const created = readFileSync(join(h.home, 'sessions', inherited.id, 'events.jsonl'), 'utf8').trim().split('\n').map(JSON.parse)
+    .find((ev) => ev.type === 'session.created');
+  assert.equal(created.data.profile, 'office');
+  assert.equal(JSON.stringify(created).includes(h.folders.office), false);
+  const stored = JSON.parse(readFileSync(join(h.home, 'sessions', inherited.id, 'session.json'), 'utf8'));
+  assert.equal(stored.profile, 'office');
+  assert.equal(stored.env, undefined);
+
+  const chosen = await h.call('sessions.spawn', { id: parent.id, profile: 'personal', prompt: echoEnv });
+  assert.equal(chosen.profile, 'personal');
+  assert.equal(await h.wait(chosen.id), h.folders.personal);
+
+  const plain = await h.session({ prompt: echoEnv });
+  const plainChild = await h.call('sessions.spawn', { id: plain.id, prompt: echoEnv });
+  assert.equal(plainChild.profile, undefined);
+  assert.equal(await h.wait(plainChild.id), h.folders['host-default']);
+
+  const other = await h.call('sessions.spawn', { id: parent.id, agent: 'codex' });
+  assert.equal(other.profile, undefined);
+  assert.equal(other.agent, 'codex');
+
+  const listed = () => h.call('sessions.list').then((body) => body.sessions.length);
+  for (const profile of ['absent', '', 'codex-work']) {
+    const count = await listed();
+    const code = profile === 'codex-work' ? 'profile_agent_mismatch' : 'unknown_profile';
+    await assert.rejects(h.call('sessions.spawn', { id: parent.id, profile, prompt: echoEnv }),
+      (err) => refusal(err, 422, code, 'profile'));
+    assert.equal(await listed(), count);
+  }
+
+  const api = await (await fetch(h.url('/openapi.json'))).json();
+  const guide = await (await fetch(h.url('/llms.txt'))).text();
+  const spawnBody = api.paths['/v1/sessions/{id}/children'].post.requestBody.content['application/json'].schema.properties;
+  assert.equal(spawnBody.profile.type, 'string');
+  assert.match(guide, /inherits the parent profile when profile is omitted/);
+});
