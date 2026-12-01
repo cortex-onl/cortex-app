@@ -1073,3 +1073,8 @@ test('git status and review refuse a repository that contains a saved profile fo
   const status = await h.call('git.status', { id: session.id });
   assert.equal(status.git, true);
 });
+
+test('the readme explains why listing profiles needs read and changing them needs admin', () => {
+  const readme = readFileSync(new URL('../../../README.md', import.meta.url), 'utf8');
+  assert.match(readme, /Listing profiles needs `read` because it returns names, agents and folder paths and never a credential; adding and deleting need `admin` because a profile decides which account an agent runs under\./);
+});
