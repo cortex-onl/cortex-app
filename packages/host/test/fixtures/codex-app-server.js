@@ -246,6 +246,13 @@ function serve() {
         else if (input.text === 'edit then command') patch({ then: command });
         else if (input.text === 'native edit then command') patch({ native: true, then: command });
         else if (input.text === 'native edit') patch({ native: true });
+        else if (input.text.startsWith('fixture completed network ')) {
+          const type = input.text.slice('fixture completed network '.length);
+          itemEvent('item/completed', {
+            id: 'network', type, query: 'example', tool: 'example', status: 'completed', result: 'completed network result',
+          });
+          done('completed', 'Network item');
+        }
         else if (input.text.startsWith('fixture network ')) {
           const type = input.text.slice('fixture network '.length);
           itemEvent('item/started', { id: 'network', type, query: 'example', tool: 'example', status: 'inProgress' });

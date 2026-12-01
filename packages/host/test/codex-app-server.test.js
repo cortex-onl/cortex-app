@@ -288,6 +288,18 @@ test('Codex ask and edits stop a web search or MCP tool call that still starts',
   assert.equal(h.trace().find((m) => m.method === 'thread/start' && m.params.sandbox === 'danger-full-access').params.config, undefined);
 });
 
+test('Codex ask stops a web search first seen at completion without logging its result', async (t) => {
+  const h = await setup(t);
+  for (const type of ['webSearch', 'mcpToolCall']) {
+    const s = await h.session('ask', `fixture completed network ${type}`);
+    const end = await h.wait(s.id, 'turn_failed');
+    assert.match(end.session.last_error.message, /web search or MCP tool call/);
+    assert.match(end.events.find((e) => e.type === 'permission.skipped').data.note, /stops the turn/);
+    assert.equal(end.events.some((e) => e.type === 'tool.started' || e.type === 'tool.completed'), false);
+    assert.equal(JSON.stringify(end.events).includes('completed network result'), false);
+  }
+});
+
 test('Codex exec fallback stops a web search or MCP tool call in ask and edits', async (t) => {
   const h = await setup(t, { legacy: true });
   for (const [mode, text] of [['ask', 'web search'], ['edits', 'mcp tool']]) {

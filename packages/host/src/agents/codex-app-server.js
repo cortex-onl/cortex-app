@@ -347,6 +347,8 @@ export class CodexAppServerRun {
 
   #itemCompleted(turn, item) {
     if (!item) return;
+    // Apply the same stop as item/started before any start or result is logged.
+    if (this.#stopSupervisedItem(turn, item)) return;
     this.#toolStarted(turn, item);
     const { id, type } = item;
     if (type === 'agentMessage' && item.text) this.io.emit('message.completed', { text: item.text });
