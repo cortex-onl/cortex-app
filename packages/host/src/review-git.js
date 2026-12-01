@@ -193,7 +193,7 @@ async function ownedObjects(dir, dot, stat) {
   if (worktree.error) return null;
   if (worktree.path === root) return bound(await objectsOf(gitDir, dot), root, gitDir, dot);
   if (worktree.missing) return refused(BROKEN_WORKTREE);
-  if (worktree.path) return null;
+  if (worktree.path) return refused(WORKTREE);
   if (basename(gitDir) === '.git' && dirname(gitDir) !== root) return null;
   return bound(await objectsOf(gitDir, dot), root, gitDir, dot);
 }

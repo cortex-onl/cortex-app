@@ -403,11 +403,11 @@ test('sessions.changes reads objects only from the Git directory that belongs to
   await run(other, ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base']);
   const otherGit = realpathSync(join(other, '.git'));
   const { token } = await host.device(['read']);
-  const refused = async (cwd) => {
+  const refused = async (cwd, summary = /not a git repository/) => {
     const session = await host.ok('POST', '/v1/sessions', { agent: 'mock', cwd: realpathSync(cwd) });
     const result = await host.ok('GET', `/v1/sessions/${session.id}/changes`, undefined, { token });
     assert.equal(result.git, false, result.summary);
-    assert.match(result.summary, /not a git repository/);
+    assert.match(result.summary, summary);
     assert.equal(result.patch, '');
     assert.equal(JSON.stringify(result).includes('UNIQUE-SECRET-FROM-OTHER-REPO'), false);
   };
@@ -433,7 +433,8 @@ test('sessions.changes reads objects only from the Git directory that belongs to
   const impostor = join(root, 'impostor');
   mkdirSync(impostor, { mode: 0o700 });
   writeFileSync(join(impostor, '.git'), readFileSync(join(sepWork, '.git')));
-  await refused(impostor);
+  // HARDEN-E r1 F1: a gitfile whose Git directory sets core.worktree to another folder gets the named refusal.
+  await refused(impostor, /core\.worktree points outside the work tree/);
   const separate = await host.ok('POST', '/v1/sessions', { agent: 'mock', cwd: realpathSync(sepWork) });
   const separateDiff = await host.ok('GET', `/v1/sessions/${separate.id}/changes`, undefined, { token });
   assert.equal(separateDiff.git, true);

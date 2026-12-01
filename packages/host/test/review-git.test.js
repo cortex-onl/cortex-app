@@ -274,6 +274,21 @@ test('a repository core.worktree outside the verified root is refused', async (t
   assert.equal(JSON.stringify(result).includes('UNIQUE-OUTSIDE-WORKTREE'), false);
 });
 
+test('a separate Git directory whose core.worktree points outside the work tree is refused by name', async (t) => {
+  const root = rootDir(t);
+  const { gitDir, work } = await separateWork(root, 'away');
+  const outside = join(root, 'outside');
+  mkdirSync(outside, { mode: 0o700 });
+  writeFileSync(join(outside, 'planted.txt'), 'UNIQUE-OUTSIDE-SEPARATE\n');
+  execFileSync('git', ['config', '--file', join(gitDir, 'config'), 'core.worktree', realpathSync(outside)]);
+  const result = await changes(work);
+  assert.equal(result.git, false, result.summary);
+  assert.match(result.summary, /core\.worktree points outside/);
+  assert.doesNotMatch(result.summary, /not a git repository/);
+  assert.equal(result.patch, '');
+  assert.equal(JSON.stringify(result).includes('UNIQUE-OUTSIDE-SEPARATE'), false);
+});
+
 test('a registered linked worktree reviews its edited file', async (t) => {
   const root = rootDir(t);
   const main = join(root, 'main');
