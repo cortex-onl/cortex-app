@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, realpathSync, renameSync, unlinkSync, symlinkSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, realpathSync, renameSync, rmSync, unlinkSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,8 +22,20 @@ import { openapi, llmsTxt } from '../src/docs.js';
 import { serveMcp } from '../src/mcp.js';
 import * as worktrees from '../src/worktrees.js';
 
+// Every temporary folder this file makes is removed when the test process exits, after the last test and any
+// detached process it started have finished with it.
+const temps = [];
+function tempDir(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  temps.push(dir);
+  return dir;
+}
+process.on('exit', () => {
+  for (const dir of temps) try { rmSync(dir, { recursive: true, force: true }); } catch {}
+});
+
 function setup() {
-  const root = mkdtempSync(join(tmpdir(), 'cortex-wtree-'));
+  const root = tempDir('cortex-wtree-');
   const repo = join(root, 'repo'); mkdirSync(repo);
   const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', ...args], { encoding: 'utf8' }).trim();
   git('init', '-q'); writeFileSync(join(repo, 'file.txt'), 'original\n'); git('add', '.'); git('commit', '-qm', 'base');
@@ -445,7 +457,7 @@ test('host worktrees cannot be parked inside the main checkout', async () => {
 });
 
 test('a separate Git directory still protects its primary checkout from host worktrees', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'cortex-wtree-separate-'));
+  const root = tempDir('cortex-wtree-separate-');
   const primary = join(root, 'primary'); mkdirSync(primary);
   const metadata = join(root, 'metadata');
   execFileSync('git', ['init', '-q', '--separate-git-dir', metadata, primary]);
@@ -563,7 +575,7 @@ test('adapter shutdown waits for its process group before close completes', { sk
 });
 
 test('a host hangup shuts down its detached agent', { skip: process.platform === 'win32', timeout: 20000 }, async (t) => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'cortex-hangup-')));
+  const root = realpathSync(tempDir('cortex-hangup-'));
   const home = join(root, 'home'); mkdirSync(home, { mode: 0o700 });
   const { ACP_AGENTS, ACP_REGISTRY_AGENTS } = await import('../src/agents/acp.js');
   const agents = Object.fromEntries(['claude', 'codex', 'codex-local', ...ACP_AGENTS.map(({ id }) => id),

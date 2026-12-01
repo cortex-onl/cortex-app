@@ -2,7 +2,7 @@
 //   node --test packages/host/test
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, mkdirSync, writeFileSync, statSync, readFileSync, existsSync, chmodSync, symlinkSync, realpathSync, closeSync, openSync, lstatSync } from 'node:fs';
+import { mkdtempSync, readdirSync, mkdirSync, writeFileSync, statSync, readFileSync, existsSync, chmodSync, symlinkSync, realpathSync, closeSync, openSync, lstatSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
@@ -16,6 +16,8 @@ const { ACP_AGENTS, ACP_REGISTRY_AGENTS } = await import('../src/agents/acp.js')
 const CLI = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 
 const root = mkdtempSync(join(tmpdir(), 'cortex-host-test-'));
+// Removed when the test process exits, after the shared host has closed.
+process.on('exit', () => { try { rmSync(root, { recursive: true, force: true }); } catch {} });
 const home = join(root, 'home');
 const project = join(root, 'project');
 mkdirSync(home); mkdirSync(project);
