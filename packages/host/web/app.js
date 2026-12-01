@@ -155,7 +155,8 @@ function md(text) {
 }
 function toast(err) {
   const el = h('div', { class: 'card fail', role: 'alert' }, h('h3', null, err.message || String(err)), err.fix ? h('p', null, err.fix) : null);
-  (document.querySelector('.mainpane .scroll') ?? main)?.prepend(el);
+  const slot = document.querySelector('.mainpane .scroll') ?? main ?? document.querySelector('.scroll') ?? $app;
+  slot?.prepend(el);
   setTimeout(() => el.remove(), 9000);
 }
 async function decide(id, decision, btn, isMerge) {
@@ -1383,7 +1384,15 @@ async function alertInHiddenTab(title) {
 }
 
 async function boot(message, retryCleanup = false) {
-  if (!state.token) return route().name === 'hosts' ? renderHosts() : askToken(message, retryCleanup);
+  const showBootMessage = () => { if (message) toast(new Error(message)); };
+  if (!state.token) {
+    if (route().name === 'hosts') {
+      renderHosts();
+      showBootMessage();
+      return;
+    }
+    return askToken(message, retryCleanup);
+  }
   const options = onThisHost() ? { signal: globalThis.AbortSignal?.timeout(3000) } : undefined;
   try { state.info = await api('GET', '/v1', undefined, state.token, options); }
   catch (err) {
@@ -1395,11 +1404,19 @@ async function boot(message, retryCleanup = false) {
         main = h('main', { class: 'pane mainpane standalone' });
         $app.classList.add('detail');
         $app.replaceChildren(main);
-        return renderMain();
+        renderMain();
+        showBootMessage();
+        return;
       }
     }
-    if (route().name === 'hosts') return renderHosts();
-    return askToken(err.status === 401 ? 'That token was not accepted. Ask for a new pairing link or paste the owner token from `cortex-host token`.' : `${err.message} ${err.fix || ''}`, retryCleanup);
+    if (route().name === 'hosts') {
+      renderHosts();
+      showBootMessage();
+      return;
+    }
+    askToken(err.status === 401 ? 'That token was not accepted. Ask for a new pairing link or paste the owner token from `cortex-host token`.' : `${err.message} ${err.fix || ''}`, retryCleanup);
+    showBootMessage();
+    return;
   }
   if (!onThisHost() && !new URLSearchParams(location.search).has('host')) {
     history.replaceState(null, '', location.pathname + '?host=' + encodeURIComponent(active.url) + location.hash);
@@ -1407,8 +1424,13 @@ async function boot(message, retryCleanup = false) {
   side = h('aside', { class: 'pane side' }); main = h('main', { class: 'pane mainpane' });
   $app.replaceChildren(side, main);
   api('GET', '/v1/agents').then((r) => { state.agents = r.agents; if (['new', 'profiles'].includes(route().name)) renderMain(); }).catch(() => {});
+  // A token-switch error is shown before refresh, and again after the view is replaced.
+  if (message) {
+    renderMain();
+    showBootMessage();
+  }
   await refresh(); renderMain();
-  if (message) toast(new Error(message));
+  showBootMessage();
   let timer = null;
   follow(() => '/v1/events', (ev) => {
     if (ev.type === '_ready') { refresh(); return; }

@@ -636,7 +636,7 @@ async function browser(host, url, saved = '', settings) {
       querySelector: (selector) => selector === '.mainpane .scroll' ? find(app, (node) => node.attrs.get('class')?.split(' ').includes('scroll')) : null },
     setTimeout: settings?.setTimeout,
     window: settings?.window || {}, navigator: settings?.navigator || {}, location, addEventListener() {},
-    matchMedia: () => ({ matches: true }), AbortController,
+    matchMedia: () => ({ matches: true }), AbortController, AbortSignal,
     loadPushSettings: settings?.loadPushSettings || (() => settings ? import('../web/push-settings.js') : Promise.resolve({ pushSettings: () => null })),
     localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
     history: { replaceState: (_, __, path) => { location.href = new URL(path, location).href; } },
@@ -766,6 +766,56 @@ test('a failed disarm keeps the old browser token and the armed worker record', 
   assert.equal(db.state.value.phase ?? null, null);
   const savedHosts = JSON.parse(view.storage.get('cortex.hosts'));
   assert.deepEqual(savedHosts.map((pairing) => pairing.token), [owner]);
+});
+
+test('a rejected disarm shows the switch error when the old token is refused', async (t) => {
+  const host = await setup(t);
+  const invite = await host.pair();
+  const saved = 'rejected-token';
+  const view = await browser(host, invite.browser_url, saved, {
+    window: { indexedDB: {} },
+    setTimeout: () => {},
+    loadPushSettings: async () => ({
+      resetPushSettings: async () => { throw new Error('Token switch failed'); },
+      pushSettings: () => null,
+    }),
+  });
+  await view.waitFor((node) => node.text === 'Token switch failed');
+  assert.equal(view.storage.get('cortex.token'), saved);
+  assert.equal((await host.call('GET', '/v1/sessions', undefined, { token: saved })).status, 401);
+});
+
+test('a rejected disarm shows the switch error when the old token is limited in scope', async (t) => {
+  const host = await setup(t);
+  const invite = await host.pair();
+  const limited = await host.device(['admin']);
+  const view = await browser(host, invite.browser_url, limited.token, {
+    window: { indexedDB: {} },
+    setTimeout: () => {},
+    loadPushSettings: async () => ({
+      resetPushSettings: async () => { throw new Error('Limited switch failed'); },
+      pushSettings: () => null,
+    }),
+  });
+  await view.waitFor((node) => node.text === 'Limited switch failed');
+  assert.equal(view.storage.get('cortex.token'), limited.token);
+  assert.equal((await host.call('GET', '/v1', undefined, { token: limited.token })).status, 403);
+  assert.equal((await host.call('GET', '/v1/devices', undefined, { token: limited.token })).status, 200);
+});
+
+test('a rejected disarm shows the switch error in the Hosts view', async (t) => {
+  const host = await setup(t);
+  const saved = 'rejected-token';
+  const view = await browser(host, `${host.base}/#/hosts`, saved, {
+    window: { indexedDB: {} },
+    setTimeout: () => {},
+    loadPushSettings: async () => ({
+      resetPushSettings: async () => new Error('Hosts switch failed'),
+      pushSettings: () => null,
+    }),
+  });
+  await view.waitFor((node) => node.text === 'Hosts switch failed');
+  assert.equal(view.storage.get('cortex.token'), saved);
 });
 
 test('public pairing guidance describes HTTPS and the authority of a scoped device', () => {
