@@ -179,7 +179,7 @@ Required scope: `git`.
 `POST /v1/sessions/{id}/git/push` Push one branch ref to one configured destination with sending hooks disabled. Local receivers can run their own hooks.
 Required scope: `git`.
 - `id` (string, required, in the path): The session id.
-- `remote` (string, optional): Configured remote name. Defaults to the upstream remote or origin.
+- `remote` (string, optional): Configured remote name. Defaults to the branch’s upstream remote, or origin when it has no upstream. A local upstream requires an explicit remote.
 - `branch` (string, optional): Local branch name. Defaults to the current branch.
 
 ### git.pr

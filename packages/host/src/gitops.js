@@ -491,7 +491,7 @@ async function branchRef(ctx, branch, field = 'branch') {
 }
 
 async function remoteName(ctx, repo, given) {
-  const remote = given ?? (repo.remote === '.' ? 'origin' : repo.remote || 'origin');
+  const remote = given ?? (repo.remote || 'origin');
   const remotes = (await optionalGit(ctx, ['remote'])).split('\n');
   const ref = `refs/remotes/${remote}/HEAD`;
   if (remote.includes('=') || !remotes.includes(remote) || await optionalGit(ctx, ['check-ref-format', '--normalize', ref]) !== ref) {

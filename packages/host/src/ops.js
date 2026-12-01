@@ -89,7 +89,7 @@ export const OPS = [
     input: { id: ID('session'), message: { type: 'string', required: true, strict: true, schema: { minLength: 1, maxLength: 5000 }, description: 'Commit message, 1 to 5000 characters.' },
       paths: { type: 'array', required: true, strict: true, items: { type: 'string' }, schema: { minItems: 1 }, description: 'At least one individual file path in the session folder. Repeat --paths for multiple files with the CLI.' } } },
   { name: 'git.push', method: 'POST', scope: 'git', path: '/v1/sessions/{id}/git/push', summary: 'Push one branch ref to one configured destination with sending hooks disabled. Local receivers can run their own hooks.',
-    input: { id: ID('session'), remote: { type: 'string', strict: true, description: 'Configured remote name. Defaults to the upstream remote or origin.' },
+    input: { id: ID('session'), remote: { type: 'string', strict: true, description: 'Configured remote name. Defaults to the branch’s upstream remote, or origin when it has no upstream. A local upstream requires an explicit remote.' },
       branch: { type: 'string', strict: true, description: 'Local branch name. Defaults to the current branch.' } } },
   { name: 'git.pr', method: 'POST', scope: 'git', path: '/v1/sessions/{id}/git/pulls', summary: 'Open a pull request with the host’s signed-in GitHub CLI for the verified GitHub host and repository after checking the exact published branch ref.',
     input: { id: ID('session'), title: { type: 'string', required: true, strict: true, description: 'Pull request title.' },

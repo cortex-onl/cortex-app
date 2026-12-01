@@ -334,6 +334,30 @@ test('Git push defaults to the tracking remote and current branch', async (t) =>
   assert.equal(git(remote, 'rev-parse', 'refs/heads/topic'), sha);
 });
 
+test('Git push and pull request refuse a local upstream without publishing to origin', async (t) => {
+  const { repo, remote, call, ok, session } = await setup(t, { bare: true });
+  git(repo, 'checkout', '-qb', 'feature');
+  git(repo, 'commit', '--allow-empty', '-qm', 'feature work');
+  git(repo, 'config', 'branch.feature.remote', '.');
+  git(repo, 'config', 'branch.feature.merge', 'refs/heads/main');
+  const path = await session();
+  const status = await ok('GET', path + '/git');
+  assert.equal(status.upstream, 'main');
+  assert.deepEqual([status.ahead, status.behind], [1, 0]);
+
+  const push = await call('POST', path + '/git/push', {});
+  const pull = await call('POST', path + '/git/pulls', { title: 'feature' });
+  assert.deepEqual({
+    push: [push.status, push.data.error?.code, push.data.error?.field],
+    pull: [pull.status, pull.data.error?.code, pull.data.error?.field],
+    published: headOrNull(remote, 'refs/heads/feature') !== null,
+  }, {
+    push: [409, 'no_remote', 'remote'],
+    pull: [409, 'no_remote', 'remote'],
+    published: false,
+  });
+});
+
 test('Git status reports divergence, file lists and only five commit subjects', async (t) => {
   const { repo, ok, session } = await setup(t, { bare: true });
   git(repo, 'push', '-u', 'origin', 'main');

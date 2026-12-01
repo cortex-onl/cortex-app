@@ -1126,7 +1126,7 @@
         "properties": {
          "remote": {
           "type": "string",
-          "description": "Configured remote name. Defaults to the upstream remote or origin."
+          "description": "Configured remote name. Defaults to the branch’s upstream remote, or origin when it has no upstream. A local upstream requires an explicit remote."
          },
          "branch": {
           "type": "string",
