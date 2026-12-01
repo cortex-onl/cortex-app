@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
 import { createECDH, createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, statSync, chmodSync, renameSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, statSync, chmodSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import { once } from 'node:events';
 import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -235,6 +235,92 @@ test('working tree review uses a raw diff with a read token', async (t) => {
   assert.match(diff.patch, /-old line\n\+new line/);
   assert.equal(diff.truncated, false);
   assert.match(readFileSync(trace, 'utf8'), /^(false\n)+$/);
+});
+
+test('a cone sparse checkout reports the same paths as git diff HEAD', async (t) => {
+  const host = await setup(t);
+  const repo = host.project;
+  const git = (...args) => exec('git', ['-C', repo, ...args]);
+  await git('init', '-q', '-b', 'main');
+  mkdirSync(join(repo, 'keep'));
+  mkdirSync(join(repo, 'skip'));
+  writeFileSync(join(repo, 'keep', 'a.txt'), 'visible\n');
+  writeFileSync(join(repo, 'skip', 'b.txt'), 'hidden\n');
+  await git('add', '.');
+  await git('-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base');
+  await git('sparse-checkout', 'set', '--cone', 'keep');
+  const session = await host.ok('POST', '/v1/sessions', { agent: 'mock', cwd: realpathSync(repo) });
+  const { token } = await host.device(['read']);
+  const quiet = await host.ok('GET', `/v1/sessions/${session.id}/changes`, undefined, { token });
+  assert.equal(quiet.files.map((file) => file.path).join(','), '', `${quiet.summary}\n${quiet.patch}`);
+  assert.doesNotMatch(quiet.patch, /hidden/);
+  writeFileSync(join(repo, 'keep', 'a.txt'), 'visible\nchanged\n');
+  const edited = await host.ok('GET', `/v1/sessions/${session.id}/changes`, undefined, { token });
+  const porcelain = await git('diff', 'HEAD', '--name-status');
+  assert.match(porcelain.stdout, /^M\tkeep\/a\.txt$/m);
+  assert.doesNotMatch(porcelain.stdout, /skip\/b\.txt/);
+  assert.deepEqual(edited.files.map((file) => [file.path, file.change]), [['keep/a.txt', 'modified']]);
+  assert.match(edited.patch, /\n\+changed\n/);
+  assert.doesNotMatch(edited.patch, /hidden/);
+});
+
+test('sessions.changes reads objects only from the Git directory that belongs to the work tree', async (t) => {
+  const host = await setup(t);
+  const root = host.home;
+  const other = join(root, 'other');
+  mkdirSync(other, { mode: 0o700 });
+  const run = (cwd, args) => exec('git', ['-C', cwd, ...args]);
+  await run(other, ['init', '-q', '-b', 'main']);
+  writeFileSync(join(other, 'keep.txt'), 'UNIQUE-SECRET-FROM-OTHER-REPO\n');
+  await run(other, ['add', 'keep.txt']);
+  await run(other, ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base']);
+  const otherGit = realpathSync(join(other, '.git'));
+  const { token } = await host.device(['read']);
+  const refused = async (cwd) => {
+    const session = await host.ok('POST', '/v1/sessions', { agent: 'mock', cwd: realpathSync(cwd) });
+    const result = await host.ok('GET', `/v1/sessions/${session.id}/changes`, undefined, { token });
+    assert.equal(result.git, false, result.summary);
+    assert.match(result.summary, /not a git repository/);
+    assert.equal(result.patch, '');
+    assert.equal(JSON.stringify(result).includes('UNIQUE-SECRET-FROM-OTHER-REPO'), false);
+  };
+
+  const hostile = join(root, 'hostile');
+  mkdirSync(hostile, { mode: 0o700 });
+  writeFileSync(join(hostile, '.git'), `gitdir: ${otherGit}\n`);
+  const linkedDot = join(root, 'linked-dot');
+  mkdirSync(linkedDot, { mode: 0o700 });
+  symlinkSync(otherGit, join(linkedDot, '.git'));
+  await refused(hostile);
+  await refused(linkedDot);
+
+  const sepGit = join(root, 'sep.git');
+  const sepWork = join(root, 'sep-work');
+  mkdirSync(sepWork, { mode: 0o700 });
+  await exec('git', ['init', '-q', '--separate-git-dir', sepGit, '-b', 'main', sepWork]);
+  await run(sepWork, ['config', 'core.worktree', realpathSync(sepWork)]);
+  writeFileSync(join(sepWork, 'own.txt'), 'separate\n');
+  await run(sepWork, ['add', 'own.txt']);
+  await run(sepWork, ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base']);
+  writeFileSync(join(sepWork, 'own.txt'), 'separate\nedited\n');
+  const impostor = join(root, 'impostor');
+  mkdirSync(impostor, { mode: 0o700 });
+  writeFileSync(join(impostor, '.git'), readFileSync(join(sepWork, '.git')));
+  await refused(impostor);
+  const separate = await host.ok('POST', '/v1/sessions', { agent: 'mock', cwd: realpathSync(sepWork) });
+  const separateDiff = await host.ok('GET', `/v1/sessions/${separate.id}/changes`, undefined, { token });
+  assert.equal(separateDiff.git, true);
+  assert.deepEqual(separateDiff.files.map((file) => file.path), ['own.txt']);
+  assert.match(separateDiff.patch, /\n\+edited\n/);
+
+  const worktree = join(root, 'worktree');
+  await run(other, ['worktree', 'add', '-q', worktree, '-b', 'paired']);
+  writeFileSync(join(worktree, 'keep.txt'), 'UNIQUE-SECRET-FROM-OTHER-REPO\nedited\n');
+  const session = await host.ok('POST', '/v1/sessions', { agent: 'mock', cwd: realpathSync(worktree) });
+  const result = await host.ok('GET', `/v1/sessions/${session.id}/changes`, undefined, { token });
+  assert.equal(result.git, true);
+  assert.deepEqual(result.files.map((file) => [file.path, file.change]), [['keep.txt', 'modified']]);
+  assert.match(result.patch, /\n\+edited\n/);
 });
 
 test('read alone lists sessions and cannot approve, control or administer devices', async (t) => {

@@ -154,7 +154,7 @@ Required scope: `read`.
 
 ### sessions.changes
 
-`GET /v1/sessions/{id}/changes` List changes since the last git commit or between two checkpoints, which can include edits from outside the turn. Return a bounded patch and explain when it is incomplete. A working-tree comparison uses raw file contents and skips submodule diffs.
+`GET /v1/sessions/{id}/changes` List changes since the last git commit or between two checkpoints, which can include edits from outside the turn. Return a bounded patch and explain when it is incomplete. A working-tree comparison uses raw file contents and skips submodule diffs. A cone sparse checkout lists the same paths as git diff HEAD in that folder, and skip-worktree paths are not deletions. A .git file or link that names another repository is not a repository. A registered linked worktree still compares that worktree.
 Required scope: `read`.
 - `id` (string, required, in the path): The session id.
 - `max_bytes` (integer, optional, default 200000): Limit the patch to about this many characters. The patch also includes at most 40 new files. Incomplete patches set "truncated".

@@ -167,7 +167,7 @@ Listing profiles requires `read` and saving or deleting them requires `admin`. <
 - The HTTP routes, host’s `/llms.txt`, OpenAPI document and MCP tools use one operations list. <!-- claim:C18 -->
 - From a checkout, `node packages/host/src/cli.js mcp` and `node packages/host/src/cli.js call <operation> --field value` expose the request-and-reply operations. <!-- claim:C14 --> When the package bin is on PATH, those commands are `cortex-host mcp` and `cortex-host call`. <!-- claim:C14 --> Live event feeds use HTTP. <!-- claim:C14 -->
 - `sessions.wait` can wait for a turn to finish or need approval. <!-- claim:C21 -->
-- `sessions.changes` returns a bounded git patch for review. <!-- claim:C7 -->
+- `sessions.changes` returns a bounded git patch for review. <!-- claim:C7 --> A cone sparse checkout lists the same paths as `git diff HEAD` in that folder. <!-- claim:C7 --> Skip-worktree paths are not deletions. <!-- claim:C7 --> A `.git` file or link that names another repository is not a repository. <!-- claim:C7 --> A registered linked worktree still compares that worktree. <!-- claim:C7 -->
 - The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. <!-- claim:C23 --> A field error can also name the field. <!-- claim:C23 --> A peer’s response can be relayed with its original status and body. <!-- claim:C23 --> On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal. <!-- claim:C23 --> Pairing claims that reach JSON body reading also return 413 for a body over 2 MB. <!-- claim:C23 -->
 
 ## Notifications
