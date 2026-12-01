@@ -649,6 +649,8 @@ export class Hub extends EventEmitter {
     perm.state = perm.decision === 'deny' ? 'denied' : 'applying';
     try {
       if (perm.state === 'applying') {
+        race.merge.permission = this.permView(perm);
+        this.saveRaces();
         perm.sha = await perm._apply();
         perm.state = 'allowed';
       }

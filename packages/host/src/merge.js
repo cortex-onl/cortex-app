@@ -1,7 +1,7 @@
 // A race build uses a private index for review and a linked worktree for its commit.
 // Only a race permission decision can merge that commit into the original checkout.
 import { execFile } from 'node:child_process';
-import { access, copyFile, lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { access, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { raceChanges } from './changes.js';
@@ -300,11 +300,26 @@ export class RaceMerges {
           if (tip && tip !== merge.base) await source.git(['update-ref', `refs/heads/${merge.branch}`, merge.base, tip]);
           recovered = { branch: merge.branch, base: merge.base };
         } else if (merge.intent?.kind === 'apply') {
-          const { target } = merge.intent;
+          const { target, merge_sha: mergeSha } = merge.intent;
+          if (!source.working || source.repo !== target.cwd || mergeSha !== merge.sha || !oid.test(mergeSha)) throw stale();
           const tip = await branchTip(source.git, target.branch);
-          if (tip && tip !== target.sha) {
+          const mergeHeadPath = await gitPath(source.git, source.repo, 'MERGE_HEAD');
+          const mergeHead = await readFile(mergeHeadPath, 'utf8').catch((error) => {
+            if (error.code !== 'ENOENT') throw error;
+          });
+          if (mergeHead === `${mergeSha}\n`) {
+            if (tip !== target.sha) throw stale();
+            if ([...this.hub.checkpoints.active.keys()].some((session) => overlaps(target, session))) throw busy();
+            const release = this.hub.checkpoints.reserveWorkspace(target);
+            try {
+              const ref = (await source.git(['symbolic-ref', '-q', 'HEAD'], { accepts: [1] })).trim();
+              const head = (await source.git(['rev-parse', '--verify', 'HEAD'])).trim();
+              if (ref !== `refs/heads/${target.branch}` || head !== target.sha) throw stale();
+              await source.git(['merge', '--abort']);
+            } finally { release(); }
+          } else if (tip && tip !== target.sha) {
             const parents = (await source.git(['show', '-s', '--format=%P', tip])).trim().split(' ');
-            if (parents.length === 2 && parents[0] === target.sha && parents[1] === merge.sha) {
+            if (parents.length === 2 && parents[0] === target.sha && parents[1] === mergeSha) {
               applied = tip;
               recovered.applied_sha = tip;
             }
@@ -320,8 +335,12 @@ export class RaceMerges {
         }
         if (applied) this.hub.raceEvent(race, 'race.applied', { sha: applied });
         if (pendingPermission) {
+          // Before decisions were saved separately, an apply intent was the durable record of Allow.
+          const allowed = pendingPermission.decision === 'allow' || merge.intent?.kind === 'apply';
           this.hub.raceEvent(race, 'permission.resolved', {
-            id: pendingPermission.id, tool: 'races.apply', decision: 'cancelled', note: 'The host restarted before this approval was answered.',
+            id: pendingPermission.id, tool: 'races.apply', decision: allowed ? 'allow' : 'cancelled',
+            note: allowed ? pendingPermission.note ?? 'The host restarted after the approval was allowed.'
+              : 'The host restarted before this approval was answered.',
           });
         }
       } catch {

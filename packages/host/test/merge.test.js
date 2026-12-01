@@ -227,7 +227,15 @@ test('race apply requires approval in full, preserves the checkout on deny and r
   await f.restart();
   const permission = (await request()).permission;
   assert.deepEqual(permission.input.files, ['a.txt']);
+  const saves = [];
+  const saveRaces = f.store.saveRaces.bind(f.store);
+  t.mock.method(f.store, 'saveRaces', (races) => {
+    saveRaces(races);
+    const { permission, intent } = races[race.id].merge;
+    saves.push({ decision: permission?.decision, intent: intent?.kind });
+  });
   const approved = await decide(permission, 'allow');
+  assert.deepEqual(saves[0], { decision: 'allow', intent: undefined });
   assert.equal(approved.sha, f.git('rev-parse', 'HEAD'));
   assert.equal(f.git('rev-parse', 'HEAD^'), before[1]);
   assert.equal(f.git('rev-parse', 'HEAD^2'), f.git('rev-parse', race.branch));
@@ -546,6 +554,52 @@ test('restart records an interrupted race application that moved the exact targe
   await f.restart();
   assert.equal((await f.ok('GET', race.url)).merge.applied_sha, applied);
   assert.deepEqual(f.logs(race.id).filter(({ type }) => type === 'race.applied').map(({ data }) => data), [{ sha: applied }]);
+});
+
+test('restart aborts a recorded conflicted race application and preserves the approval decision', async (t) => {
+  for (const locked of [false, true]) {
+    const name = locked ? 'an index lock keeps apply recovery pending until a retry' : 'startup aborts the exact merge';
+    await t.test(name, async (subtest) => {
+      const f = await setup(subtest);
+      const race = await f.race('full', oneFile(f));
+      const merged = await f.ok('POST', race.url + '/merge', { pick: [{ racer: race.ids[0] }], message: 'Winner' });
+      f.write(f.repo, 'a.txt', 'from checkout\n');
+      f.git('commit', '-qam', 'Diverge');
+      const tip = f.git('rev-parse', 'HEAD');
+      const { permission } = await f.ok('POST', race.url + '/apply');
+      assert.throws(() => f.git('merge', '--no-ff', '--no-edit', merged.sha), { status: 1 });
+      assert.equal(f.git('rev-parse', 'MERGE_HEAD'), merged.sha);
+      assert.equal(f.git('status', '--porcelain'), 'UU a.txt');
+      assert.match(readFileSync(join(f.repo, 'a.txt'), 'utf8'), /^<<<<<<< /m);
+
+      const saved = join(f.home, 'races.json');
+      const stored = JSON.parse(readFileSync(saved, 'utf8'));
+      stored[race.id].merge.intent = { kind: 'apply', target: { cwd: f.repo, branch: 'main', sha: tip }, merge_sha: merged.sha };
+      writeFileSync(saved, JSON.stringify(stored));
+      const mergeHead = resolve(f.repo, f.git('rev-parse', '--git-path', 'MERGE_HEAD'));
+      const lock = resolve(f.repo, f.git('rev-parse', '--git-path', 'index.lock'));
+      if (locked) writeFileSync(lock, '', { flag: 'wx', mode: 0o600 });
+      await f.restart();
+      const recovered = (await f.ok('GET', race.url)).merge;
+      if (locked) {
+        assert.equal(recovered.intent?.kind, 'apply');
+        assert.equal(f.git('rev-parse', 'MERGE_HEAD'), merged.sha);
+        refusal(await f.call('POST', race.url + '/apply'), 409, 'race_merge_busy');
+        unlinkSync(lock);
+        await f.ok('POST', race.url + '/apply');
+      }
+      assert.equal(f.git('status', '--porcelain'), '');
+      assert.equal(f.git('rev-parse', 'HEAD'), tip);
+      assert.throws(() => readFileSync(mergeHead), { code: 'ENOENT' });
+      assert.equal(readFileSync(join(f.repo, 'a.txt'), 'utf8'), 'from checkout\n');
+      const current = (await f.ok('GET', race.url)).merge;
+      assert.equal(current.intent, undefined);
+      assert.equal(current.applied_sha, undefined);
+      const resolutions = f.logs(race.id).filter(({ type, data }) => type === 'permission.resolved' && data.id === permission.id);
+      assert.deepEqual(resolutions.map(({ data }) => data.decision), ['allow']);
+      assert.ok(!f.logs(race.id).some(({ type }) => type === 'race.applied'));
+    });
+  }
 });
 
 test('a race write retries startup reconciliation after a Git ref lock clears', async (t) => {
