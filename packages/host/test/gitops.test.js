@@ -410,6 +410,12 @@ test('Git pull request uses literal GitHub CLI arguments and the signed-in accou
   assert.equal(created.ghPrompt, '1');
 
   refusal(await call('POST', path + '/git/pulls', { title: 'bad draft flag', draft: 'unknown' }), 400, 'bad_field', 'draft');
+  // Title and body refusals name the field the person has to change, and the title fix says what a title may hold.
+  refusal(await call('POST', path + '/git/pulls', { title: '   ' }), 400, 'bad_field', 'title');
+  const nulTitle = refusal(await call('POST', path + '/git/pulls', { title: 'nul\0title' }), 400, 'bad_field', 'title');
+  assert.match(nulTitle.fix, /NUL/);
+  refusal(await call('POST', path + '/git/pulls', { title: 'body check', body: 'nul\0body' }), 400, 'bad_field', 'body');
+  refusal(await call('POST', path + '/git/pulls', { title: ' ', body: 'nul\0body' }), 400, 'bad_field', 'title');
   await ok('POST', path + '/git/pulls', { title: 'ready', draft: false });
   assert.ok(commands().some(({ args }) => args.join(' ') ===
     'repo view --repo=github.example.invalid/fictional/project --json defaultBranchRef --jq .defaultBranchRef.name'));

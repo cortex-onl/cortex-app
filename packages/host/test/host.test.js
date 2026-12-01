@@ -430,16 +430,19 @@ test('every bad_field refusal in the host names its field', () => {
   for (const file of files) {
     const source = readFileSync(file, 'utf8');
     for (const match of source.matchAll(/new ApiError\(\s*\d+,\s*'bad_field',/g)) {
-      // Count the top-level arguments of this call: status, code, message, fix and field.
-      let depth = 0; let args = 1; let quote = null;
+      // Count the top-level arguments of this call: status, code, message, fix and field. A trailing comma
+      // with nothing after it does not count as an argument.
+      let depth = 0; let commas = 0; let content = false; let quote = null;
       for (let i = match.index + 'new ApiError('.length; i < source.length; i += 1) {
         const c = source[i];
         if (quote) { if (c === '\\') i += 1; else if (c === quote) quote = null; continue; }
-        if (c === "'" || c === '"' || c === '`') quote = c;
-        else if ('([{'.includes(c)) depth += 1;
+        if (c === "'" || c === '"' || c === '`') { quote = c; content = true; }
+        else if ('([{'.includes(c)) { depth += 1; content = true; }
         else if (')]}'.includes(c)) { if (depth === 0) break; depth -= 1; }
-        else if (c === ',' && depth === 0) args += 1;
+        else if (c === ',' && depth === 0) { commas += 1; content = false; }
+        else if (!/\s/.test(c)) content = true;
       }
+      const args = commas + (content ? 1 : 0);
       seen += 1;
       const line = source.slice(0, match.index).split('\n').length;
       assert.equal(args, 5, `${file.pathname.split('/src/')[1]}:${line} must pass the field`);

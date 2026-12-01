@@ -927,15 +927,17 @@ test('the browser requires control scope to offer memory proposals', async (t) =
   assert.ok((await browser(host, id, false, allowed)).find(memoryButton));
 });
 
-test('the scorecard counts the memory row in Ahead only with a dated T3 Code source', () => {
+test('the scorecard lists the memory row as not assessed until T3 Code\'s session code is read', () => {
   const scorecard = readFileSync(new URL('../../../docs/SUPERIORITY.md', import.meta.url), 'utf8');
   const section = (name) => scorecard.split(`## ${name}\n`)[1].split('\n## ')[0];
-  const ahead = section('Ahead today');
-  const row = ahead.split('\n').find((line) => /^\| 30 \|/.test(line));
-  assert.ok(row, 'The memory row is scored in Ahead.');
+  const row = section('Not assessed').split('\n').find((line) => /^\| 30 \|/.test(line));
+  assert.ok(row, 'The memory row is in Not assessed.');
+  for (const scored of ['Ahead today', 'Level', 'Behind today']) assert.doesNotMatch(section(scored), /^\| 30 \|/m);
   const cells = row.split('|').map((cell) => cell.trim());
-  assert.match(cells[4], /Read \d{4}-\d{2}-\d{2}: https:\/\/github\.com\/pingdotgg\/t3code\//);
+  assert.match(cells[3], /inside the account home/);
+  assert.match(cells[4], /^Not assessed\./);
+  assert.match(cells[4], /The session and orchestration code was not read\./);
   assert.match(cells[5], /exact proposal-only argv/);
-  assert.doesNotMatch(section('Not assessed'), /^\| 30 \|/m);
-  assert.ok(scorecard.includes(`ahead on ${ahead.match(/^\| \d+ \|/gm).length} rows`));
+  assert.match(cells[5], /memory refuses a host home outside the account home and a symlinked output directory/);
+  assert.match(scorecard, /One row is not assessed\./);
 });
