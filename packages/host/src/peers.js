@@ -5,7 +5,7 @@ import {
   readdirSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { requireScope } from './devices.js';
 import { ApiError, newId, now } from './util.js';
 
@@ -50,6 +50,12 @@ const SESSION_WRITE_DEADLINES = new Map([
 const unavailableJournal = () => new ApiError(503, 'peer_action_journal_unavailable',
   'The host could not safely read or save its peer Git action journal.',
   'Check peer-actions.json in the host home and inspect the peer for earlier Git actions before retrying.');
+const memoryFilePrefix = 'peer-memory-';
+const memoryForwardFix = (file) => 'Wait for the earlier forward to stop and inspect the peer’s Cortex OS review queue. ' +
+  `If it is safe to retry, stop this host, remove ${basename(file)} from its host home, and restart it.`;
+const unavailableMemoryJournal = () => new ApiError(503, 'peer_memory_journal_unavailable',
+  'The host could not safely save or clear its forwarded memory record.',
+  'Check that the host home is writable and inspect its peer-memory records and the peer’s review queue before retrying.');
 const fileIdentity = (stat) => `${stat.dev}:${stat.ino}`;
 
 function privateDirectory(path) {
@@ -160,6 +166,20 @@ function completeGitReply(name, status, type, body) {
     (name === 'git.push' || typeof answer.url === 'string');
 }
 
+function completeMemoryReply(status, type, body) {
+  if (type !== 'application/json') return false;
+  let answer;
+  try { answer = JSON.parse(body.toString('utf8')); } catch { return false; }
+  if (status === 200) {
+    return Array.isArray(answer?.candidates) && answer.candidates.every((line) => typeof line === 'string') &&
+      (answer.summary === null || typeof answer.summary === 'string');
+  }
+  const error = answer?.error;
+  return typeof error?.code === 'string' && typeof error.message === 'string' &&
+    ((status >= 400 && status < 500 && error.code !== 'peer_outcome_unknown') ||
+      (status === 502 && error.code === 'memory_capture_failed'));
+}
+
 function leasedStream(body, release) {
   const reader = body.getReader();
   let released = false;
@@ -236,7 +256,8 @@ export class Peers {
     withStoreLock(this.home, () => {
       const prefixes = [this.file, this.actionFile].map((file) => basename(file) + '.');
       for (const name of readdirSync(this.home)) {
-        if (!prefixes.some((prefix) => name.startsWith(prefix)) || !name.endsWith('.tmp')) continue;
+        const memoryTemp = /^peer-memory-[a-f0-9]{64}\.json\.[a-f0-9-]{36}\.tmp$/.test(name);
+        if (!memoryTemp && !(name.endsWith('.tmp') && prefixes.some((prefix) => name.startsWith(prefix)))) continue;
         const path = join(this.home, name);
         const stat = lstatSync(path, { bigint: true });
         if (stat.isFile() && stat.nlink === 1n && stat.uid === BigInt(process.geteuid?.() ?? stat.uid)) rmSync(path);
@@ -282,6 +303,39 @@ export class Peers {
     if (resolved.size) this.saveActions(this.actions.filter(({ id }) => !resolved.has(id)));
   }
 
+  reserveMemoryForward(peer, session) {
+    // Use the origin rather than the local name or token so peer aliases share the record.
+    const key = createHash('sha256').update(JSON.stringify([peer.url, session])).digest('hex');
+    const file = join(this.home, `${memoryFilePrefix}${key}.json`);
+    try {
+      if (privateDirectory(this.home) !== this.homeIdentity) throw unavailableMemoryJournal();
+      if (lstatSync(file, { throwIfNoEntry: false })) {
+        throw new ApiError(409, 'peer_memory_capture_pending', 'An earlier forwarded memory capture for this session is unresolved.',
+          memoryForwardFix(file));
+      }
+      this.writeStore(file, JSON.stringify({ peer: peer.name, session, started_at: now() }));
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw unavailableMemoryJournal();
+    }
+    return file;
+  }
+
+  clearMemoryForward(file) {
+    try {
+      if (privateDirectory(this.home) !== this.homeIdentity) throw unavailableMemoryJournal();
+      withStoreLock(this.home, () => {
+        rmSync(file);
+        this.syncStoreDirectory();
+      });
+    } catch { throw unavailableMemoryJournal(); }
+  }
+
+  syncStoreDirectory() {
+    const directory = openSync(this.home, constants.O_RDONLY);
+    try { fsyncSync(directory); } finally { closeSync(directory); }
+  }
+
   writeStore(file, json) {
     if (privateDirectory(this.home) !== this.homeIdentity) throw new Error('The peer credential directory was replaced.');
     withStoreLock(this.home, () => {
@@ -297,8 +351,7 @@ export class Peers {
         } finally { closeSync(fd); }
         if (privateDirectory(this.home) !== this.homeIdentity) throw new Error('The peer credential directory was replaced.');
         renameSync(tmp, file);
-        const directory = openSync(this.home, constants.O_RDONLY);
-        try { fsyncSync(directory); } finally { closeSync(directory); }
+        this.syncStoreDirectory();
       } finally {
         rmSync(tmp, { force: true });
       }
@@ -376,7 +429,7 @@ export class Peers {
     const signals = [this.connections.get(peer.name).signal];
     if (signal) signals.push(signal);
     const discoverySignal = AbortSignal.any([...signals, AbortSignal.timeout(3000)]);
-    let spec, result, timer, action = null, dispatched = false;
+    let spec, result, timer, memoryForward, action = null, dispatched = false;
     try {
       spec = await fetch(peer.url + '/openapi.json', { redirect: 'manual', signal: discoverySignal });
       this.record(peer, spec.status);
@@ -408,6 +461,7 @@ export class Peers {
       const requestSignal = AbortSignal.any([...signals, controller.signal]);
       timer = setTimeout(() => controller.abort(), time);
       requestSignal.throwIfAborted();
+      if (name === 'memory.propose') memoryForward = this.reserveMemoryForward(peer, input.id);
       if (GIT_WRITE_DEADLINES.has(name)) {
         const entry = { id: newId('action'), peer: peer.name, session: delegatedSession || null, operation: name, started_at: now() };
         this.saveActions([...this.actions, entry]);
@@ -436,6 +490,7 @@ export class Peers {
         if (!completeGitReply(name, result.status, type, reply)) throw badReply();
         this.saveActions(this.actions.filter(({ id }) => id !== action.id));
       }
+      if (memoryForward && completeMemoryReply(result.status, type, reply)) this.clearMemoryForward(memoryForward);
       if (planReceiptOnly && result.ok) {
         let data = null;
         try { if (type === 'application/json') data = JSON.parse(reply.toString('utf8')); } catch { /* checked below */ }
@@ -455,7 +510,7 @@ export class Peers {
       }
       if (outcomeUnknown) {
         const subject = name === 'memory.propose' ? 'memory capture' : name;
-        const fix = name === 'memory.propose' ? 'Check the peer’s memory review queue before retrying.'
+        const fix = memoryForward ? memoryForwardFix(memoryForward)
           : name === 'sessions.create' && input._delegation_id
             ? 'Retry delegated sessions.create with the same peer and request_id to reconcile it. If no request_id was sent, inspect the peer before retrying.'
             : 'Inspect the session, its children and its files on the peer before retrying.';

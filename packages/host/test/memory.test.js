@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import fs, { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -294,6 +295,13 @@ test('memory serializes capture for one session and reports CLI failure without 
     assert.equal(records(host.calls).length, 1);
   }
   rmSync(fail);
+  const pending = await host.call('POST', host.proposal(id));
+  assert.equal(pending.status, 409);
+  assert.equal(pending.data.error.code, 'memory_capture_uncertain');
+  const marker = join(host.output, '.capture-pending');
+  assert.equal(statSync(marker).mode & 0o777, 0o600);
+  assert.equal(records(host.calls).length, 1);
+  rmSync(marker);
   assert.deepEqual(await host.ok('POST', host.proposal(id)), reply);
 });
 
@@ -643,7 +651,7 @@ async function memoryPeer(host, onListening) {
   const claimed = await post('/v1/pair', { code }, null);
   await host.ok('PUT', '/v1/peers/other', { url, token: claimed.token });
   const { id } = await post('/v1/sessions', { agent: 'mock', cwd: host.dir }, peer.token);
-  return { id, post, stopPeer, remoteHome, peer };
+  return { id, post, stopPeer, remoteHome, peer, url, token: claimed.token };
 }
 
 test('forwarded memory capture can finish after three seconds', async (t) => {
@@ -654,14 +662,78 @@ test('forwarded memory capture can finish after three seconds', async (t) => {
   try {
     const pending = inFlight(host.call('POST', '/v1/peers/other/call', { op: 'memory.propose', input: { id } }));
     await waitForFile(host.calls);
+    const duplicate = await host.call('POST', '/v1/peers/other/call', { op: 'memory.propose', input: { id } });
+    assert.equal(duplicate.status, 409);
+    assert.equal(duplicate.data.error.code, 'peer_memory_capture_pending');
     await delay(3200);
     rmSync(hold);
     assert.deepEqual(await pending, { status: 200, data: reply });
     assert.equal(records(host.calls).length, 1);
+    assert.deepEqual(await host.ok('POST', '/v1/peers/other/call', { op: 'memory.propose', input: { id } }), reply);
+    assert.equal(records(host.calls).length, 2);
   } finally {
     rmSync(hold, { force: true });
     await stopPeer();
   }
+});
+
+test('a completed capture with a lost peer reply is never forwarded again after restart', async (t) => {
+  const host = await setup(t);
+  const { id, remoteHome, url, token } = await memoryPeer(host);
+  let dropped;
+  const proxy = createServer(async (req, res) => {
+    try {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const response = await fetch(url + req.url, {
+        method: req.method,
+        headers: Object.fromEntries(Object.entries(req.headers)
+          .filter(([name]) => ['authorization', 'content-type', 'x-cortex-peer-call'].includes(name))),
+        body: req.method === 'POST' ? Buffer.concat(chunks) : undefined,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT),
+      });
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (!dropped && req.url === host.proposal(id)) {
+        dropped = { status: response.status, data: JSON.parse(bytes.toString('utf8')) };
+        res.destroy();
+        return;
+      }
+      res.writeHead(response.status, { 'content-type': response.headers.get('content-type') }).end(bytes);
+    } catch (error) { res.destroy(error); }
+  });
+  host.beforeCleanup.push(async () => {
+    const closed = new Promise((resolve) => proxy.close(resolve));
+    proxy.closeAllConnections();
+    await closed;
+  });
+  proxy.listen(0, '127.0.0.1');
+  await once(proxy, 'listening', { signal: AbortSignal.timeout(READY_TIMEOUT) });
+  const { port } = proxy.address();
+  assert.ok(port > 7700);
+  const origin = `http://127.0.0.1:${port}`;
+  await host.ok('PUT', '/v1/peers/other', { url: origin, token });
+  const body = { op: 'memory.propose', input: { id } };
+  const lost = await host.call('POST', '/v1/peers/other/call', body);
+  assert.equal(lost.status, 409);
+  assert.equal(lost.data.error.code, 'peer_outcome_unknown');
+  assert.deepEqual(dropped, { status: 200, data: reply });
+  assert.equal(existsSync(join(remoteHome, 'memory-out', '.capture-pending')), false);
+  assert.equal(records(host.calls).length, 1);
+
+  await host.restart();
+  const retry = await host.call('POST', '/v1/peers/other/call', body);
+  assert.equal(retry.status, 409);
+  assert.equal(retry.data.error.code, 'peer_memory_capture_pending');
+  const files = readdirSync(host.home).filter((name) => /^peer-memory-[a-f0-9]{64}\.json$/.test(name));
+  assert.equal(files.length, 1);
+  assert.ok(retry.data.error.fix.includes(`remove ${files[0]} from its host home`));
+  assert.equal(statSync(join(host.home, files[0])).mode & 0o777, 0o600);
+  assert.equal(JSON.parse(readFileSync(join(host.home, files[0]), 'utf8')).session, id);
+  await host.ok('PUT', '/v1/peers/alias', { url: origin, token });
+  const alias = await host.call('POST', '/v1/peers/alias/call', body);
+  assert.equal(alias.status, 409);
+  assert.equal(alias.data.error.code, 'peer_memory_capture_pending');
+  assert.equal(records(host.calls).length, 1);
 });
 
 test('an interrupted peer capture reports uncertainty and stops before it can be retried', async (t) => {
@@ -691,6 +763,22 @@ test('an interrupted peer capture reports uncertainty and stops before it can be
     rmSync(hold, { force: true });
     await stopPeer();
   }
+});
+
+test('a delivered peer capture failure clears the forward and leaves the peer marker', async (t) => {
+  const host = await setup(t);
+  const { id, remoteHome } = await memoryPeer(host);
+  writeFileSync(join(host.home, 'fail-capture'), '');
+  const forward = () => host.call('POST', '/v1/peers/other/call', { op: 'memory.propose', input: { id } });
+  const failed = await forward();
+  assert.equal(failed.status, 502);
+  assert.equal(failed.data.error.code, 'memory_capture_failed');
+  const blocked = await forward();
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.data.error.code, 'memory_capture_uncertain');
+  assert.match(blocked.data.error.fix, /memory-out\/\.capture-pending/);
+  assert.equal(statSync(join(remoteHome, 'memory-out', '.capture-pending')).mode & 0o777, 0o600);
+  assert.equal(records(host.calls).length, 1);
 });
 
 test('memory keeps the peer home until shutdown if setup fails after listening', async (t) => {

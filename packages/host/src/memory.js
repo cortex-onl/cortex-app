@@ -92,12 +92,11 @@ export class Memory {
       };
       child.stdout.on('data', (chunk) => { if (collect(chunk)) output.push(chunk); });
       child.stderr.on('data', collect);
-      child.once('close', (code, exitSignal) => {
+      child.once('close', (code) => {
         clearTimeout(timer);
         signal.removeEventListener('abort', stop);
         resolve({
           success: !stopped && code === 0,
-          settled: !child.pid || (!stopped && code !== null && !exitSignal),
           stdout: Buffer.concat(output).toString('utf8'),
         });
       });
@@ -151,7 +150,7 @@ export class Memory {
 
     if (signal.aborted) throw captureFailed();
     this.#capture = true;
-    let dir, staged, reserved = false, settled = true;
+    let dir, staged, reserved = false, clear = true;
     try {
       let home, file;
       try {
@@ -173,12 +172,12 @@ export class Memory {
       }
 
       // The durable intent survives host death between starting the CLI and
-      // learning how it exited. A killed or timed-out command leaves it in place.
-      settled = false;
+      // learning how it exited. Keep it unless capture finishes successfully.
+      clear = false;
       const result = await this.#run(cli, ['capture', '--transcript', file, '--format', 'jsonl'],
         { home, path, timeout: 60_000, maxBytes: 1_000_000, signal });
-      settled = result.settled;
       if (!result.success) throw captureFailed();
+      clear = true;
       const candidates = result.stdout.split(/\r?\n/).filter((line) => line.trim());
       const summary = candidates.pop() ?? null;
       return { candidates, summary };
@@ -187,7 +186,7 @@ export class Memory {
       throw captureFailed();
     } finally {
       try {
-        if (reserved && settled) clearIntent(dir);
+        if (reserved && clear) clearIntent(dir);
       } catch {
         throw captureFailed();
       } finally {
