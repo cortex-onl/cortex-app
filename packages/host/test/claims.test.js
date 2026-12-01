@@ -127,7 +127,8 @@ test('the claims check refuses a check path outside the repository', (t) => {
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /row 8's check names a path that does not exist in this repository: docs\/\.\.\/\.\.\/cortex-claims-outside\.txt/);
   // Beside a test that exists, an absolute, parent-relative or home path is still resolved and refused.
-  for (const path of ['/etc/hosts', '../cortex-claims-outside.txt', './../cortex-claims-outside.txt', '~/cortex-claims-outside.txt']) {
+  for (const path of ['/etc/hosts', '../cortex-claims-outside.txt', './../cortex-claims-outside.txt', '~/cortex-claims-outside.txt',
+    '$HOME/cortex-claims-outside.txt', '${HOME}/cortex-claims-outside.txt', 'file:///etc/hosts']) {
     const beside = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(8), (line) => cell(line, 4, `${checkOf(line)} \`${path}\``)), outside);
     assert.equal(beside.status, 1, `${path}\n${beside.stdout}`);
     assert.ok(beside.stderr.includes(`row 8's check names a path that does not exist in this repository: ${path}`), beside.stderr);

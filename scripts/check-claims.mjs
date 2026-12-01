@@ -67,7 +67,7 @@ function checkMarkdown(markdown, reference, missing) {
 
 // Let the filesystem resolve links before parent segments, and return the canonical in-tree path.
 function repositoryPath(root, path) {
-  if (path.startsWith('~')) return undefined;
+  if (path.startsWith('~') || path.includes('$') || /^file:/i.test(path)) return undefined;
   try {
     const base = root.endsWith(sep) ? root : root + sep;
     const real = realpathSync.native(isAbsolute(path) ? path : base + path);
@@ -330,7 +330,9 @@ function checkCellProblems(root, cell, names, claims) {
   const paths = code.filter(({ index }) => !namedFiles.has(index))
     .flatMap((match) => match[1].match(/(?:[^\s'"]+|'[^']*'|"[^"]*")+/g) || [])
     .map((token) => token.replace(/^['"]+|['"]+$/g, ''))
-    .filter((token) => token === 'LICENSE' || (/^(?!-)[\w./~\-]+$/.test(token)
+    // A shell variable or a file: URL names a place outside the tree the checker cannot vouch for, so it is
+    // treated as a path and refused below rather than ignored (HARDEN-H grok r4 F4).
+    .filter((token) => token === 'LICENSE' || /\$|^file:/i.test(token) || (/^(?!-)[\w./~\-]+$/.test(token)
       && (token.includes('/') || extname(token).length > 1)));
   const refs = [...prose.matchAll(/\bclaim (C\d+)\b/g)].map((match) => match[1]);
   for (const test of tests) if (!names.has(test)) problems.push(`names a test that does not exist: "${test}"`);
