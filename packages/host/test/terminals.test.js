@@ -435,7 +435,9 @@ test('terminal operations are documented over HTTP and callable from MCP and CLI
     assert.ok(guide.includes(`### terminals.${name}\n`));
     assert.equal(tools.some((tool) => tool.name === `cortex_terminals_${name}`), name !== 'output');
   }
-  assert.equal(api.paths[root + '/{id}/output'].get.responses[200].content['text/event-stream'].schema.type, 'object');
+  const output = api.paths[root + '/{id}/output'].get.responses[200];
+  assert.deepEqual(Object.keys(output.content), ['text/event-stream']);
+  assert.equal(output.content['text/event-stream'].schema.type, 'string');
   const scopes = api.paths['/v1/devices/pairings'].post.requestBody.content['application/json'].schema.properties.scopes;
   assert.ok(scopes.items.enum.includes('terminal'));
   assert.deepEqual(scopes.default, ['read', 'approve']);

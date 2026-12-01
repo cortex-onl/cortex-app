@@ -29,9 +29,9 @@
 <main id="main">
 <section class="hero" data-claims="required">
   <div class="pitch">
-    <p class="status" data-claim="C17"><span class="dot" aria-hidden="true"></span>Source unreleased</p>
+    <p class="status" data-claim="C17"><span class="dot" aria-hidden="true"></span>Source checkout</p>
     <h1 data-claim="C1">Run coding agents on your own machine. <span data-claim="C2">Answer them from your phone.</span></h1>
-    <p class="lede" data-claim="C1">Cortex starts supported coding CLIs and can use a model server you provide. <span data-claim="C6">Review requested edits and commands on an iPhone or in a browser tab.</span> <span data-claim="C4">Cortex shows supported Codex app-server command approvals and human checkpoints. The exec JSON fallback runs without Cortex approval prompts. Full runs without an approval wait.</span></p>
+    <p class="lede" data-claim="C1">Cortex starts supported coding CLIs and can use a model server you provide. <span data-claim="C4">Cortex shows supported Codex app-server command approvals and human checkpoints. The exec JSON fallback runs without Cortex approval prompts. Full runs without an approval wait.</span></p>
     <p class="acts">
       <a class="btn primary" href="/demo/" data-claim="C5">Replay a recorded session</a>
       <a class="btn" href="/llms.txt" data-claim="C18">Guide for agents</a>
@@ -50,12 +50,12 @@
   <article>
     <img src="/shots/ios-approval.png" width="402" height="874" loading="lazy" alt="The iPhone app showing an approval request as a diff">
     <h2 data-claim="C6">Approve</h2>
-    <p data-claim="C6">The browser and iPhone can show commands and available text diff previews in approval requests. <span data-claim="C3">In <code>ask</code>, the built-in model loop asks about edits and commands unless you allowed that tool for the session. Claude Code sends the actions it would prompt for.</span> <span data-claim="C22">Choose an available answer.</span> <span data-claim="C4">In <code>ask</code>, Codex asks once for each in-folder patch with a complete preview. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex shows supported Codex app-server command approvals and human checkpoints. The exec JSON fallback runs without Cortex approval prompts. Full runs without an approval wait.</span></p>
+    <p data-claim="C6">Browser and iPhone approval cards render available command text and text diffs. <span data-claim="C3">In <code>ask</code>, the built-in model loop asks about edits and commands unless you allowed that tool for the session. Claude Code sends the actions it would prompt for.</span> <span data-claim="C22">Choose an available answer.</span> <span data-claim="C4">In <code>ask</code>, Cortex offers one-time approval for supported Codex patch requests with a complete preview and verified in-folder targets. Existing targets must be regular files without links. Cortex refuses other patch requests in <code>ask</code>. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex shows supported Codex app-server command approvals and human checkpoints. The exec JSON fallback runs without Cortex approval prompts. Full runs without an approval wait.</span></p>
   </article>
   <article>
     <img src="/shots/ios-changes.png" width="402" height="874" loading="lazy" alt="The iPhone app showing one changed file and its patch">
     <h2 data-claim="C7">Review</h2>
-    <p><span data-claim="C7">See files changed since the last git commit, including new files, and a patch marked when incomplete. The working-tree comparison uses raw file contents and skips submodule diffs. An agent can request the same patch.</span> <span data-claim="C250">The clients commit named staged or worktree versions,</span> <span data-claim="C251">push one branch ref with sending hooks disabled,</span> <span data-claim="C252">and open a pull request for the verified GitHub repository after checking the exact published branch ref.</span> <span data-claim="C253">Branch review covers the whole repository.</span></p>
+    <p><span data-claim="C7">See files changed since the last git commit, including new files, and a patch marked when incomplete. The working-tree comparison uses raw file contents and skips submodule diffs. An agent can request the same patch.</span> <span data-claim="C254">Git writes require the owner token or a device granted <code>git</code>.</span> <span data-claim="C250">The clients can commit named files. A selected staged version takes precedence.</span> <span data-claim="C251">Push sends one branch ref with sending hooks disabled.</span> <span data-claim="C252">Pull request creation uses the host’s signed-in GitHub CLI for the verified GitHub host and repository after checking the exact published branch ref.</span> <span data-claim="C253">Branch review covers the whole repository.</span></p>
   </article>
   <article>
     <img src="/shots/ios-race.png" width="402" height="874" loading="lazy" alt="The iPhone app showing three agents answering the same question, one of them a local model that got it wrong">
@@ -72,10 +72,10 @@
     <thead><tr><th scope="col" data-claim="C35">Thing</th><th scope="col" data-claim="C35">State</th></tr></thead>
     <tbody>
       <tr><th scope="row" data-claim="C35">Start, follow, stop and continue a session</th><td data-claim="C35"><b class="yes">Works</b></td></tr>
-      <tr><th scope="row" data-claim="C6">Preview a requested edit or command in the browser or on iPhone</th><td data-claim="C6"><b class="yes">Works</b></td></tr>
+      <tr><th scope="row" data-claim="C6">Approval cards in the browser and on iPhone</th><td data-claim="C6">Render available command text and text diffs.</td></tr>
       <tr><th scope="row" data-claim="C7">Review changes since the last git commit and see when the patch is incomplete</th><td data-claim="C7"><b class="yes">Works</b></td></tr>
       <tr><th scope="row" data-claim="C8">Race several agents on one task</th><td data-claim="C8"><b class="yes">Works</b> In <code>edits</code> and <code>full</code>, each racer gets its own worktree when the git repository has a commit, Git identifies its primary checkout, and the host worktree directory is outside every checkout and Git metadata. In <code>ask</code>, racers share the folder and use their usual approval rules.</td></tr>
-      <tr><th scope="row" data-claim="C10">Built-in tool loop for Ollama, LM Studio and OpenAI-compatible model servers</th><td data-claim="C10"><b class="yes">Works</b> Needs streaming chat completions with tool definitions and streamed tool calls, plus model discovery for detection. Recorded on Ollama. LM Studio adapter included.</td></tr>
+      <tr><th scope="row" data-claim="C10">Built-in model tool loop</th><td data-claim="C10">The built-in model loop needs streaming chat completions that accept tool definitions and return streamed tool calls. Detection also needs model discovery. The replay includes an Ollama turn. A scripted test exercises an OpenAI-compatible endpoint. An LM Studio adapter is included.</td></tr>
       <tr><th scope="row" data-claim="C11">Claude Code and Codex</th><td data-claim="C11"><b class="yes">Works</b> Recorded turns completed</td></tr>
       <tr><th scope="row" data-claim="C12">OpenCode, Grok Build, Cursor Agent, Gemini CLI</th><td data-claim="C12"><b class="part">Included</b> ACP adapters</td></tr>
       <tr><th scope="row" data-claim="C13">Thirteen more adapters from the public Agent Client Protocol registry</th><td data-claim="C13"><b class="part">Untested</b> Listed when the command passes detection</td></tr>
@@ -83,7 +83,7 @@
       <tr><th scope="row" data-claim="C15">iPhone app</th><td data-claim="C15"><b class="part">Source</b> SwiftUI app and tests included</td></tr>
       <tr><th scope="row" data-claim="C16">Notifications while the native iPhone app sleeps</th><td data-claim="C16"><b class="no">Not yet</b></td></tr>
       <tr><th scope="row" data-claim="C150">Android</th><td data-claim="C150">Standalone web app in Chrome on Android over HTTPS. <span data-claim="C151">Native app source and tests included.</span></td></tr>
-      <tr><th scope="row" data-claim="C17">Public package or desktop app</th><td data-claim="C17"><b class="no">Not yet</b> <span data-claim="C33">Run from a source checkout with Node.js 22 or later.</span> <span data-claim="C160">Use npm and a Node.js 26 or later executable with <code>--build-sea</code> and an embedded SEA fuse to build a single executable and an npm tarball locally.</span> <span data-claim="C161">The shell installer, <code>sh scripts/install.sh</code>, accepts a local file or an HTTP or HTTPS URL and uses curl for URLs. Plain HTTP requires an independent <code>CORTEX_SHA256</code>. Local files and HTTPS URLs can also supply it for verification.</span></td></tr>
+      <tr><th scope="row" data-claim="C160">Local host build</th><td data-claim="C160"><span data-claim="C33">Run from a source checkout with Node.js 22 or later.</span> <span data-claim="C160">To build a single host executable and an npm tarball into a new local directory, use a Git checkout, the Git executable, npm and a Node.js 26 or later executable with <code>--build-sea</code> and an embedded SEA fuse. The packager reads the Git index for its file list.</span> <span data-claim="C161">The shell installer, <code>sh scripts/install.sh</code>, accepts a local file or an HTTP or HTTPS URL and uses curl for URLs. Plain HTTP requires an independent <code>CORTEX_SHA256</code>. Local files and HTTPS URLs can also supply it for verification.</span></td></tr>
     </tbody>
   </table>
   </div>
@@ -111,7 +111,7 @@
 
 curl -s "http://127.0.0.1:7717/v1/sessions/$ID/wait?timeout_s=120" \
   -H "Authorization: Bearer $TOKEN"</code></pre>
-  <p data-claim="C23">API refusals are JSON with <code>code</code>, <code>message</code> and <code>fix</code>. POST bodies over 2 MB get a 413 refusal.</p>
+  <p data-claim="C23">The host produces JSON refusals with an <code>error</code> object containing <code>code</code>, <code>message</code> and <code>fix</code>. A peer’s response can be relayed with its original status and body. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal. Pairing claims that reach JSON body reading also return 413 for a body over 2 MB.</p>
   <p class="acts">
     <a class="btn" href="/llms.txt" data-claim="C18">/llms.txt</a>
     <a class="btn" href="/cortex-host.llms.txt" data-claim="C18">The host's own guide</a>
@@ -124,17 +124,17 @@ curl -s "http://127.0.0.1:7717/v1/sessions/$ID/wait?timeout_s=120" \
   <h2 data-claim="C26">What it does with your data</h2>
   <ul class="facts">
     <li data-claim="C24">The host listens on 127.0.0.1 unless you start it on another address.</li>
-    <li data-claim="C25">The claim call <code>POST /v1/pair</code> accepts a one-time code in the JSON body. The other <code>/v1</code> calls require a token. At startup the host requires an existing owner token entry to be a regular file. It replaces an empty or whitespace token file and omits the new token from the warning. The owner token file is mode 0600. The host stores only SHA-256 hashes of tokens it issues to paired devices.</li>
+    <li data-claim="C25">The claim call <code>POST /v1/pair</code> accepts a one-time code in the JSON body. All other <code>/v1</code> operations require a token. Configured browser origins can preflight without a token. At startup the host requires an existing owner token entry to be a regular file. It replaces an empty or whitespace token file and omits the new token from the warning. The owner token file is mode 0600. The host stores only SHA-256 hashes of tokens it issues to paired devices.</li>
     <li data-claim="C26">The host has no telemetry, analytics or update check. The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected server.</li>
     <li data-claim="C170">When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription.</li>
-    <li data-claim="C191">A host contacts another Cortex host only after a person adds it as a peer. Peer calls can send folder paths, prompts and approval notes, and delegated summaries can retain observed prompt and message snippets on the calling host. Plain HTTP does not encrypt that connection. <span data-claim="C187">The calling host stores the peer’s full device token in mode 0600 <code>peers.json</code>.</span></li>
-    <li data-claim="C27">Agent programs handle their own login. If an ACP session fails to open, the host may send <code>authenticate</code> with an advertised method whose id contains <code>cached</code>, <code>token</code> or <code>key</code>. Interactive sign-in stays in the agent program. The host starts the program with the host environment, configured overrides and any named session profile, in that order. A profile supplies configuration folder overrides. Inherited settings and configuration can still determine login and endpoint. The program may send work to its vendor under your account.</li>
-    <li data-claim="C28">For a model server you add, <code>api_key_env</code> names an environment variable. If that variable is set and nonempty, the host sends its value as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.</li>
+    <li data-claim="C191">Peer operations contact only Cortex hosts you add as peers. Peer calls can send folder paths, prompts and approval notes, and delegated summaries can retain observed prompt and message snippets on the calling host. Plain HTTP does not encrypt that connection. <span data-claim="C187">The calling host stores the peer’s full device token in mode 0600 <code>peers.json</code>.</span></li>
+    <li data-claim="C27">Agent programs handle their own login. If an ACP session fails to open, the host may send <code>authenticate</code> with an advertised method whose id contains <code>cached</code>, <code>token</code> or <code>key</code>. Interactive sign-in stays in the agent program. For a session turn, the host starts the program with the host environment, configured overrides and any named session profile, in that order. Startup detection can run the program’s version check with the host environment alone. A profile supplies configuration folder overrides. Inherited settings and configuration can still determine login and endpoint. The program may send work to its vendor under your account.</li>
+    <li data-claim="C28">For a model server you add, <code>api_key_env</code> names an environment variable. If that variable is set and nonempty, the host sends its value as a Bearer header to that server’s configured endpoints. The request header is kept separate from session history. Model-server error text and output can be stored in session files.</li>
     <li data-claim="C29">By default, sessions are plain text files under <code>~/.cortex/host/sessions</code>. <code>CORTEX_HOST_HOME</code> changes the host folder.</li>
     <li data-claim="C41">The built-in file tools resolve paths at the time of the call and refuse paths that resolve outside the session folder. The host rechecks the recorded folder’s identity before file I/O. The path checks assume that directory entries and links stay in place between the check and I/O. Directory listings show link names as entries and mark directories with a slash.</li>
     <li data-claim="C30">Commands from the built-in model loop run without a sandbox. <span data-claim="C3">They ask in <code>ask</code> and <code>edits</code> unless you allowed that command tool for the session. They go ahead in <code>full</code>.</span> <span data-claim="C35">On macOS and Linux, interrupt sends one SIGTERM to a running built-in command’s process group. Closing the session waits for the group and sends SIGKILL if it is still running. A process that leaves the group can keep running.</span></li>
   </ul>
-  <p class="fine" data-claim="C31">This site has no analytics and loads resources only from this site. The replay keeps a light or dark choice and a recording marker in your browser. Nothing typed in the replay is sent.</p>
+  <p class="fine" data-claim="C31">The site configuration sets a Content Security Policy with a same-origin default. The site saves the theme choice in the browser and the replay saves a recording marker. The replay handles its recorded API requests locally and refuses requests outside that API.</p>
 </section>
 
 <h2 id="host">Also on this host</h2>
@@ -153,7 +153,7 @@ curl -s "http://127.0.0.1:7717/v1/sessions/$ID/wait?timeout_s=120" \
     <li data-claim="C240">After a race, the browser can select bounded worktree changes and the host can build them on a separate branch. <span data-claim="C242">Applying that branch requires approval and can stop on checkout conflicts.</span></li>
     <li data-claim="C192">The browser and iPhone can open a terminal on the host. The browser draws a VT100 subset.</li>
     <li data-claim="C194">If cleanup cannot be confirmed, the terminal stays listed for retry. On macOS, a background job can outlive a supervisor that died first or survive after its ancestry can no longer be verified. A job that creates its own session can outlive that close.</li>
-    <li data-claim="C250">The clients can commit named files, push one branch ref, and open a pull request for the verified GitHub repository after checking the exact published branch ref.</li>
+    <li><span data-claim="C254">Git writes require the owner token or a device granted <code>git</code>.</span> <span data-claim="C250">The clients can commit named files. A selected staged version takes precedence.</span> <span data-claim="C251">Push sends one branch ref with sending hooks disabled.</span> <span data-claim="C252">Pull request creation uses the host’s signed-in GitHub CLI for the verified GitHub host and repository after checking the exact published branch ref.</span></li>
     <li data-claim="C24">The host listens on 127.0.0.1 unless you set <code>--listen</code>. <code>docs/REACH.md</code> is the guide for a Tailscale or WireGuard address you already run. The host speaks plain HTTP. Do not bind a public address or forward a router port.</li>
     <li data-claim="C181">Pair a phone from Devices, or with the CLI. Each invitation expires and works once. The default scopes are read and approve.</li>
   </ul>
@@ -161,7 +161,7 @@ curl -s "http://127.0.0.1:7717/v1/sessions/$ID/wait?timeout_s=120" \
 
 <section class="close" data-claims="required">
   <h2 data-claim="C17">Where it stands</h2>
-  <p data-claim="C17">The source is unreleased. <span data-claim="C32">The code carries the MIT license.</span> <span data-claim="C33">The host needs Node 22 or newer and uses the Node standard library.</span></p>
+  <p data-claim="C17">The README shows how to run the host from a source checkout. <span data-claim="C32">The code carries the MIT license.</span> <span data-claim="C33">The host needs Node 22 or newer and uses the Node standard library.</span></p>
   <p class="acts"><a class="btn primary" href="/demo/" data-claim="C5">Replay a recorded session</a></p>
 </section>
 </main>

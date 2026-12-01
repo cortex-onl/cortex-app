@@ -41,6 +41,8 @@ const TERMINAL_SIZE = {
   rows: terminalSize('Rows to set on a new PTY and pass to its shell as LINES.'),
 };
 
+export const CODEX_PATCH = 'In ask, Cortex offers one-time approval for supported Codex patch requests with a complete preview and verified in-folder targets. Existing targets must be regular files without links. Cortex refuses other patch requests in ask.';
+
 export const OPS = [
   { name: 'host.info', method: 'GET', scope: 'read', path: '/v1', summary: 'What this host is, which agents passed detection, and local sessions and approvals that need attention.', input: {} },
   { name: 'agents.list', method: 'GET', scope: 'read', path: '/v1/agents', summary: 'Known adapters and model lists. A CLI must pass detection to be available. A turn can still fail if it is signed out or the account cannot run it. Unavailable registry entries are omitted.',
@@ -58,7 +60,7 @@ export const OPS = [
       profile: { ...profileChoice, preserveSupplied: true },
       prompt: { type: 'string', description: 'The first message. Leave out to create an idle session.' },
       model: { type: 'string', description: 'Model name. For adapters that need a model, omit to use the configured or first detected model. Other CLIs choose their own default.' },
-      mode: { type: 'string', enum: MODES, default: 'ask', description: 'For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. The host skips these prompts in full or for tools allowed for the session. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. In ask, Codex asks once for each in-folder patch with a complete preview. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex declines explicit patch requests in edits. Cortex shows supported Codex app-server command approvals and human checkpoints. Trusted Codex commands can run without asking. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it. Full runs without an approval wait.' },
+      mode: { type: 'string', enum: MODES, default: 'ask', description: `For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. The host skips these prompts in full or for tools allowed for the session. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. ${CODEX_PATCH} Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex declines explicit patch requests in edits. Cortex shows supported Codex app-server command approvals and human checkpoints. Trusted Codex commands can run without asking. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it. Full runs without an approval wait.` },
       title: { type: 'string', description: 'A short name for the session.' },
       worktree: { type: 'boolean', default: false, description: 'Create a worktree from HEAD when Git identifies the primary checkout and the host worktree directory is outside every checkout and Git metadata.' },
       branch: { type: 'string', description: 'New branch name for the worktree. Defaults to cortex/<session-id>.' },
@@ -89,7 +91,7 @@ export const OPS = [
   { name: 'git.push', method: 'POST', scope: 'git', path: '/v1/sessions/{id}/git/push', summary: 'Push one branch ref to one configured destination with sending hooks disabled. Local receivers can run their own hooks.',
     input: { id: ID('session'), remote: { type: 'string', strict: true, description: 'Configured remote name. Defaults to the upstream remote or origin.' },
       branch: { type: 'string', strict: true, description: 'Local branch name. Defaults to the current branch.' } } },
-  { name: 'git.pr', method: 'POST', scope: 'git', path: '/v1/sessions/{id}/git/pulls', summary: 'Open a pull request with GitHub CLI for the verified GitHub host and repository after checking the exact published branch ref.',
+  { name: 'git.pr', method: 'POST', scope: 'git', path: '/v1/sessions/{id}/git/pulls', summary: 'Open a pull request with the host’s signed-in GitHub CLI for the verified GitHub host and repository after checking the exact published branch ref.',
     input: { id: ID('session'), title: { type: 'string', required: true, strict: true, description: 'Pull request title.' },
       body: { type: 'string', strict: true, default: '', description: 'Pull request description.' },
       base: { type: 'string', strict: true, description: 'Base branch. Defaults to the GitHub repository’s default branch.' },
@@ -174,7 +176,7 @@ export const OPS = [
     } },
   { name: 'terminals.write', method: 'POST', scope: 'terminal', path: '/v1/terminals/{id}/input', bodyOnly: true, summary: 'Send up to 64 KiB of UTF-8 input to an open terminal.',
     input: { id: ID('terminal'), data: { type: 'string', strict: true, allowEmpty: true, required: true, description: 'Terminal input in the JSON body.', fix: 'Send data as a JSON string.' } } },
-  { name: 'terminals.output', method: 'GET', scope: 'terminal', path: '/v1/terminals/{id}/output', stream: true, streamOnly: true, response: { type: 'object' }, summary: 'Stream terminal output over HTTP as text/event-stream with base64 data objects. Replays up to the last 256 KiB, then streams live output.',
+  { name: 'terminals.output', method: 'GET', scope: 'terminal', path: '/v1/terminals/{id}/output', stream: true, streamOnly: true, summary: 'Stream terminal output over HTTP as text/event-stream with base64 data objects. Replays up to the last 256 KiB, then streams live output.',
     input: { id: ID('terminal') } },
   { name: 'terminals.resize', method: 'POST', scope: 'terminal', path: '/v1/terminals/{id}/size', summary: 'Record columns and rows for a later terminal opened without them. The live PTY is unchanged. List reports the opening dimensions.',
     input: { id: ID('terminal'), cols: { ...TERMINAL_SIZE.cols, required: true }, rows: { ...TERMINAL_SIZE.rows, required: true } } },

@@ -1,22 +1,22 @@
 # cortex-host
 
-> cortex-host runs supported coding agents where your code lives. It starts vendor CLIs and can run a built-in tool loop against Ollama, LM Studio or a configured OpenAI-compatible server. Add another Agent Client Protocol agent in the config. MIT license.
+> cortex-host runs supported coding agents where your code lives. It starts vendor CLIs and includes a built-in tool loop with Ollama, LM Studio and configurable OpenAI-compatible adapters. Add another Agent Client Protocol agent in the config. MIT license.
 
 This guide, the HTTP routes and OpenAPI use the same operations list.
 
 ## Connect
 
 - Base URL: `http://127.0.0.1:7717` (the person may give you another).
-- Send the token in the `Authorization` header for `/v1` calls. The `Bearer ` prefix is accepted. A header that is only `Bearer` is empty and is refused. For `devices.claim`, omit that header and send the pairing code in a JSON body. The owner token, printed by `node packages/host/src/cli.js token` from a checkout, grants every scope. Device tokens grant the scopes returned at claim. At startup the host requires an existing owner token entry to be a regular file. An empty or whitespace token file is replaced, and the warning omits the new token.
+- For `devices.claim`, omit the `Authorization` header and send the one-time pairing code in a JSON body. All other `/v1` operations require a token in the `Authorization` header. Configured browser origins can preflight without a token. The `Bearer ` prefix is accepted. A header that is only `Bearer` is empty and is refused. The owner token, printed by `node packages/host/src/cli.js token` from a checkout, grants every scope. Device tokens grant the scopes returned at claim. At startup the host requires an existing owner token entry to be a regular file. An empty or whitespace token file is replaced, and the warning omits the new token.
 - Device pairing defaults to read and approve. Request git explicitly for Git writes and terminal explicitly for interactive shells and their live output.
-- Refusals produced by this host are JSON with error.code, error.message and error.fix. A field error can also name the field. A relayed peer response can be non-JSON. JSON request bodies over 2 MB get a 413 refusal.
+- The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A field error can also name the field. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal. Pairing claims that reach JSON body reading also return 413 for a body over 2 MB.
 - From a checkout on the host machine, use `node packages/host/src/cli.js call <operation> --field value` or `node packages/host/src/cli.js mcp` for request-and-reply operations. When the package bin is on PATH, those commands are `cortex-host call` and `cortex-host mcp`. Live event feeds are HTTP only.
 
 ## Install and Android
 
 Run the host from a source checkout with Node.js 22 or later. <!-- claim:C33 -->
 
-Use npm and a Node.js 26 or later executable with `--build-sea` and an embedded SEA fuse to build a single host executable and an npm tarball into a new local directory. <!-- claim:C160 -->
+To build a single host executable and an npm tarball into a new local directory, use a Git checkout, the Git executable, npm and a Node.js 26 or later executable with `--build-sea` and an embedded SEA fuse. The packager reads the Git index for its file list. <!-- claim:C160 -->
 
 The shell installer, `sh scripts/install.sh`, accepts a local file or an HTTP or HTTPS URL and uses curl for URLs. <!-- claim:C161 -->
 
@@ -38,7 +38,7 @@ The repository includes native Android source and its pairing and event decoding
 ## Rules for agents
 
 - The person decides approvals. Do not call `permissions.decide` with `allow` or `allow_session` unless the person told you to approve that action or that kind of action.
-- Start in `ask` unless the person requested `edits` or `full`. The built-in model loop asks about edits and commands in `ask`. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. The host skips prompts in `full` and for tools allowed for the session. In ask, Codex asks once for each in-folder patch with a complete preview. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex shows supported Codex app-server command approvals and human checkpoints. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it. Full runs without an approval wait.
+- Start in `ask` unless the person requested `edits` or `full`. The built-in model loop asks about edits and commands in `ask`. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. The host skips prompts in `full` and for tools allowed for the session. In ask, Cortex offers one-time approval for supported Codex patch requests with a complete preview and verified in-folder targets. Existing targets must be regular files without links. Cortex refuses other patch requests in ask. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex shows supported Codex app-server command approvals and human checkpoints. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it. Full runs without an approval wait.
 - Use an agent the person named. If they named none, list the available ones and ask.
 - Do not point a session at a folder the person did not mention.
 - Tell the person which model server or vendor CLI you will use. Check the configured model server address before treating it as local.
@@ -100,7 +100,7 @@ Required scope: `control`.
 - `profile` (string, optional): A nonempty profile name from profiles.list for this agent. Omit to use the agent default.
 - `prompt` (string, optional): The first message. Leave out to create an idle session.
 - `model` (string, optional): Model name. For adapters that need a model, omit to use the configured or first detected model. Other CLIs choose their own default.
-- `mode` (string, optional, one of ask | edits | full, default ask): For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. The host skips these prompts in full or for tools allowed for the session. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. In ask, Codex asks once for each in-folder patch with a complete preview. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex declines explicit patch requests in edits. Cortex shows supported Codex app-server command approvals and human checkpoints. Trusted Codex commands can run without asking. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it. Full runs without an approval wait.
+- `mode` (string, optional, one of ask | edits | full, default ask): For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. The host skips these prompts in full or for tools allowed for the session. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. In ask, Cortex offers one-time approval for supported Codex patch requests with a complete preview and verified in-folder targets. Existing targets must be regular files without links. Cortex refuses other patch requests in ask. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex declines explicit patch requests in edits. Cortex shows supported Codex app-server command approvals and human checkpoints. Trusted Codex commands can run without asking. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it. Full runs without an approval wait.
 - `title` (string, optional): A short name for the session.
 - `worktree` (boolean, optional, default false): Create a worktree from HEAD when Git identifies the primary checkout and the host worktree directory is outside every checkout and Git metadata.
 - `branch` (string, optional): New branch name for the worktree. Defaults to cortex/<session-id>.
@@ -184,7 +184,7 @@ Required scope: `git`.
 
 ### git.pr
 
-`POST /v1/sessions/{id}/git/pulls` Open a pull request with GitHub CLI for the verified GitHub host and repository after checking the exact published branch ref.
+`POST /v1/sessions/{id}/git/pulls` Open a pull request with the host’s signed-in GitHub CLI for the verified GitHub host and repository after checking the exact published branch ref.
 Required scope: `git`.
 - `id` (string, required, in the path): The session id.
 - `title` (string, required): Pull request title.
@@ -498,13 +498,13 @@ By default, sessions are plain text files under `~/.cortex/host/sessions/<id>/`,
 
 The host has no telemetry, analytics or update check. The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected model server.
 
-Peer operations contact other Cortex hosts only after a person adds a peer. The calling host stores the peer’s full device token in mode 0600 `peers.json`. The host sends that token with operation arguments, which can include folder paths, prompts and approval notes. Delegated summaries copied back can retain observed prompt and message snippets. Plain HTTP does not encrypt this connection. Use HTTPS or an encrypted private network for a nonloopback peer. Pair with the narrowest required scopes.
+Peer operations contact only Cortex hosts you add as peers. The calling host stores the peer’s full device token in mode 0600 `peers.json`. The host sends that token with operation arguments, which can include folder paths, prompts and approval notes. Delegated summaries copied back can retain observed prompt and message snippets. Plain HTTP does not encrypt this connection. Use HTTPS or an encrypted private network for a nonloopback peer. Pair with the narrowest required scopes.
 
 When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription.
 
-Agent programs handle their own login. If an ACP session fails to open, the host may send `authenticate` with an advertised method whose id contains `cached`, `token` or `key`. That request carries the method id. Interactive sign-in stays in the agent program. The host starts the program with the host environment, configured overrides and any named session profile, in that order. A profile supplies configuration folder overrides. Inherited settings and configuration can still determine login and endpoint. The program may send work to its vendor under your account.
+Agent programs handle their own login. If an ACP session fails to open, the host may send `authenticate` with an advertised method whose id contains `cached`, `token` or `key`. That request carries the method id. Interactive sign-in stays in the agent program. For a session turn, the host starts the program with the host environment, configured overrides and any named session profile, in that order. Startup detection can run the program’s version check with the host environment alone. A profile supplies configuration folder overrides. Inherited settings and configuration can still determine login and endpoint. The program may send work to its vendor under your account.
 
-For a model server you add, `api_key_env` names an environment variable. If that variable is set and nonempty, the host sends its value as a Bearer header to that server’s configured endpoints. The host does not write the header to session files.
+For a model server you add, `api_key_env` names an environment variable. If that variable is set and nonempty, the host sends its value as a Bearer header to that server’s configured endpoints. The request header is kept separate from session history. Model-server error text and output can be stored in session files.
 
 The built-in file tools resolve paths at the time of the call and refuse paths that resolve outside the session folder. The host rechecks the recorded folder’s identity before file I/O. The path checks assume that directory entries and links stay in place between the check and I/O. Directory listings show link names as entries and mark directories with a slash.
 

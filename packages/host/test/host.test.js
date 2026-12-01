@@ -307,6 +307,22 @@ test('OpenAPI points at the host and documents JSON and SSE event responses', as
   assert.match(schema.description, /id:.*event:.*data:.*blank line/);
 });
 
+test('live and published OpenAPI describe terminal output as framed SSE text', async () => {
+  const { status, json: live } = await call('GET', '/openapi.json', undefined, { auth: null });
+  assert.equal(status, 200);
+  const published = JSON.parse(readFileSync(new URL('../../../site/openapi.json', import.meta.url), 'utf8'));
+  for (const api of [live, published]) {
+    const output = api.paths['/v1/terminals/{id}/output'].get.responses[200];
+    assert.deepEqual(Object.keys(output.content), ['text/event-stream']);
+    const { schema } = output.content['text/event-stream'];
+    assert.equal(schema.type, 'string');
+    assert.match(schema.description, /event: output.*data:.*JSON object.*blank line/);
+    assert.match(schema.description, /encoding.*base64.*data.*terminal bytes/);
+    assert.match(schema.description, /replay frame.*state.*UTF-8 prefix/);
+    assert.match(output.description, /text\/event-stream/);
+  }
+});
+
 test('a session runs a turn; an agent can wait for the end and read the answer', async () => {
   const s = await ok('POST', '/v1/sessions', { agent: 'mock', cwd: project, prompt: 'hello there' });
   const w = await ok('GET', `/v1/sessions/${s.id}/wait?timeout_s=10`);

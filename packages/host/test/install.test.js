@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -42,6 +42,30 @@ function temporary(t) {
   const root = mkdtempSync(join(tmpdir(), 'cortex-install-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
+}
+
+function stageGitFixture(cwd, home) {
+  const env = {
+    PATH: process.env.PATH, HOME: home,
+    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(home, 'gitconfig'),
+  };
+  execFileSync('git', ['init', '-q', '--template='], { cwd, env });
+  execFileSync('git', ['add', '--', '.'], { cwd, env });
+}
+
+function packagerFixture(root) {
+  const checkout = join(root, 'checkout');
+  const scripts = join(checkout, 'scripts');
+  const fixtureHost = join(checkout, 'packages', 'host');
+  mkdirSync(scripts, { recursive: true });
+  mkdirSync(fixtureHost, { recursive: true });
+  cpSync(seaMain, join(scripts, 'sea-main.cjs'));
+  cpSync(packager, join(scripts, 'package.mjs'));
+  for (const name of ['LICENSE', 'README.md', 'package.json', 'src', 'web']) {
+    cpSync(join(host, name), join(fixtureHost, name), { recursive: true });
+  }
+  stageGitFixture(checkout, root);
+  return join(scripts, 'package.mjs');
 }
 
 async function listen(server) {
@@ -249,8 +273,7 @@ test('packaging uses only tracked release files', async (t) => {
     ['packages/host/README.md', 'readme'],
     ['packages/host/package.json', '{"name":"fixture","version":"1.0.0"}'],
   ]) writeFileSync(join(fixture, file), content);
-  execFileSync('git', ['init', '-q'], { cwd: fixture });
-  execFileSync('git', ['add', '.'], { cwd: fixture });
+  stageGitFixture(fixture, root);
   writeFileSync(join(fixture, 'packages/host/web/private.txt'), 'must not ship');
   const { releaseFiles, stageRelease } = await packaging();
   const files = releaseFiles(fixture);
@@ -343,7 +366,9 @@ test('the packager explains when the Node executable lacks the SEA fuse', (t) =>
 });
 
 test('the packager embeds the relative live OpenAPI document', (t) => {
-  const output = join(temporary(t), 'dist');
+  const root = temporary(t);
+  const fixturePackager = packagerFixture(root);
+  const output = join(root, 'dist');
   const capture = String.raw`
     import { createRequire, syncBuiltinESMExports } from 'node:module';
     const require = createRequire(process.cwd() + '/fixture.cjs');
@@ -368,8 +393,8 @@ test('the packager embeds the relative live OpenAPI document', (t) => {
     syncBuiltinESMExports();
   `;
   const result = spawnSync(process.execPath, [
-    '--import', 'data:text/javascript,' + encodeURIComponent(capture), packager, '--out-dir', output,
-  ], { encoding: 'utf8', timeout: 10000 });
+    '--import', 'data:text/javascript,' + encodeURIComponent(capture), fixturePackager, '--out-dir', output,
+  ], { cwd: root, encoding: 'utf8', timeout: 10000 });
   assert.match(result.stderr, /--build-sea failed/);
   const document = JSON.parse(result.stdout);
   assert.equal(document.servers[0].url, '/');
@@ -382,10 +407,10 @@ test('the single executable serves the host and its embedded client and docs', {
   const home = join(root, 'host-home');
   const binaryName = 'cortex-host-' + process.platform + '-' + process.arch + (process.platform === 'win32' ? '.exe' : '');
   const binary = join(output, binaryName);
-  await exec(process.execPath, [packager, '--out-dir', output], { cwd: root, timeout: 90000 });
+  const env = { ...process.env, HOME: root, CORTEX_HOST_HOME: home, CORTEX_HOST_MOCK: '1' };
+  await exec(process.execPath, [packagerFixture(root), '--out-dir', output], { cwd: root, env, timeout: 90000 });
   assert.deepEqual(readdirSync(output).sort(), [binaryName, tarball].sort());
 
-  const env = { ...process.env, HOME: root, CORTEX_HOST_HOME: home, CORTEX_HOST_MOCK: '1' };
   const run = (args, options) => execFileSync(binary, args, { cwd: root, env, encoding: 'utf8', timeout: 10000, ...options });
   assert.equal(run(['--version']).trim(), manifest.version);
 

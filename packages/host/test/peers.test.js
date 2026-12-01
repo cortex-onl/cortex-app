@@ -570,6 +570,7 @@ test('peer discovery stays at the configured origin and accepts only safe advert
   assert.equal(outgoing, undefined);
   const result = await forward('extra.read');
   assert.equal(result.status, 307);
+  assert.equal(result.headers.get('content-type'), 'application/octet-stream');
   assert.equal(await result.text(), ' peer answer \n');
   assert.equal(outgoing, 'Bearer ' + 'x'.repeat(43));
   await assert.rejects(callOp('peers.add', { name: 'redirect', url: a.base, token: 'x'.repeat(43) }, { base: peer, token: a.token }),
@@ -601,6 +602,13 @@ test('the peer operations appear in OpenAPI, the host guide, MCP and the HTTP cl
     assert.ok(tools.some((tool) => tool.name === 'cortex_' + name.replace('.', '_')));
   }
   assert.match(api.paths['/v1/peers/{name}/call'].post.summary, /non-streaming Cortex operation/);
+  const peerError = api.paths['/v1/peers/{name}/call'].post.responses.default;
+  assert.match(peerError.description, /original status and body/);
+  assert.match(peerError.description, /authenticated, matched routes.*413/);
+  assert.deepEqual(Object.keys(peerError.content), ['application/json', 'application/octet-stream']);
+  const localError = api.paths['/v1/peers'].get.responses.default;
+  assert.match(localError.description, /JSON refusals.*error.*code.*message.*fix/);
+  assert.deepEqual(Object.keys(localError.content), ['application/json']);
   assert.match(guide, /non-JSON bodies use application\/octet-stream/);
   const options = { base: a.base, token: a.token };
   await callOp('peers.add', { name: 'here', url: a.base, token: 'x'.repeat(43) }, options);

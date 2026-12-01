@@ -651,7 +651,9 @@ test('Codex public mode and decision descriptions reach the host guide, OpenAPI 
   const tools = JSON.parse(mcp.stdout).result.tools;
   const mode = spec.paths['/v1/sessions'].post.requestBody.content['application/json'].schema.properties.mode.description;
   assert.match(mode, /Codex.*exec JSON/);
-  assert.match(mode, /asks once for each in-folder patch with a complete preview/);
+  assert.match(mode, /offers one-time approval for supported Codex patch requests with a complete preview and verified in-folder targets/);
+  assert.match(mode, /Existing targets must be regular files without links/);
+  assert.match(mode, /Cortex refuses other patch requests in ask/);
   assert.match(mode, /Cortex rechecks the paths when you allow/);
   assert.match(mode, /A process that can already write there could still change the paths after that check/);
   assert.match(mode, /Local Codex settings and configured arguments can override it/);

@@ -38,7 +38,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.",
       "content": {
        "application/json": {
         "schema": {
@@ -83,7 +83,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.",
       "content": {
        "application/json": {
         "schema": {
@@ -118,7 +118,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.",
       "content": {
        "application/json": {
         "schema": {
@@ -163,7 +163,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
@@ -249,7 +249,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
@@ -284,11 +284,17 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Error"
+         "description": "Host Error object or the JSON body relayed from the peer."
+        }
+       },
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
         }
        }
       }
@@ -330,7 +336,7 @@
            "full"
           ],
           "default": "ask",
-          "description": "For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. The host skips these prompts in full or for tools allowed for the session. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. In ask, Codex asks once for each in-folder patch with a complete preview. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex declines explicit patch requests in edits. Cortex shows supported Codex app-server command approvals and human checkpoints. Trusted Codex commands can run without asking. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it. Full runs without an approval wait."
+          "description": "For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. The host skips these prompts in full or for tools allowed for the session. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. In ask, Cortex offers one-time approval for supported Codex patch requests with a complete preview and verified in-folder targets. Existing targets must be regular files without links. Cortex refuses other patch requests in ask. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex declines explicit patch requests in edits. Cortex shows supported Codex app-server command approvals and human checkpoints. Trusted Codex commands can run without asking. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it. Full runs without an approval wait."
          },
          "title": {
           "type": "string",
@@ -415,7 +421,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.",
       "content": {
        "application/json": {
         "schema": {
@@ -460,7 +466,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.",
       "content": {
        "application/json": {
         "schema": {
@@ -505,11 +511,17 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Error"
+         "description": "Host Error object or the JSON body relayed from the peer."
+        }
+       },
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
         }
        }
       }
@@ -572,11 +584,17 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Error"
+         "description": "Host Error object or the JSON body relayed from the peer."
+        }
+       },
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
         }
        }
       }
@@ -617,11 +635,17 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Error"
+         "description": "Host Error object or the JSON body relayed from the peer."
+        }
+       },
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
         }
        }
       }
@@ -701,11 +725,17 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Error"
+         "description": "Host Error object or the JSON body relayed from the peer."
+        }
+       },
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
         }
        }
       }
@@ -818,11 +848,17 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Error"
+         "description": "Host Error object or the JSON body relayed from the peer."
+        }
+       },
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
         }
        }
       }
@@ -882,11 +918,17 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Error"
+         "description": "Host Error object or the JSON body relayed from the peer."
+        }
+       },
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
         }
        }
       }
@@ -927,11 +969,17 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Error"
+         "description": "Host Error object or the JSON body relayed from the peer."
+        }
+       },
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
         }
        }
       }
@@ -972,11 +1020,17 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Error"
+         "description": "Host Error object or the JSON body relayed from the peer."
+        }
+       },
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
         }
        }
       }
@@ -1047,11 +1101,17 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Error"
+         "description": "Host Error object or the JSON body relayed from the peer."
+        }
+       },
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
         }
        }
       }
@@ -1083,7 +1143,7 @@
   "/v1/sessions/{id}/git/pulls": {
    "post": {
     "operationId": "git.pr",
-    "summary": "Open a pull request with GitHub CLI for the verified GitHub host and repository after checking the exact published branch ref.",
+    "summary": "Open a pull request with the host’s signed-in GitHub CLI for the verified GitHub host and repository after checking the exact published branch ref.",
     "parameters": [
      {
       "name": "id",
@@ -1113,11 +1173,17 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Error"
+         "description": "Host Error object or the JSON body relayed from the peer."
+        }
+       },
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
         }
        }
       }
@@ -1210,11 +1276,17 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Error"
+         "description": "Host Error object or the JSON body relayed from the peer."
+        }
+       },
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
         }
        }
       }
@@ -1255,11 +1327,17 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Error"
+         "description": "Host Error object or the JSON body relayed from the peer."
+        }
+       },
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
         }
        }
       }
@@ -1298,11 +1376,17 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Error"
+         "description": "Host Error object or the JSON body relayed from the peer."
+        }
+       },
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
         }
        }
       }
@@ -1343,11 +1427,17 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Error"
+         "description": "Host Error object or the JSON body relayed from the peer."
+        }
+       },
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
         }
        }
       }
@@ -1416,11 +1506,17 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Error"
+         "description": "Host Error object or the JSON body relayed from the peer."
+        }
+       },
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
         }
        }
       }
@@ -1461,11 +1557,17 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Error"
+         "description": "Host Error object or the JSON body relayed from the peer."
+        }
+       },
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
         }
        }
       }
@@ -1553,7 +1655,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.",
       "content": {
        "application/json": {
         "schema": {
@@ -1588,7 +1690,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
@@ -1696,7 +1798,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.",
       "content": {
        "application/json": {
         "schema": {
@@ -1741,7 +1843,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
@@ -1786,7 +1888,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.",
       "content": {
        "application/json": {
         "schema": {
@@ -1831,7 +1933,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
@@ -1866,7 +1968,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.",
       "content": {
        "application/json": {
         "schema": {
@@ -1911,11 +2013,17 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Error"
+         "description": "Host Error object or the JSON body relayed from the peer."
+        }
+       },
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
         }
        }
       }
@@ -1978,7 +2086,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
@@ -2076,7 +2184,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.",
       "content": {
        "application/json": {
         "schema": {
@@ -2121,7 +2229,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.",
       "content": {
        "application/json": {
         "schema": {
@@ -2166,7 +2274,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.",
       "content": {
        "application/json": {
         "schema": {
@@ -2211,7 +2319,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
@@ -2297,7 +2405,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
@@ -2349,7 +2457,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.",
       "content": {
        "application/json": {
         "schema": {
@@ -2384,7 +2492,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
@@ -2461,7 +2569,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.",
       "content": {
        "application/json": {
         "schema": {
@@ -2506,7 +2614,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
@@ -2541,7 +2649,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
@@ -2576,7 +2684,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
@@ -2642,7 +2750,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.",
       "content": {
        "application/json": {
         "schema": {
@@ -2687,7 +2795,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
@@ -2741,17 +2849,18 @@
     "x-cortex-scope": "terminal",
     "responses": {
      "200": {
-      "description": "OK",
+      "description": "Terminal output is sent as text/event-stream. Each output frame has an event: output line and a data: line with a JSON object, followed by a blank line. The object has encoding set to base64 and data containing the base64-encoded terminal bytes. The first replay frame can also include state with terminal control state and any partial UTF-8 prefix encoded as base64. Lines beginning with a colon are stream comments.",
       "content": {
        "text/event-stream": {
         "schema": {
-         "type": "object"
+         "type": "string",
+         "description": "Each output frame has an event: output line and a data: line with a JSON object, followed by a blank line. The object has encoding set to base64 and data containing the base64-encoded terminal bytes. The first replay frame can also include state with terminal control state and any partial UTF-8 prefix encoded as base64. Lines beginning with a colon are stream comments."
         }
        }
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.",
       "content": {
        "application/json": {
         "schema": {
@@ -2796,7 +2905,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
@@ -2869,7 +2978,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
@@ -2904,7 +3013,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
@@ -2978,7 +3087,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. Pairing claims that reach JSON body reading also return 413 for a body over 2 MB.",
       "content": {
        "application/json": {
         "schema": {
@@ -3036,7 +3145,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.",
       "content": {
        "application/json": {
         "schema": {
@@ -3081,7 +3190,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
@@ -3116,7 +3225,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.",
       "content": {
        "application/json": {
         "schema": {
@@ -3161,11 +3270,17 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Error"
+         "description": "Host Error object or the JSON body relayed from the peer."
+        }
+       },
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
         }
        }
       }
@@ -3206,7 +3321,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
@@ -3273,7 +3388,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
@@ -3308,7 +3423,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.",
       "content": {
        "application/json": {
         "schema": {
@@ -3353,11 +3468,17 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Error"
+         "description": "Host Error object or the JSON body relayed from the peer."
+        }
+       },
+       "application/octet-stream": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
         }
        }
       }
@@ -3413,7 +3534,7 @@
       }
      },
      "default": {
-      "description": "Error",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.",
       "content": {
        "application/json": {
         "schema": {
@@ -3436,6 +3557,9 @@
   "schemas": {
    "Error": {
     "type": "object",
+    "required": [
+     "error"
+    ],
     "properties": {
      "error": {
       "type": "object",
