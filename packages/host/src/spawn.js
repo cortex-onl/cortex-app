@@ -18,6 +18,13 @@ export function spawnSession(hub, createSession, { id, ...input }) {
   const inheritsFolder = input.cwd === undefined;
   if (inheritsFolder) requireWorkspace(parent.cwd, parent.checkpoint_workspace);
   const inheritsProfile = !Object.hasOwn(input, 'profile') && agent === parent.agent && parent.profile !== undefined;
+  if (inheritsProfile && hub.profiles.idFor(parent.profile) !== parent.profile_id) {
+    // A credential-shaped record stays on disk and is refused by its own code, including an implicit spawn.
+    hub.profiles.envFor(parent.profile, agent);
+    throw new ApiError(422, 'profile_replaced',
+      'The parent profile was replaced, so this spawn will not choose an account.',
+      'Name the profile in the spawn request.', 'profile');
+  }
   return createSession({
     ...input, agent, mode, cwd: input.cwd ?? parent.cwd,
     ...(inheritsFolder ? { workspace_id: parent.checkpoint_workspace } : {}),

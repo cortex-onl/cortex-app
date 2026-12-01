@@ -1527,7 +1527,7 @@
   "/v1/sessions/{id}/children": {
    "post": {
     "operationId": "sessions.spawn",
-    "summary": "Create a child session up to three spawn links from its root. The child inherits the parent mode or uses a stricter one. A child of the same agent inherits the parent profile when profile is omitted. An unknown profile is refused, and a profile for another agent is refused.",
+    "summary": "Create a child session up to three spawn links from its root. The child inherits the parent mode or uses a stricter one. A child of the same agent inherits the parent profile when profile is omitted only if that saved profile is still the one the parent used. If it was replaced, name the profile. An unknown profile is refused, and a profile for another agent is refused.",
     "parameters": [
      {
       "name": "id",
@@ -1587,7 +1587,7 @@
          "profile": {
           "type": "string",
           "minLength": 1,
-          "description": "A nonempty profile name from profiles.list for this agent. Omit to inherit the parent profile when the child uses the same agent. An unknown profile is refused, and a profile for another agent is refused."
+          "description": "A nonempty profile name from profiles.list for this agent. Omit to inherit the parent profile when the child uses the same agent and that saved profile is still the one the parent used. If it was replaced, name the profile. An unknown profile is refused, and a profile for another agent is refused."
          },
          "cwd": {
           "type": "string",

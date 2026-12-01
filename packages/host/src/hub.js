@@ -98,7 +98,7 @@ export class Hub extends EventEmitter {
   }
   view(s) {
     const { native, allow_tools, checkpoint_workspace, worktree_identity, worktree_intent, worktree_kept_branch,
-      delegation_id, ...pub } = s;
+      delegation_id, profile_id, ...pub } = s;
     if (s.race_id) delete pub.worktree;
     for (const k of Object.keys(pub)) if (k.startsWith('_')) delete pub[k];
     pub.pending_permissions = s._peer_id ? s.pending_permissions : this.pending(s.id).length;
@@ -216,6 +216,7 @@ export class Hub extends EventEmitter {
         `Call agents.list and use one of its ids: ${[...this.adapters.keys()].join(', ')}.`, 'agent');
     }
     this.profiles.envFor(input.profile, input.agent);
+    const profileId = input.profile === undefined ? undefined : this.profiles.idFor(input.profile);
     const verifyWorkspace = input.workspace_id === undefined ? undefined : () => requireWorkspace(input.cwd, input.workspace_id);
     verifyWorkspace?.();
     const cwd = verifyWorkspace ? input.cwd : sessionFolder(input.cwd);
@@ -232,7 +233,7 @@ export class Hub extends EventEmitter {
       race_id: input.race_id || null, allow_tools: [], native: {},
       ...(input.race_id && { source_cwd: cwd }),
       ...(input.delegation_id === undefined ? {} : { delegation_id: input.delegation_id }),
-      ...(input.profile === undefined ? {} : { profile: input.profile }),
+      ...(input.profile === undefined ? {} : { profile: input.profile, profile_id: profileId }),
       ...(parent && { parent }),
     };
     if (input.worktree || raceTree) {

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, sep } from 'node:path';
@@ -101,6 +102,12 @@ const publicEntry = (entry) => entry.unavailable
 const stringEnv = (env) => env && typeof env === 'object' && !Array.isArray(env)
   ? Object.fromEntries(Object.entries(env).filter(([, value]) => typeof value === 'string'))
   : {};
+function legacyProfileId(name, folders, env) {
+  const marker = folders
+    ? Object.keys(folders).sort().map((key) => `${key}=${folders[key].cwd}:${folders[key].id}`).join('\n')
+    : Object.keys(env).sort().map((key) => `${key}=${env[key]}`).join('\n');
+  return 'prf_' + createHash('sha256').update(`${name}\n${marker}`).digest('hex').slice(0, 12);
+}
 const persisted = (entry) => (entry.unavailable ? entry.stored : entry);
 const workspaceOverlap = (workspace, cwd) => overlaps(
   { ...workspace, cwd: realpathIfPresent(workspace.cwd) }, { cwd },
@@ -133,7 +140,7 @@ export class Profiles {
       const entries = new Map();
       for (const record of records) {
         if (!record || typeof record !== 'object' || Array.isArray(record)) throw storageError();
-        const { name, agent, env, folders } = record;
+        const { name, agent, env, folders, id } = record;
         if (!validName(name) || entries.has(name)) throw storageError();
         try {
           if (credentialValue(name)) throw credential('name');
@@ -149,7 +156,10 @@ export class Profiles {
               if (credentialValue(folder.cwd)) throw credential(key);
             }
           }
-          entries.set(name, { name, agent, env: paths, folders });
+          entries.set(name, {
+            name, agent, env: paths, folders,
+            id: typeof id === 'string' && id ? id : legacyProfileId(name, folders, paths),
+          });
         } catch (err) {
           if (err instanceof ApiError && err.code === 'credential_in_profile') {
             entries.set(name, { name, agent, env: stringEnv(env), unavailable: true, stored: record });
@@ -217,7 +227,7 @@ export class Profiles {
       }
       return [key, folder];
     }));
-    const entry = { name, agent, env: paths, folders };
+    const entry = { name, agent, env: paths, folders, id: newId('prf') };
     const entries = this.#all();
     const existing = entries.get(name);
     if (existing && !existing.unavailable) {
@@ -249,6 +259,12 @@ export class Profiles {
       throw new ApiError(409, 'profile_in_use', 'A session is using this profile.',
         'Close sessions that use it and wait for any creation in progress, or choose another profile.', 'name');
     }
+  }
+
+  idFor(profile) {
+    if (typeof profile !== 'string' || !profile) return undefined;
+    const entry = this.#all().get(profile);
+    return entry && !entry.unavailable ? entry.id : undefined;
   }
 
   envFor(profile, agent) {

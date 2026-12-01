@@ -822,6 +822,30 @@ test('a spawned child accepts a profile and a same-agent child inherits the pare
   const spawnBody = api.paths['/v1/sessions/{id}/children'].post.requestBody.content['application/json'].schema.properties;
   assert.equal(spawnBody.profile.type, 'string');
   assert.match(guide, /inherits the parent profile when profile is omitted/);
+  assert.match(guide, /still the one the parent used/);
+});
+
+test('a closed parent does not inherit a replaced profile unless the spawn names it', async (t) => {
+  const h = await setup(t);
+  await h.put('work', h.folders.office);
+  const parent = await h.session({ profile: 'work' });
+  const stored = JSON.parse(readFileSync(join(h.home, 'sessions', parent.id, 'session.json'), 'utf8'));
+  assert.match(stored.profile_id, /^prf_[a-f0-9]{12}$/);
+  assert.equal((await h.call('sessions.get', { id: parent.id })).profile_id, undefined);
+  await h.call('sessions.close', { id: parent.id });
+  const kept = await h.call('sessions.spawn', { id: parent.id, prompt: echoEnv });
+  assert.equal(kept.profile, 'work');
+  assert.equal(await h.wait(kept.id), h.folders.office);
+  await h.call('sessions.close', { id: kept.id });
+  await h.call('profiles.delete', { name: 'work' });
+  await h.put('work', h.folders.personal);
+  const before = (await h.call('sessions.list')).sessions.length;
+  await assert.rejects(h.call('sessions.spawn', { id: parent.id, prompt: echoEnv }),
+    (err) => refusal(err, 422, 'profile_replaced', 'profile') && /name the profile/i.test(err.fix));
+  assert.equal((await h.call('sessions.list')).sessions.length, before);
+  const chosen = await h.call('sessions.spawn', { id: parent.id, profile: 'work', prompt: echoEnv });
+  assert.equal(chosen.profile, 'work');
+  assert.equal(await h.wait(chosen.id), h.folders.personal);
 });
 
 function folderIdentity(folder) {
