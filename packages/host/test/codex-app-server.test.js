@@ -910,3 +910,15 @@ test('Codex records a requested allow separately when the terminal has exited', 
   assert.match(resolution.note, /terminal.*changed/);
   assert.deepEqual(decisions(h.trace()), [{ decision: 'decline' }]);
 });
+
+test('the iPhone mode help says what the browser says about each mode', () => {
+  const swift = readFileSync(new URL('../../../apps/ios/Cortex/Views/Screens.swift', import.meta.url), 'utf8');
+  const web = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+  for (const mode of ['ask', 'edits', 'full']) {
+    const phone = new RegExp(`\\("${mode}", "[^"]+", "([^"]*)"\\)`).exec(swift)?.[1];
+    const browser = new RegExp(`\\['${mode}', '[^']+', '([^']*)'\\]`).exec(web)?.[1];
+    assert.ok(phone && browser, `${mode} help is present on both clients`);
+    assert.equal(phone, browser, `${mode} help`);
+  }
+  assert.match(new RegExp('\\("ask", "[^"]+", "([^"]*)"\\)').exec(swift)[1], /one-time approval and rechecks their paths on Allow/);
+});
