@@ -291,9 +291,9 @@ function sourceProblems(evidence, section, row, location) {
 }
 
 // What is wrong with a scorecard Check cell: every quoted test name outside code must exist, and a test named
-// before "in `<test file>`" must be in that file; every repository path inside code must exist inside this
-// repository; and the cell must name at least one test, path or claim this script can find.
-function checkCellProblems(root, cell, names, claims) {
+// before "in `<test file>`" must be in that file, and every repository path inside code must exist inside this
+// repository. When requireReference is set, the cell must also name at least one test, path or claim.
+function checkCellProblems(root, cell, names, claims, requireReference = true) {
   const problems = [];
   const prose = citationProse(cell);
   if (prose === null) return ['must use prose and balanced single-backtick code spans without Markdown links'];
@@ -340,7 +340,7 @@ function checkCellProblems(root, cell, names, claims) {
     if (!repositoryPath(root, path)) problems.push(`names a path that does not exist in this repository: ${path}`);
   }
   for (const id of refs) if (!claims.has(id)) problems.push(`names a claim that does not exist: ${id}`);
-  if (!tests.length && !paths.length && !refs.length) problems.push('names no test, repository path or claim');
+  if (requireReference && !tests.length && !paths.length && !refs.length) problems.push('names no test, repository path or claim');
   return problems;
 }
 
@@ -415,9 +415,14 @@ export async function checkClaims(directory = repo) {
     for (const { section, cells: [id, , , evidence, check], line } of rows) {
       const location = `${scorecardFile}:${line}: row ${id}`;
       errors.push(...sourceProblems(evidence, section, id, location));
-      if (section !== 'Ahead today' && section !== 'Level') continue;
-      if (!check) { errors.push(`${location} is in ${section} without a check`); continue; }
-      for (const problem of checkCellProblems(root, check, names, claims)) {
+      // Every section's cited tests, paths and claims are checked. Only Ahead today and Level must name one,
+      // which is what "How to change a row" says. A gap with no repository file stays prose.
+      const scored = section === 'Ahead today' || section === 'Level';
+      if (!check) {
+        if (scored) errors.push(`${location} is in ${section} without a check`);
+        continue;
+      }
+      for (const problem of checkCellProblems(root, check, names, claims, scored)) {
         errors.push(`${location}'s check ${problem}`);
       }
     }

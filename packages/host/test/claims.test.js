@@ -535,6 +535,15 @@ test('the claims check does not index a test call inside a string that contains 
   }
 });
 
+test('the claims check refuses a missing Check file outside Ahead today and Level', (t) => {
+  for (const id of [14, 30]) {
+    const result = changedCopy(t, 'docs/SUPERIORITY.md', (md) => md.replace(row(id),
+      (line) => cell(line, 4, '`MISSING-NOT-A-FILE.md`')));
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, new RegExp("row " + id + "'s check names a path that does not exist in this repository: MISSING-NOT-A-FILE.md"));
+  }
+});
+
 test('the claims check indexes a test name that contains U+2028 or U+2029', (t) => {
   const file = 'packages/host/test/line-separator-name.test.js';
   for (const separator of ['\u2028', '\u2029']) {
