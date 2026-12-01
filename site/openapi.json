@@ -958,7 +958,7 @@
   "/v1/sessions/{id}/git/push": {
    "post": {
     "operationId": "git.push",
-    "summary": "Push one fixed local ref to one unrewritten URL of a configured Git remote without repository hooks or transport commands.",
+    "summary": "Push one fixed local ref to one unrewritten URL of a configured Git remote without repository hooks, a repository Git proxy, or repository HTTP proxy and extra-header settings.",
     "parameters": [
      {
       "name": "id",

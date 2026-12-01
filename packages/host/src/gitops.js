@@ -2,7 +2,7 @@
 import { execFile } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { committedChanges } from './changes.js';
 import { bindWorkspace, directoryIdentity, overlaps, signature, statIfPresent } from './checkpoint-workspace.js';
@@ -28,7 +28,7 @@ function commandEnv(overrides = {}) {
     ...(process.env.XDG_CONFIG_HOME ? { XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME } : {}),
     GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', GCM_INTERACTIVE: 'never',
     GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', SSH_ASKPASS_REQUIRE: 'never',
-    GIT_NO_REPLACE_OBJECTS: '1', GIT_ATTR_NOSYSTEM: '1',
+    GIT_NO_REPLACE_OBJECTS: '1', GIT_ATTR_NOSYSTEM: '1', GIT_PROXY_COMMAND: '',
     GH_NO_UPDATE_NOTIFIER: '1', GH_NO_EXTENSION_UPDATE_NOTIFIER: '1', ...overrides,
   };
 }
@@ -71,6 +71,111 @@ function changed() {
     'Choose the session folder again and inspect the repository before retrying.');
 }
 
+async function configState(path) {
+  const link = await statIfPresent(path);
+  if (!link) return null;
+  if (!link.isSymbolicLink()) return signature(link);
+  let target = null;
+  try { target = await stat(path, { bigint: true }); } catch { target = null; }
+  return `${signature(link)}>${target ? signature(target) : 'missing'}`;
+}
+
+function originFile(root, raw) {
+  return isAbsolute(raw) ? raw : resolve(root, raw);
+}
+
+async function originPaths(cwd, repo, children) {
+  let output;
+  try {
+    output = (await run(cwd, 'git', [...gitSettings, 'config', '--show-origin', '--includes', '-z', '--list'],
+      LOCAL_TIMEOUT, { GIT_ALLOW_PROTOCOL: '' }, undefined, children)).stdout;
+  } catch (error) {
+    if (error.code === 1) return [];
+    throw error;
+  }
+  const paths = [];
+  for (const [index, part] of output.split('\0').entries()) {
+    if (index % 2) continue;
+    if (!part.startsWith('file:')) continue;
+    const raw = part.slice('file:'.length);
+    if (!raw || raw.includes('\0')) throw changed();
+    const path = originFile(repo.repo, raw);
+    if (!paths.includes(path)) paths.push(path);
+  }
+  return paths;
+}
+
+function suppressedConfigKey(key) {
+  const name = key.toLowerCase();
+  if (name === 'core.worktree' || name === 'core.bare' || name === 'extensions.worktreeconfig' || name === 'core.gitproxy' || name === 'core.sshcommand') return true;
+  if (/^remote\..+\.(receivepack|uploadpack)$/.test(name)) return true;
+  if (name === 'credential.helper' || /^credential\..+\.helper$/.test(name)) return true;
+  if (name === 'include.path' || /^includeif\..+\.path$/.test(name)) return true;
+  if (name === 'http.proxy' || /^http\..+\.proxy$/.test(name)) return true;
+  if (name === 'http.extraheader' || /^http\..+\.extraheader$/.test(name)) return true;
+  return /^url\..+\.(?:pushinsteadof|insteadof)$/.test(name);
+}
+
+async function localEntries(ctx) {
+  let output;
+  try { output = await git(ctx, ['config', '--local', '--includes', '-z', '--list']); }
+  catch (error) {
+    if (error.code === 1) return [];
+    throw error;
+  }
+  const entries = [];
+  for (const part of output.split('\0')) {
+    if (!part) continue;
+    const split = part.indexOf('\n');
+    if (split <= 0) throw changed();
+    const key = part.slice(0, split);
+    if (key.startsWith('-') || /[\s=]/.test(key)) throw changed();
+    entries.push({ key, value: part.slice(split + 1) });
+  }
+  return entries;
+}
+
+async function writeSanitizedConfig(ctx, file) {
+  for (const { key, value } of await localEntries(ctx)) {
+    if (suppressedConfigKey(key)) continue;
+    await git(ctx, ['config', '--file', file, '--add', '--', key, value]);
+  }
+}
+
+// Remote Git reads this directory instead of the checkout config, so a repository include,
+// URL rewrite, HTTP proxy, extra header, credential helper, or gitProxy cannot redirect the push.
+async function isolateRemoteGit(ctx, home, ref, sha) {
+  const scratchRoot = join(home, 'git-actions');
+  await mkdir(scratchRoot, { recursive: true, mode: 0o700 });
+  const dir = await mkdtemp(join(scratchRoot, 'remote-'));
+  try {
+    await chmod(dir, 0o700);
+    const objects = join(dir, 'objects');
+    const info = join(objects, 'info');
+    await mkdir(info, { recursive: true, mode: 0o700 });
+    await chmod(objects, 0o700);
+    await chmod(info, 0o700);
+    const source = await realpath(join(ctx.common, 'objects'));
+    if (source.includes('\n')) throw changed();
+    await writeFile(join(info, 'alternates'), source + '\n', { mode: 0o600 });
+    await writeFile(join(dir, 'HEAD'), `ref: ${ref || 'refs/heads/main'}\n`, { mode: 0o600 });
+    if (ref && sha) {
+      const refFile = join(dir, ref);
+      await mkdir(dirname(refFile), { recursive: true, mode: 0o700 });
+      await writeFile(refFile, sha + '\n', { mode: 0o600 });
+    }
+    const config = join(dir, 'config');
+    await writeFile(config, '', { mode: 0o600 });
+    await writeSanitizedConfig(ctx, config);
+    await git(ctx, ['config', '--file', config, 'core.bare', 'true']);
+    await chmod(config, 0o600);
+    return dir;
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 async function bindCheckout(session, children) {
   try {
     if (bindWorkspace(session) !== session.checkpoint_workspace) throw new Error('workspace identity');
@@ -84,16 +189,17 @@ async function bindCheckout(session, children) {
       join(homedir(), '.gitconfig'),
       join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'git', 'config'),
     ];
-    const configStates = await Promise.all(configPaths.map(async (path) => {
-      const state = await statIfPresent(path);
-      return state ? signature(state) : null;
-    }));
+    for (const path of await originPaths(session.cwd, repo, children)) {
+      if (!configPaths.includes(path)) configPaths.push(path);
+    }
+    const configStates = await Promise.all(configPaths.map((path) => configState(path)));
     return {
       session, cwd: session.cwd, ...repo, index,
       workspaceId: session.checkpoint_workspace, indexParentId: directoryIdentity(dirname(index)),
       lock: `${repo.commonId}:${repo.sourceAdminId}`, configPaths, configStates, children,
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
     throw new ApiError(409, 'git_unavailable', 'The session folder is not an accessible Git checkout.',
       'Choose a session in a Git checkout.');
   }
@@ -107,8 +213,7 @@ async function guardCheckout(ctx) {
         directoryIdentity(ctx.sourceAdmin) !== ctx.sourceAdminId ||
         directoryIdentity(dirname(ctx.index)) !== ctx.indexParentId) throw new Error('identity');
     for (const [index, path] of ctx.configPaths.entries()) {
-      const state = await statIfPresent(path);
-      if ((state ? signature(state) : null) !== ctx.configStates[index]) throw new Error('config');
+      if (await configState(path) !== ctx.configStates[index]) throw new Error('config');
     }
   } catch { throw changed(); }
 }
@@ -121,7 +226,11 @@ async function git(ctx, args, { literal = true, timeout = LOCAL_TIMEOUT, env = {
 }
 
 async function optionalGit(ctx, args, options) {
-  try { return (await git(ctx, args, options)).trim(); } catch { return ''; }
+  try { return (await git(ctx, args, options)).trim(); }
+  catch (error) {
+    if (error instanceof ApiError) throw error;
+    return '';
+  }
 }
 
 async function filterConfig(ctx) {
@@ -359,14 +468,24 @@ async function remoteConfig(ctx, remote) {
   ];
 }
 
-async function publishedHead(ctx, destinationUrl, ref, remote) {
-  const config = await remoteConfig(ctx, remote);
-  const output = await git(ctx, ['ls-remote', '--heads', '--', destinationUrl, ref],
-    { timeout: REMOTE_TIMEOUT, config, env: { GIT_ALLOW_PROTOCOL: 'file:https:http:ssh:git' } });
-  return output.trim().split(/\s+/)[0] || null;
+const remoteEnv = (gitDir) => ({
+  GIT_ALLOW_PROTOCOL: 'file:https:http:ssh:git', GIT_PROXY_COMMAND: '', GIT_DIR: gitDir,
+});
+
+async function publishedHead(ctx, destinationUrl, ref, remote, home, gitDir) {
+  const query = async (dir) => {
+    const config = await remoteConfig(ctx, remote);
+    const output = await git(ctx, ['ls-remote', '--heads', '--', destinationUrl, ref],
+      { timeout: REMOTE_TIMEOUT, config, env: remoteEnv(dir) });
+    return output.trim().split(/\s+/)[0] || null;
+  };
+  if (gitDir) return query(gitDir);
+  const dir = await isolateRemoteGit(ctx, home, ref);
+  try { return await query(dir); }
+  finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-async function push(ctx, input) {
+async function push(ctx, input, home) {
   const repo = await checkout(ctx);
   const branch = input.branch ?? repo.branch;
   const ref = await branchRef(ctx, branch);
@@ -383,25 +502,41 @@ async function push(ctx, input) {
     if (error.code !== 1) throw rejected('Git could not read the remote configuration.', 'Check the remote configuration on the host.');
   }
   const url = await destination(ctx, remote);
+  let isolated;
   try {
-    const config = await remoteConfig(ctx, remote);
-    await git(ctx, ['push', '--no-verify', '--no-force', '--no-follow-tags', '--recurse-submodules=no',
-      '--receive-pack=git-receive-pack', '--', url, `${ref}:${ref}`],
-    { timeout: REMOTE_TIMEOUT, config: ['-c', `remote.${remote}.mirror=false`, ...config],
-      env: { GIT_ALLOW_PROTOCOL: 'file:https:http:ssh:git' } });
-  } catch (error) {
-    throw rejected(pushError(error.stderr), 'Check the remote and reconcile any divergent commits before pushing again.');
+    try { isolated = await isolateRemoteGit(ctx, home, ref, sha); }
+    catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw rejected('Git could not prepare the push.', 'Check the repository configuration on the host.');
+    }
+    try {
+      const config = await remoteConfig(ctx, remote);
+      await git(ctx, ['push', '--no-verify', '--no-force', '--no-follow-tags', '--recurse-submodules=no',
+        '--receive-pack=git-receive-pack', '--', url, `${ref}:${ref}`],
+      { timeout: REMOTE_TIMEOUT, config: ['-c', `remote.${remote}.mirror=false`, ...config],
+        env: remoteEnv(isolated) });
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw rejected(pushError(error.stderr), 'Check the remote and reconcile any divergent commits before pushing again.');
+    }
+    try {
+      if (await publishedHead(ctx, url, ref, remote, home, isolated) !== sha) {
+        throw rejected('The remote did not confirm the pushed commit.', 'Inspect the remote branch before retrying.');
+      }
+      const tracking = `refs/remotes/${remote}/${branch}`;
+      const previous = await optionalGit(ctx, ['rev-parse', '--verify', tracking]);
+      await git(ctx, ['update-ref', tracking, sha, previous]);
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw rejected('The push could not be confirmed.', 'Inspect the remote branch before retrying.');
+    }
+    return { sha, remote, branch };
+  } finally {
+    if (isolated) await rm(isolated, { recursive: true, force: true });
   }
-  if (await publishedHead(ctx, url, ref, remote) !== sha) {
-    throw rejected('The remote did not confirm the pushed commit.', 'Inspect the remote branch before retrying.');
-  }
-  const tracking = `refs/remotes/${remote}/${branch}`;
-  const previous = await optionalGit(ctx, ['rev-parse', '--verify', tracking]);
-  await git(ctx, ['update-ref', tracking, sha, previous]);
-  return { sha, remote, branch };
 }
 
-async function pull(ctx, { title, body, base, draft }) {
+async function pull(ctx, { title, body, base, draft }, home) {
   const repo = await checkout(ctx);
   const { branch, head: sha } = repo;
   const gh = await ghAuth(ctx);
@@ -419,7 +554,7 @@ async function pull(ctx, { title, body, base, draft }) {
     const remote = await remoteName(ctx, repo);
     const url = await destination(ctx, remote);
     const ref = await branchRef(ctx, branch);
-    if (await publishedHead(ctx, url, ref, remote) !== sha) {
+    if (await publishedHead(ctx, url, ref, remote, home) !== sha) {
       throw new ApiError(409, 'pr_unpublished', 'The current commit is not the published branch head.',
         'Push this branch, confirm the remote head, then open the pull request.');
     }

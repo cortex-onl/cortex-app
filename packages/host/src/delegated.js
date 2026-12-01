@@ -21,7 +21,8 @@ function json(reply) {
   try { return JSON.parse(reply.body); } catch { throw badReply(); }
 }
 
-async function* events(body, pointer) {
+async function* events(body, pointer, preface = []) {
+  for (const ev of preface) yield 'data: ' + JSON.stringify({ ...ev, ephemeral: true }) + '\n';
   const input = Readable.fromWeb(body);
   const lines = createInterface({ input, crlfDelay: Infinity });
   try {
@@ -99,6 +100,29 @@ export class DelegatedSessions {
     return session?._peer_id ? session : null;
   }
 
+  localOutcomes(id) {
+    return this.hub.store.readEvents(id, 0, 1000).filter((item) => item.type === 'git.outcome_unknown');
+  }
+
+  settleGitActions(pointer) {
+    const pending = this.peers.actions.filter((action) => action.session === pointer.id);
+    if (!pending.length) return;
+    const seen = new Set(this.localOutcomes(pointer.id).map((item) => item.data?.action));
+    for (const action of pending) {
+      if (!action.id || seen.has(action.id)) continue;
+      this.hub.store.append(pointer.id, {
+        session_id: pointer.id, seq: pointer.seq > 0 ? pointer.seq : 1, ts: now(), type: 'git.outcome_unknown',
+        data: {
+          operation: typeof action.operation === 'string' && action.operation ? action.operation : 'git action',
+          action: action.id,
+          message: 'The peer connection ended before the Git action’s outcome was known.',
+          fix: 'Inspect the branch, remote and pull requests before retrying.',
+        },
+      });
+    }
+    this.peers.resolveActions(pointer.id);
+  }
+
   async call(pointer, op, input, context, { stream = false } = {}) {
     if (context.fromPeer) throw forbidden();
     if (!pointer.remote_id) {
@@ -109,9 +133,11 @@ export class DelegatedSessions {
     const reply = await this.peers.call(peer, op, { ...input, id: pointer.remote_id },
       { ...context, delegatedSession: pointer.id }, { stream });
     if (reply.status !== 200) return reply;
+    if (op === 'git.status' || (op === 'sessions.events' && !input.after)) this.settleGitActions(pointer);
+    const outcomes = op === 'sessions.events' && !input.after ? this.localOutcomes(pointer.id) : [];
     if (stream) {
       if (!reply.contentType.startsWith('text/event-stream')) throw badReply();
-      return new PeerReply(reply.status, Readable.from(events(reply.body, pointer)), reply.contentType);
+      return new PeerReply(reply.status, Readable.from(events(reply.body, pointer, outcomes)), reply.contentType);
     }
     const answer = json(reply);
     if (op === 'sessions.get' || op === 'sessions.close') return this.save(pointer, answer);
@@ -120,10 +146,8 @@ export class DelegatedSessions {
       pending_permissions: answer.pending_permissions.map((p) => permission(pointer, p)),
     };
     if (op === 'sessions.events') {
-      if (!input.after) this.peers.resolveActions(pointer.id);
-      return { ...answer, events: answer.events.map((ev) => event(pointer, ev)) };
+      return { ...answer, events: [...answer.events.map((ev) => event(pointer, ev)), ...outcomes] };
     }
-    if (op === 'git.status') this.peers.resolveActions(pointer.id);
     if (op === 'sessions.spawn') {
       if (typeof answer?.id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(answer.id)) throw badReply();
       const child = { id: newId('ses'), peer: pointer.peer, remote_id: answer.id, _peer_id: pointer._peer_id };

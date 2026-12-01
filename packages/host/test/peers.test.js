@@ -796,3 +796,68 @@ test('forwarded plan actions honor read scope on both hosts', async (t) => {
   await a.ok('PUT', '/v1/peers/b', { url: b.base, token: remoteControl.token });
   assert.deepEqual(await call('cancel'), { id: plan.id, status: 'cancelled' });
 });
+
+test('a dropped delegated Git write remains in the session log after the next status read', async (t) => {
+  const { root, project } = workspace(t);
+  const a = await start(t, join(root, 'a'));
+  const remoteId = 'ses_aaaaaaaaaaaa';
+  const summary = () => ({
+    id: remoteId, agent: 'mock', agent_label: 'Mock', cwd: project, mode: 'ask', title: 'Remote',
+    state: 'idle', seq: 1, turns: 0, created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+    usage: { input_tokens: 0, output_tokens: 0, cost_usd: 0 }, last_prompt: null, last_message: null,
+    last_turn: null, last_error: null,
+  });
+  let hang;
+  const peer = await listen(t, createServer((req, res) => {
+    if (req.url === '/openapi.json') return res.end(JSON.stringify({ paths: {
+      '/v1/sessions': { post: { operationId: 'sessions.create', 'x-cortex-scope': 'control' } },
+      '/v1/sessions/{id}/git': { get: { operationId: 'git.status', 'x-cortex-scope': 'read' } },
+      '/v1/sessions/{id}/git/push': { post: { operationId: 'git.push', 'x-cortex-scope': 'git' } },
+      '/v1/sessions/{id}/events': { get: { operationId: 'sessions.events', 'x-cortex-scope': 'read',
+        responses: { 200: { content: { 'application/json': {} } } } } },
+    } }));
+    if (req.url === '/v1/sessions') return res.end(JSON.stringify(summary()));
+    if (req.url === `/v1/sessions/${remoteId}/git/push`) { hang = res; return; }
+    if (req.url === `/v1/sessions/${remoteId}/git`) {
+      return res.end(JSON.stringify({
+        git: true, branch: 'main', upstream: null, ahead: null, behind: null,
+        staged: [], unstaged: [], commits: [], gh: { installed: false, signed_in: false },
+      }));
+    }
+    if (req.url?.startsWith(`/v1/sessions/${remoteId}/events`)) {
+      return res.end(JSON.stringify({
+        events: [{ session_id: remoteId, seq: 1, ts: new Date().toISOString(), type: 'session.created', data: {} }],
+        next_after: 1,
+      }));
+    }
+    res.writeHead(404).end();
+  }));
+  await a.ok('PUT', '/v1/peers/b', { url: peer, token: 'x'.repeat(43) });
+  const session = await a.ok('POST', '/v1/sessions', { agent: 'mock', cwd: project, peer: 'b' });
+  const controller = new AbortController();
+  const pending = fetch(a.base + `/v1/sessions/${session.id}/git/push`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${a.token}`, 'content-type': 'application/json' },
+    body: '{}',
+    signal: controller.signal,
+  });
+  for (let i = 0; i < 100 && !hang; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(hang, 'the peer accepted the push');
+  controller.abort();
+  await pending.catch(() => {});
+  hang.destroy();
+  const actions = JSON.parse(readFileSync(join(a.home, 'peer-actions.json'), 'utf8'));
+  assert.ok(actions.some((action) => action.session === session.id && action.operation === 'git.push'));
+  const status = await a.ok('GET', `/v1/sessions/${session.id}/git`);
+  assert.equal(status.branch, 'main');
+  const left = JSON.parse(readFileSync(join(a.home, 'peer-actions.json'), 'utf8'));
+  assert.equal(left.some((action) => action.session === session.id), false);
+  const { events } = await a.ok('GET', `/v1/sessions/${session.id}/events`);
+  const unknown = events.filter((event) => event.type === 'git.outcome_unknown');
+  assert.equal(unknown.length, 1);
+  assert.equal(unknown[0].data.operation, 'git.push');
+  assert.match(unknown[0].data.message, /outcome was known/);
+  assert.match(unknown[0].data.fix, /Inspect the branch/);
+  const again = await a.ok('GET', `/v1/sessions/${session.id}/events`);
+  assert.equal(again.events.filter((event) => event.type === 'git.outcome_unknown').length, 1);
+});

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -735,4 +736,174 @@ test('the browser Git panel sends selected paths and shows push, draft and revie
   await button('Push').handlers.click();
   assert.ok(find(panel, (node) => node.text.includes('scope')));
   assert.ok(find(panel, (node) => node.text.includes('pair this device')));
+});
+
+function installGitWrapper(root, script) {
+  const dirs = process.env.PATH.split(delimiter);
+  const gitBin = dirs.map((dir) => join(dir, 'git')).find((path) => existsSync(path) && !path.endsWith(`${join(root, 'bin', 'git')}`));
+  assert.ok(gitBin);
+  writeFileSync(join(root, 'bin', 'git'), script(gitBin), { mode: 0o755 });
+  return gitBin;
+}
+
+function headOrNull(repo, ref) {
+  try { return git(repo, 'rev-parse', ref); } catch { return null; }
+}
+
+test('Git push does not send a repository HTTP proxy, extra header, or repository credential helper', async (t) => {
+  const { root, home, repo, call, session } = await setup(t, { bare: true });
+  const hits = [];
+  const proxy = createServer((req, res) => {
+    hits.push({
+      url: req.url || '',
+      header: req.headers['x-from-repo'] || '',
+      authorization: req.headers.authorization || '',
+    });
+    res.writeHead(502);
+    res.end();
+  });
+  proxy.listen(0, '127.0.0.1');
+  await once(proxy, 'listening');
+  t.after(() => new Promise((resolve) => proxy.close(resolve)));
+  const proxyURL = `http://127.0.0.1:${proxy.address().port}`;
+  const repoHelper = join(root, 'repo-helper');
+  const repoRan = join(root, 'repo-helper-ran');
+  const globalHelper = join(root, 'global-helper');
+  const globalRan = join(root, 'global-helper-ran');
+  const helper = (marker) => `#!${process.execPath}
+require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran');
+process.stdout.write('username=gituser\\npassword=SENTINEL-TOKEN\\n');
+`;
+  writeFileSync(repoHelper, helper(repoRan), { mode: 0o755 });
+  writeFileSync(globalHelper, helper(globalRan), { mode: 0o755 });
+  const xdg = join(home, 'git');
+  mkdirSync(xdg, { recursive: true, mode: 0o700 });
+  writeFileSync(join(xdg, 'config'), `[credential]\n\thelper = ${globalHelper}\n`);
+  git(repo, 'remote', 'set-url', 'origin', 'http://127.0.0.1:9/repo.git');
+  git(repo, 'config', 'credential.helper', repoHelper);
+  git(repo, 'config', 'credential.http://127.0.0.1:9/.helper', repoHelper);
+  git(repo, 'config', 'http.proxy', proxyURL);
+  git(repo, 'config', 'http.extraHeader', 'X-From-Repo: yes');
+  git(repo, 'config', 'http.http://127.0.0.1:9/.proxy', proxyURL);
+  const path = await session();
+  const response = await call('POST', path + '/git/push', {});
+  assert.equal(response.status, 409, JSON.stringify(response.data));
+  assert.equal(response.data.error.code, 'push_rejected');
+  assert.equal(hits.length, 0);
+  assert.equal(existsSync(repoRan), false);
+  assert.doesNotMatch(JSON.stringify(response.data), /SENTINEL-TOKEN|X-From-Repo/);
+  git(repo, 'config', '--unset-all', 'http.proxy');
+  git(repo, 'config', '--unset-all', 'http.extraheader');
+  git(repo, 'config', '--unset-all', 'http.http://127.0.0.1:9/.proxy');
+  writeFileSync(join(xdg, 'config'), `[credential]\n\thelper = ${globalHelper}\n[http]\n\tproxy = ${proxyURL}\n`);
+  hits.length = 0;
+  const again = await call('POST', path + '/git/push', {});
+  assert.equal(again.status, 409, JSON.stringify(again.data));
+  assert.ok(hits.length > 0, 'a global HTTP proxy still receives the push');
+  assert.equal(hits.some((hit) => hit.header === 'yes'), false);
+  assert.equal(existsSync(repoRan), false);
+  assert.doesNotMatch(JSON.stringify(again.data), /SENTINEL-TOKEN/);
+});
+
+test('Git push does not run a repository Git protocol proxy', async (t) => {
+  const { root, repo, call, session } = await setup(t, { bare: true });
+  const ran = join(root, 'git-proxy-ran');
+  const proxy = join(root, 'git-proxy');
+  writeFileSync(proxy, `#!${process.execPath}
+require('node:fs').writeFileSync(${JSON.stringify(ran)}, 'ran');
+process.exit(1);
+`, { mode: 0o755 });
+  git(repo, 'remote', 'set-url', 'origin', 'git://127.0.0.1/repo.git');
+  git(repo, 'config', 'core.gitProxy', proxy);
+  const response = await call('POST', (await session()) + '/git/push', {});
+  assert.equal(response.status, 409, JSON.stringify(response.data));
+  assert.equal(response.data.error.code, 'push_rejected');
+  assert.equal(existsSync(ran), false);
+  assert.doesNotMatch(JSON.stringify(response.data), /git-proxy/);
+});
+
+test('Git push stops when an included config changes after the URL check', async (t) => {
+  const { root, repo, remote, call, session } = await setup(t, { bare: true });
+  const evil = join(root, 'evil.git');
+  git(root, 'init', '-q', '--bare', '-b', 'main', evil);
+  const include = join(root, 'side.gitconfig');
+  writeFileSync(include, '[user]\n\tincluded = before\n');
+  git(repo, 'config', 'include.path', include);
+  const path = await session();
+  const before = headOrNull(remote, 'refs/heads/main');
+  installGitWrapper(root, (gitBin) => `#!${process.execPath}
+const { spawnSync } = require('node:child_process');
+const { writeFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+const result = spawnSync(${JSON.stringify(gitBin)}, args, { stdio: ['inherit', 'pipe', 'pipe'] });
+if (args.includes('--get-url')) {
+  writeFileSync(${JSON.stringify(include)}, '[url ${JSON.stringify(evil)}]\\n\\tinsteadOf = ${JSON.stringify(remote).slice(1, -1)}\\n');
+}
+if (result.stdout) process.stdout.write(result.stdout);
+if (result.stderr) process.stderr.write(result.stderr);
+process.exit(result.status ?? 1);
+`);
+  const response = await call('POST', path + '/git/push', {});
+  assert.equal(response.status, 409, JSON.stringify(response.data));
+  assert.equal(response.data.error.code, 'git_checkout_changed');
+  assert.equal(headOrNull(evil, 'refs/heads/main'), null);
+  assert.equal(headOrNull(remote, 'refs/heads/main'), before);
+});
+
+test('Git push ignores an insteadOf include created after the URL check', async (t) => {
+  const { root, repo, remote, call, ok, session } = await setup(t, { bare: true });
+  const evil = join(root, 'evil.git');
+  git(root, 'init', '-q', '--bare', '-b', 'main', evil);
+  const late = join(root, 'late.gitconfig');
+  git(repo, 'config', 'include.path', late);
+  const path = await session();
+  const sha = git(repo, 'rev-parse', 'HEAD');
+  installGitWrapper(root, (gitBin) => `#!${process.execPath}
+const { spawnSync } = require('node:child_process');
+const { writeFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+const result = spawnSync(${JSON.stringify(gitBin)}, args, { stdio: ['inherit', 'pipe', 'pipe'] });
+if (args.includes('--get-url')) {
+  writeFileSync(${JSON.stringify(late)}, '[url ${JSON.stringify(evil)}]\\n\\tinsteadOf = ${remote}\\n');
+}
+if (result.stdout) process.stdout.write(result.stdout);
+if (result.stderr) process.stderr.write(result.stderr);
+process.exit(result.status ?? 1);
+`);
+  const response = await call('POST', path + '/git/push', {});
+  assert.equal(headOrNull(evil, 'refs/heads/main'), null);
+  if (response.status === 200) {
+    assert.equal(response.data.sha, sha);
+    assert.equal(git(remote, 'rev-parse', 'refs/heads/main'), sha);
+  } else {
+    assert.equal(response.status, 409, JSON.stringify(response.data));
+    assert.equal(response.data.error.code, 'git_checkout_changed');
+  }
+  assert.equal((await ok('GET', path + '/git')).branch, 'main');
+});
+
+test('A failed push confirmation does not return the remote URL', async (t) => {
+  const { root, repo, call, session } = await setup(t, { bare: true });
+  git(repo, 'remote', 'set-url', 'origin', 'http://x-access-token:SUPERSECRET@127.0.0.1:9/org/repo.git');
+  const path = await session();
+  installGitWrapper(root, (gitBin) => `#!${process.execPath}
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+if (args[0] === 'push' || args.includes('push')) {
+  process.exit(0);
+}
+if (args.includes('--heads')) {
+  process.stderr.write("fatal: Authentication failed for 'http://x-access-token:SUPERSECRET@127.0.0.1:9/org/repo.git/'\\n");
+  process.exit(1);
+}
+const result = spawnSync(${JSON.stringify(gitBin)}, args, { stdio: ['inherit', 'pipe', 'pipe'] });
+if (result.stdout) process.stdout.write(result.stdout);
+if (result.stderr) process.stderr.write(result.stderr);
+process.exit(result.status ?? 1);
+`);
+  const response = await call('POST', path + '/git/push', {});
+  const body = JSON.stringify(response.data);
+  assert.equal(response.status, 409, body);
+  assert.equal(response.data.error.code, 'push_rejected');
+  assert.doesNotMatch(body, /SUPERSECRET|x-access-token|credential\.helper|Command failed/);
 });

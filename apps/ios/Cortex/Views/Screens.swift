@@ -907,6 +907,7 @@ private struct GitActions: View {
     @State private var url: URL?
     @State private var problem: ApiFailure?
     @State private var status: GitStatus?
+    @State private var uncertain: String?
 
     private enum Action: String { case commit = "commits", push, pull = "pulls" }
     private struct GitStatus: Decodable {
@@ -968,6 +969,7 @@ private struct GitActions: View {
                     .buttonStyle(HouseButton())
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            if let uncertain { Text(uncertain).font(.footnote).foregroundStyle(Theme.Palette.danger) }
             if working { ProgressView() }
             if let response { Text(response).font(.callout) }
             if let url { Link(url.absoluteString, destination: url).font(.callout) }
@@ -980,8 +982,30 @@ private struct GitActions: View {
         .task { await loadStatus() }
     }
 
+    private struct EventPage: Decodable {
+        struct Item: Decodable {
+            let type: String
+            let message: String?
+            let fix: String?
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                type = try container.decode(String.self, forKey: .type)
+                let data = try? container.decode([String: String].self, forKey: .data)
+                message = data?["message"]
+                fix = data?["fix"]
+            }
+            enum CodingKeys: String, CodingKey { case type, data }
+        }
+        let events: [Item]
+    }
+
     private func loadStatus() async {
         status = await model.attempt { try await $0.send("GET", "/v1/sessions/\(id)/git") }
+        guard let client = model.client else { return }
+        guard let page = try? await client.send("GET", "/v1/sessions/\(id)/events", as: EventPage.self) else { return }
+        if let latest = page.events.last(where: { $0.type == "git.outcome_unknown" }) {
+            uncertain = [latest.message, latest.fix].compactMap { $0 }.joined(separator: " ")
+        }
     }
 
     private func run(_ action: Action, _ body: [String: Any]) {

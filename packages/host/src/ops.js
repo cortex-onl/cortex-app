@@ -84,7 +84,7 @@ export const OPS = [
   { name: 'git.commit', method: 'POST', scope: 'git', path: '/v1/sessions/{id}/git/commits', summary: 'Commit named files in the session folder with staged versions taking precedence, without running repository hooks or filters.',
     input: { id: ID('session'), message: { type: 'string', required: true, strict: true, schema: { minLength: 1, maxLength: 5000 }, description: 'Commit message, 1 to 5000 characters.' },
       paths: { type: 'array', required: true, strict: true, items: { type: 'string' }, schema: { minItems: 1 }, description: 'At least one individual file path in the session folder. Repeat --paths for multiple files with the CLI.' } } },
-  { name: 'git.push', method: 'POST', scope: 'git', path: '/v1/sessions/{id}/git/push', summary: 'Push one fixed local ref to one unrewritten URL of a configured Git remote without repository hooks or transport commands.',
+  { name: 'git.push', method: 'POST', scope: 'git', path: '/v1/sessions/{id}/git/push', summary: 'Push one fixed local ref to one unrewritten URL of a configured Git remote without repository hooks, a repository Git proxy, or repository HTTP proxy and extra-header settings.',
     input: { id: ID('session'), remote: { type: 'string', strict: true, description: 'Configured remote name. Defaults to the upstream remote or origin.' },
       branch: { type: 'string', strict: true, description: 'Local branch name. Defaults to the current branch.' } } },
   { name: 'git.pr', method: 'POST', scope: 'git', path: '/v1/sessions/{id}/git/pulls', summary: 'Use the signed-in GitHub CLI to open a pull request after the configured remote confirms the local commit as the published branch head.',

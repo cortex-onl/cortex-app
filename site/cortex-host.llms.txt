@@ -144,7 +144,7 @@ Required scope: `git`.
 
 ### git.push
 
-`POST /v1/sessions/{id}/git/push` Push one fixed local ref to one unrewritten URL of a configured Git remote without repository hooks or transport commands.
+`POST /v1/sessions/{id}/git/push` Push one fixed local ref to one unrewritten URL of a configured Git remote without repository hooks, a repository Git proxy, or repository HTTP proxy and extra-header settings.
 Required scope: `git`.
 - `id` (string, required, in the path): The session id.
 - `remote` (string, optional): Configured remote name. Defaults to the upstream remote or origin.

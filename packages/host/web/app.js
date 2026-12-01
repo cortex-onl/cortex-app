@@ -325,6 +325,7 @@ class Timeline {
         break;
       case 'turn.completed': this.endLive(); this.turnActions(d.turn); this.onBusy(false, true, ev.seq); break;
       case 'turn.failed': this.endLive(); this.add(h('div', { class: 'card fail' }, h('h3', null, d.message), h('p', null, d.fix))); this.turnActions(d.turn); this.onBusy(false, true, ev.seq); break;
+      case 'git.outcome_unknown': this.add(h('div', { class: 'note warn', role: 'status' }, [d.message, d.fix].filter(Boolean).join(' '))); break;
       case 'session.closed': this.add(h('div', { class: 'note' }, 'This session is closed. Its log stays on the host.')); this.onBusy(false, true, ev.seq); break;
     }
   }
@@ -429,6 +430,11 @@ function gitPanel(path, initial, refreshChanges, showBranchReview) {
       listFiles(names.map((path) => ({ path, state: status.staged.includes(path)
         ? status.unstaged.includes(path) ? 'staged version; worktree also changed' : 'staged'
         : 'worktree' })));
+      try {
+        const { events } = await api('GET', path.replace(/\/git$/, '/events'));
+        const unknown = [...events].reverse().find((event) => event.type === 'git.outcome_unknown');
+        if (unknown?.data?.message) context.textContent = [unknown.data.message, unknown.data.fix, context.textContent].filter(Boolean).join(' · ');
+      } catch { /* The branch line stays available when the log cannot be read. */ }
     } catch (error) {
       context.textContent = [error.message, error.fix].filter(Boolean).join(' ');
     }

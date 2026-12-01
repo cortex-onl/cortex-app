@@ -419,6 +419,9 @@ final class TimelineModel {
             live = nil; busy = false
             items.append(.init(id: key, entry: .failure(message: data["message"]?.string ?? "The turn failed.", fix: data["fix"]?.string ?? "")))
             addTurnActions(data["turn"]?.int, key: "\(key)-actions")
+        case "git.outcome_unknown":
+            let warning = [data["message"]?.string, data["fix"]?.string].compactMap { $0 }.joined(separator: " ")
+            items.append(.init(id: key, entry: .warning(warning.isEmpty ? "The Git action outcome is unknown." : warning)))
         case "session.closed":
             busy = false
             items.append(.init(id: key, entry: .note("This session is closed. Its log stays on the host.")))
