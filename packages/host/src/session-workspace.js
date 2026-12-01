@@ -18,5 +18,5 @@ export function requireWorkspace(cwd, expected) {
 }
 
 export function requireSessionWorkspace(session) {
-  if (session.parent) requireWorkspace(session.cwd, session.checkpoint_workspace);
+  if (session.parent || session.checkpoint_workspace) requireWorkspace(session.cwd, session.checkpoint_workspace);
 }

@@ -681,6 +681,44 @@ test('Codex supervised edits cannot overwrite an outside sentinel through a hard
   assert.match(stopped.events.find((e) => e.type === 'permission.skipped').data.note, /may have written through that link/);
 });
 
+test('Codex refuses a replaced session folder between turns and after a transport restart', async (t) => {
+  const h = await setup(t);
+  const s = await h.session('edits', 'just reply');
+  await h.wait(s.id, 'turn_completed');
+  const sessionFile = join(h.home, 'sessions', s.id, 'session.json');
+  const identity = JSON.parse(readFileSync(sessionFile, 'utf8')).checkpoint_workspace;
+  assert.match(identity, /^\d+:\d+$/);
+  writeFileSync(join(h.project, 'marker.txt'), 'original\n');
+  renameSync(h.project, h.project + '-original');
+  mkdirSync(h.project, { mode: 0o700 });
+  const replacement = join(h.project, 'marker.txt');
+  writeFileSync(replacement, 'replacement\n');
+  const starts = () => h.trace().filter((row) => row.method === 'turn/start').length;
+  const before = starts();
+  assert.equal(before, 1);
+  const posted = await h.call('POST', `/v1/sessions/${s.id}/turns`, { text: 'native edit' });
+  const end = await h.wait(s.id, 'turn_failed', posted.after);
+  assert.equal(end.session.last_error.code, 'workspace_changed');
+  assert.equal(readFileSync(replacement, 'utf8'), 'replacement\n');
+  assert.equal(existsSync(join(h.project, 'edited.txt')), false);
+  for (const type of ['permission.auto', 'tool.completed', 'message.completed', 'checkpoint.created']) {
+    assert.equal(end.events.some((event) => event.type === type), false, type);
+  }
+  assert.equal(JSON.parse(readFileSync(sessionFile, 'utf8')).checkpoint_workspace, identity);
+  assert.equal(starts(), before);
+
+  await h.stop();
+  await h.start();
+  const again = await h.call('POST', `/v1/sessions/${s.id}/turns`, { text: 'native edit' });
+  const restarted = await h.wait(s.id, 'turn_failed', again.after);
+  assert.equal(restarted.session.last_error.code, 'workspace_changed');
+  assert.equal(readFileSync(replacement, 'utf8'), 'replacement\n');
+  assert.equal(existsSync(join(h.project, 'edited.txt')), false);
+  assert.equal(starts(), before);
+  assert.equal(h.trace().some((row) => row.method === 'thread/resume'), false);
+  assert.equal(JSON.parse(readFileSync(sessionFile, 'utf8')).checkpoint_workspace, identity);
+});
+
 test('Codex emits one failed completion when a patch update is blocked after the tool started', async (t) => {
   const h = await setup(t);
   const outside = join(h.root, 'outside-link');
@@ -824,7 +862,9 @@ test('Codex public mode and decision descriptions reach the host guide, OpenAPI 
   assert.doesNotMatch(mode, /MCP servers turned off/);
   assert.match(mode, /no approval for an MCP tool call/);
   assert.match(mode, /Full keeps Codex's web search and MCP server defaults/);
-  assert.match(mode, /device and inode captured at thread start/);
+  assert.match(mode, /device and inode saved when the session was created/);
+  assert.match(mode, /before the Codex transport starts, before each turn, and when recording an edit/);
+  assert.match(mode, /does not replace that saved identity/);
   assert.match(mode, /hard link or symbolic link/);
   assert.match(mode, /file change reported by Codex in either transport/);
   assert.match(mode, /any path component inside the session folder/);
@@ -1099,4 +1139,8 @@ test('the iPhone mode help says what the browser says about each mode', () => {
   assert.match(ask, /stops the turn when it sees a web search or MCP tool item/);
   assert.match(ask, /file change reported by Codex in either transport/);
   assert.match(ask, /any path component inside the session folder/);
+  const edits = new RegExp('\\("edits", "[^"]+", "([^"]*)"\\)').exec(swift)[1];
+  assert.match(edits, /device and inode saved when the session was created/);
+  assert.doesNotMatch(edits, /from thread start/);
+  assert.doesNotMatch(edits, /captured at thread start/);
 });

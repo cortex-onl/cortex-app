@@ -2,7 +2,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { start, retryableStop } from './proc.js';
 import { commandChoices, commandPermission, filePermission, isWorkspaceChange, linkedFileTarget, terminalRecipient, validChanges, workspaceSnapshot } from './codex-approval.js';
-import { directoryIdentity } from '../checkpoint-workspace.js';
 import { requireSessionWorkspace } from '../session-workspace.js';
 import { APPROVAL_INPUT_LIMIT, clip, onLines, VERSION } from '../util.js';
 
@@ -111,8 +110,8 @@ export class CodexAppServerRun {
     const { approvalPolicy, sandbox, sandboxPolicy, config } = this.mode;
     const params = { cwd: s.cwd, model: s.model || undefined, approvalPolicy, approvalsReviewer: 'user', sandbox, config };
     requireSessionWorkspace(s);
-    try { this.workspaceIdentity = directoryIdentity(s.cwd); }
-    catch { throw agentError('The session folder is not a directory.'); }
+    if (!s.checkpoint_workspace) throw agentError('The session folder has no recorded identity.');
+    this.workspaceIdentity = s.checkpoint_workspace;
     const opened = s.native.thread_id
       ? await this.#request('thread/resume', { ...params, threadId: s.native.thread_id, excludeTurns: true })
       : await this.#request('thread/start', params);
@@ -352,6 +351,18 @@ export class CodexAppServerRun {
     if (!item) return;
     // Apply the same stop as item/started before any start or result is logged.
     if (this.#stopSupervisedItem(turn, item)) return;
+    if (item.type === 'fileChange') {
+      try { requireSessionWorkspace(this.session); }
+      catch (err) {
+        if (item.id && turn.startedTools.has(item.id)) {
+          this.io.emit('tool.completed', { id: item.id, status: 'failed', output: err.message });
+        }
+        this.#skipped(item.id, 'edit', 'Codex file change', err.message);
+        turn.auditError = err;
+        this.#disconnect(err);
+        return;
+      }
+    }
     this.#toolStarted(turn, item);
     const { id, type } = item;
     if (type === 'agentMessage' && item.text) this.io.emit('message.completed', { text: item.text });

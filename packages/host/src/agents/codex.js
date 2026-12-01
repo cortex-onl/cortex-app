@@ -38,8 +38,8 @@ class CodexRun {
         code: 'agent_error',
         fix: 'Run `codex` in a terminal on this machine to check that it starts and is signed in, then send the message again.',
       });
-      const stopSeen = (item, message, kind, title) => {
-        if (stoppedNetwork || s.mode === 'full') return false;
+      const stopSeen = (item, message, kind, title, error = null) => {
+        if (stoppedNetwork || (!error && s.mode === 'full')) return false;
         stoppedNetwork = true;
         failure = message;
         this.io.emit('permission.skipped', { id: item.id, kind, title, note: failure });
@@ -49,7 +49,7 @@ class CodexRun {
           if (settled) return;
           settled = true;
           if (this.proc === proc) this.proc = null;
-          reject(policyError());
+          reject(error || policyError());
         }, (stopErr) => {
           this.io.emit('permission.skipped', {
             id: 'codex-cleanup', kind: 'other', title: 'Codex process cleanup',
@@ -82,6 +82,11 @@ class CodexRun {
             else if (item.type === 'command_execution') this.io.emit('tool.completed', { id: item.id, status: item.exit_code === 0 ? 'completed' : 'failed', output: clip(item.aggregated_output), exit_code: item.exit_code });
             else if (item.type === 'file_change') {
               if (stopLinked(item)) break;
+              try { requireSessionWorkspace(s); }
+              catch (err) {
+                stopSeen(item, err.message, 'edit', 'Codex file change', err);
+                break;
+              }
               const title = `edit: ${(item.changes || []).map((c) => `${c.kind} ${c.path}`).join(', ').slice(0, 200)}`;
               this.io.emit('tool.started', { id: item.id, name: 'apply_patch', kind: 'edit', title, input: { changes: item.changes } });
               this.io.emit('tool.completed', { id: item.id, status: item.status === 'failed' ? 'failed' : 'completed', output: '' });
@@ -122,7 +127,7 @@ const approvals = 'Cortex requests the mode’s Codex sandbox without approval p
 const execTransport = { transport: 'codex exec --json', approvals };
 const appTransport = {
   transport: 'codex app-server (stdio)',
-  approvals: 'Cortex relays Codex approval requests it can show in full. Ask starts read-only. In ask and edits, Cortex asks Codex to turn web search off and to start no MCP servers on app-server thread start, on thread resume, and on the exec JSON fallback. This app-server protocol has no approval for an MCP tool call. Cortex stops the turn when it sees a web search or MCP tool item in ask or edits and records a warning. Full keeps Codex\'s web search and MCP server defaults. In ask, Codex asks once for each in-folder patch with a complete preview. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Edits allows sandboxed workspace writes. Cortex declines explicit patch requests in edits. In edits, a completed file change is recorded only when the session folder still has the device and inode captured at thread start, an added or updated path exists, and a deleted path is absent only as the final name under real directories. If a file change reported by Codex in either transport names a hard link or symbolic link in any path component inside the session folder, Cortex stops the turn and records a warning, because Codex may have written through that link before Cortex saw the change. Codex can run trusted commands without asking in either mode. Full runs unrestricted without approval prompts.',
+  approvals: 'Cortex relays Codex approval requests it can show in full. Ask starts read-only. In ask and edits, Cortex asks Codex to turn web search off and to start no MCP servers on app-server thread start, on thread resume, and on the exec JSON fallback. This app-server protocol has no approval for an MCP tool call. Cortex stops the turn when it sees a web search or MCP tool item in ask or edits and records a warning. Full keeps Codex\'s web search and MCP server defaults. In ask, Codex asks once for each in-folder patch with a complete preview. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Edits allows sandboxed workspace writes. Cortex declines explicit patch requests in edits. In edits, a completed file change is recorded only when the session folder still has the device and inode saved when the session was created, an added or updated path exists, and a deleted path is absent only as the final name under real directories. Cortex checks the device and inode saved when the session was created before the Codex transport starts, before each turn, and when recording an edit, and does not replace that saved identity. If a file change reported by Codex in either transport names a hard link or symbolic link in any path component inside the session folder, Cortex stops the turn and records a warning, because Codex may have written through that link before Cortex saw the change. Codex can run trusted commands without asking in either mode. Full runs unrestricted without approval prompts.',
 };
 const probes = new WeakMap();
 const defaultConfig = {};
