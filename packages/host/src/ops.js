@@ -332,13 +332,13 @@ export function bindOps({ hub, adapters, config, push, devices, peers, delegated
     'devices.list': () => devices.list(),
     'devices.revoke': ({ id }) => devices.revoke(id),
     'memory.status': () => memory.status(),
-    'memory.propose': ({ id }, { fromPeer, recheck } = {}) => {
+    'memory.propose': ({ id }, { fromPeer, recheck, signal } = {}) => {
       if (delegated?.pointer(id)) {
         if (fromPeer) throw forbidden();
         throw new ApiError(409, 'memory_transcript_unavailable', 'The session transcript belongs to a different host.',
           'Switch to the host running the session to propose memory.');
       }
-      return memory.propose(id, recheck);
+      return memory.propose(id, recheck, signal);
     },
     'peers.add': (input) => peers.add(input),
     'peers.list': () => peers.list(),

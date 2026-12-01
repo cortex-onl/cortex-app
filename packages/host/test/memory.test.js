@@ -95,12 +95,12 @@ async function setup(t, { installed = true, outsideHome = false, env: extraEnv =
   }
   await start();
 
-  async function call(method, path, body, token = host.token) {
+  async function call(method, path, body, token = host.token, timeout = 5000) {
     const response = await fetch(base + path, {
       method, headers: {
         ...(token ? { authorization: `Bearer ${token}` } : {}),
         ...(body ? { 'content-type': 'application/json' } : {}),
-      }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(5000),
+      }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(timeout),
     });
     const data = response.headers.get('content-type').includes('application/json') ? await response.json() : await response.text();
     return { status: response.status, data };
@@ -594,10 +594,9 @@ test('memory does not disclose capture output to a device revoked in flight', as
   assert.doesNotMatch(JSON.stringify(response.data), /candidate|2 proposals queued/);
 });
 
-test('memory does not disclose a peer capture to a revoked forwarding device', async (t) => {
-  const host = await setup(t);
+async function memoryPeer(t, host) {
   const remoteHome = join(host.userHome, 'peer');
-  mkdirSync(remoteHome);
+  mkdirSync(remoteHome, { mode: 0o700 });
   writeFileSync(join(remoteHome, 'config.json'), readFileSync(join(host.home, 'config.json')));
   const peer = createHost({ home: remoteHome });
   // Stop the peer before setup's cleanup removes the folder that holds its home: hooks run in the order
@@ -614,18 +613,72 @@ test('memory does not disclose a peer capture to a revoked forwarding device', a
   const port = peer.server.address().port;
   assert.ok(port > 7700);
   const url = `http://127.0.0.1:${port}`;
-  async function post(path, body, token) {
+  async function post(path, body, token = peer.token, status = 200) {
     const response = await fetch(url + path, {
       method: 'POST', headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) },
       body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
     });
-    assert.equal(response.status, 200);
+    assert.equal(response.status, status);
     return response.json();
   }
   const { code } = await post('/v1/devices/pairings', { scopes: ['read', 'control'] }, peer.token);
-  const claimed = await post('/v1/pair', { code });
+  const claimed = await post('/v1/pair', { code }, null);
   await host.ok('PUT', '/v1/peers/other', { url, token: claimed.token });
   const { id } = await post('/v1/sessions', { agent: 'mock', cwd: host.dir }, peer.token);
+  return { id, post, stopPeer, remoteHome };
+}
+
+test('forwarded memory capture can finish after three seconds', async (t) => {
+  const host = await setup(t);
+  const { id, stopPeer } = await memoryPeer(t, host);
+  const hold = join(host.home, 'hold-capture');
+  writeFileSync(hold, '');
+  try {
+    const pending = host.call('POST', '/v1/peers/other/call', { op: 'memory.propose', input: { id } },
+      host.token, 15000);
+    await waitForFile(host.calls);
+    await delay(3200);
+    rmSync(hold);
+    assert.deepEqual(await pending, { status: 200, data: reply });
+    assert.equal(records(host.calls).length, 1);
+  } finally {
+    rmSync(hold, { force: true });
+    await stopPeer();
+  }
+});
+
+test('an interrupted peer capture reports uncertainty and stops before it can be retried', async (t) => {
+  const host = await setup(t);
+  const { id, post, stopPeer, remoteHome } = await memoryPeer(t, host);
+  const hold = join(host.home, 'hold-capture');
+  writeFileSync(hold, '');
+  try {
+    const pending = host.call('POST', '/v1/peers/other/call', { op: 'memory.propose', input: { id } });
+    await waitForFile(host.calls);
+    await host.ok('DELETE', '/v1/peers/other');
+    const response = await pending;
+    assert.equal(response.status, 409);
+    assert.equal(response.data.error.code, 'peer_outcome_unknown');
+    let retried;
+    const deadline = Date.now() + 5000;
+    do {
+      retried = await post(`/v1/sessions/${id}/memory`, {}, undefined, 409);
+      if (retried.error.code !== 'memory_capture_in_progress') break;
+      await delay(25);
+    } while (Date.now() < deadline);
+    assert.equal(retried.error.code, 'memory_capture_uncertain');
+    assert.ok(existsSync(join(remoteHome, 'memory-out', '.capture-pending')));
+    assert.equal(existsSync(host.captured), false);
+    assert.equal(records(host.calls).length, 1);
+  } finally {
+    rmSync(hold, { force: true });
+    await stopPeer();
+  }
+});
+
+test('memory does not disclose a peer capture to a revoked forwarding device', async (t) => {
+  const host = await setup(t);
+  const { id, stopPeer } = await memoryPeer(t, host);
   const token = await host.paired(['read', 'control']);
   const { devices: [device] } = await host.ok('GET', '/v1/devices');
   const hold = join(host.home, 'hold-capture');

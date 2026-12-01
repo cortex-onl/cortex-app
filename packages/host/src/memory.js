@@ -65,8 +65,7 @@ export class Memory {
     hub.once('shutdown', () => this.#stop.abort());
   }
 
-  #run(file, args, { home, path, timeout, maxBytes }) {
-    const { signal } = this.#stop;
+  #run(file, args, { home, path, timeout, maxBytes, signal = this.#stop.signal }) {
     signal.throwIfAborted();
     return new Promise((resolve) => {
       // The local CLI needs the account home and the tool search path. Never pass
@@ -135,7 +134,8 @@ export class Memory {
     }
   }
 
-  async propose(id, recheck) {
+  async propose(id, recheck, requestSignal) {
+    const signal = requestSignal ? AbortSignal.any([this.#stop.signal, requestSignal]) : this.#stop.signal;
     const session = this.hub.must(id);
     this.#requireFinishedTurn(session);
     if (this.#capture) {
@@ -149,7 +149,7 @@ export class Memory {
         'Install the CLI from the Cortex OS source checkout at https://github.com/cortex-onl/cortex-os and put cortex-os on the host’s PATH.');
     }
 
-    if (this.#stop.signal.aborted) throw captureFailed();
+    if (signal.aborted) throw captureFailed();
     this.#capture = true;
     let dir, staged, reserved = false, settled = true;
     try {
@@ -158,16 +158,16 @@ export class Memory {
         const location = memoryDirectory(this.hub.store, session.id, homedir());
         ({ dir, home } = location);
         checkIntent(dir);
-        staged = await stageTranscript(dir, location.hostHome, session.id, this.#stop.signal);
+        staged = await stageTranscript(dir, location.hostHome, session.id, signal);
         recheck?.();
         this.#requireFinishedTurn(session);
-        this.#stop.signal.throwIfAborted();
+        signal.throwIfAborted();
         reserve(dir);
         reserved = true;
         file = staged.publish();
       } catch (err) {
         if (err instanceof ApiError) throw err;
-        if (this.#stop.signal.aborted) throw captureFailed();
+        if (signal.aborted) throw captureFailed();
         throw new ApiError(409, 'memory_transcript_unavailable', 'The host could not save the memory transcript inside the account home folder.',
           'Use a writable host home inside the account home folder with private directories and a regular session log.');
       }
@@ -176,7 +176,7 @@ export class Memory {
       // learning how it exited. A killed or timed-out command leaves it in place.
       settled = false;
       const result = await this.#run(cli, ['capture', '--transcript', file, '--format', 'jsonl'],
-        { home, path, timeout: 60_000, maxBytes: 1_000_000 });
+        { home, path, timeout: 60_000, maxBytes: 1_000_000, signal });
       settled = result.settled;
       if (!result.success) throw captureFailed();
       const candidates = result.stdout.split(/\r?\n/).filter((line) => line.trim());

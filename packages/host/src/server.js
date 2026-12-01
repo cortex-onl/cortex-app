@@ -286,7 +286,8 @@ function buildHost({ home, port, listen, allowHosts }, release) {
       const memoryReply = op.name === 'memory.propose' || (op.name === 'peers.call' && input.op === 'memory.propose');
       if (memoryReply) context.recheck = () => requireToken(identity);
       const pointer = input.id && /^(sessions|git)\./.test(op.name) ? delegated.pointer(input.id) : null;
-      if (pointer || op.name.startsWith('peers.') || input.peer || (op.name === 'permissions.decide' && input.id.includes(':'))) {
+      if (pointer || op.name.startsWith('peers.') || input.peer || (op.name === 'memory.propose' && fromPeer) ||
+          (op.name === 'permissions.decide' && input.id.includes(':'))) {
         const abort = new AbortController();
         if (identity.id) {
           if (!inFlight.has(identity.id)) inFlight.set(identity.id, new Set());
@@ -299,7 +300,8 @@ function buildHost({ home, port, listen, allowHosts }, release) {
           res.once('finish', untrack);
           res.once('close', untrack);
         }
-        res.once('close', () => abort.abort());
+        if (res.destroyed) abort.abort();
+        else res.once('close', () => abort.abort());
         context.signal = abort.signal;
         context.recheck = () => requireToken(identity);
       }

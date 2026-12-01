@@ -32,9 +32,7 @@ A saved plan can start a step after its prerequisites end their first turns with
 
 sessions.spawn starts a child session at the parent mode or a stricter one, up to three spawn links from the root.
 
-On request, memory.propose can queue Cortex OS proposals from a finished local session.
-
-Nothing is stored as memory until the person reviews it in Cortex OS.
+On request, memory.propose can queue proposals for review from a local session with no turn in progress.
 
 The browser and iPhone can keep more than one host and switch among them.
 

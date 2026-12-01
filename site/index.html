@@ -147,7 +147,7 @@ curl -s "http://127.0.0.1:7717/v1/sessions/$ID/wait?timeout_s=120" \
     <li data-claim="C210">Named profiles pass configuration folder paths to Claude Code and both Codex transports.</li>
     <li data-claim="C230">A saved plan can start a step after its prerequisites end their first turns with <code>end_turn</code> or <code>stop_sequence</code>. The browser draws the graph.</li>
     <li data-claim="C233"><code>sessions.spawn</code> starts a child session at the parent mode or a stricter one, up to three spawn links from the root.</li>
-    <li data-claim="C220">On request, <code>memory.propose</code> can queue Cortex OS proposals from a finished local session. <span data-claim="C221">Nothing is stored as memory until the person reviews it in Cortex OS.</span></li>
+    <li data-claim="C220">On request, <code>memory.propose</code> can queue proposals for review from a local session with no turn in progress.</li>
     <li data-claim="C184">The browser and iPhone can keep more than one host and switch among them.</li>
     <li data-claim="C189">A host can delegate a session to a configured peer. Host-wide approval inboxes stay on the host that owns the session.</li>
     <li data-claim="C240">After a race, the browser can select bounded worktree changes and the host can build them on a separate branch. Applying that branch waits for approval.</li>

@@ -80,7 +80,7 @@ API refusals are JSON with `code`, `message` and `fix`. <!-- claim:C23 --> POST 
 - Named profiles pass configuration folder paths to Claude Code and both Codex transports. <!-- claim:C210 -->
 - A saved plan can start a step after its prerequisites end their first turns with `end_turn` or `stop_sequence`. <!-- claim:C230 --> The browser draws the graph. <!-- claim:C230 -->
 - `sessions.spawn` starts a child session at the parent mode or a stricter one, up to three spawn links from the root. <!-- claim:C233 -->
-- On request, `memory.propose` can queue Cortex OS proposals from a finished local session. <!-- claim:C220 --> Nothing is stored as memory until the person reviews it in Cortex OS. <!-- claim:C221 -->
+- On request, `memory.propose` can queue proposals for review from a local session with no turn in progress. <!-- claim:C220 -->
 - The browser and iPhone can keep more than one host and switch among them. <!-- claim:C184 -->
 - A host can delegate a session to a configured peer. <!-- claim:C189 --> Host-wide approval inboxes stay on the host that owns the session. <!-- claim:C189 -->
 - After a race, the browser can select bounded worktree changes and the host can build them on a separate branch. <!-- claim:C240 --> Applying that branch waits for approval. <!-- claim:C240 -->

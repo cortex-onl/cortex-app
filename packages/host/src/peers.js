@@ -333,7 +333,7 @@ export class Peers {
     const signals = [this.connections.get(peer.name).signal];
     if (signal) signals.push(signal);
     const discoverySignal = AbortSignal.any([...signals, AbortSignal.timeout(3000)]);
-    let spec, result, timer, action = null;
+    let spec, result, timer, action = null, dispatched = false;
     try {
       spec = await fetch(peer.url + '/openapi.json', { redirect: 'manual', signal: discoverySignal });
       this.record(peer, spec.status);
@@ -357,7 +357,8 @@ export class Peers {
       recheck?.();
 
       const write = ['git.commit', 'git.push', 'git.pr'].includes(name);
-      const time = name === 'sessions.wait' ? 3000 + 1000 * Math.max(1, Math.min(Number(input.timeout_s ?? 60) || 60, 600))
+      // Capture has a 60-second budget after the transcript export.
+      const time = name === 'memory.propose' ? 90_000 : name === 'sessions.wait' ? 3000 + 1000 * Math.max(1, Math.min(Number(input.timeout_s ?? 60) || 60, 600))
         : name === 'git.commit' ? 90_000
           : name === 'git.push' ? 100_000
             : name === 'git.pr' ? 130_000 : 3000;
@@ -373,6 +374,8 @@ export class Peers {
         this.saveActions();
       }
       const planReceiptOnly = (name === 'plans.run' || name === 'plans.cancel') && !identity.scopes.includes('read');
+      requestSignal.throwIfAborted();
+      dispatched = true;
       result = await fetch(url, {
         method: route.method.toUpperCase(), body, redirect: 'manual', signal: requestSignal,
         headers: {
@@ -409,6 +412,10 @@ export class Peers {
       }
       if (error instanceof ApiError) throw error;
       recheck?.();
+      if (dispatched && name === 'memory.propose') {
+        throw new ApiError(409, 'peer_outcome_unknown', 'The peer connection ended before the memory capture’s outcome was known.',
+          'Check the peer’s memory review queue before retrying.');
+      }
       throw unreachable();
     } finally {
       if (timer) clearTimeout(timer);
