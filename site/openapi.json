@@ -133,7 +133,7 @@
   "/v1/profiles/{name}": {
    "put": {
     "operationId": "profiles.set",
-    "summary": "Save configuration folder overrides in a named profile. HOME changes everything the agent reads from its home directory. The agent can still use inherited settings for login and endpoints.",
+    "summary": "Save configuration folder overrides in a named profile. A name or folder value is refused when it contains AKIA, ghp_, github_pat_ or -----BEGIN, when sk- starts a token, when a base64 run of 32 or more characters contains + or =, or when a token of 32 or more characters is not a hyphenated lowercase name. Slashes count inside a base64 run. HOME changes everything the agent reads from its home directory. The agent can still use inherited settings for login and endpoints.",
     "parameters": [
      {
       "name": "name",

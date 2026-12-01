@@ -128,6 +128,64 @@ test('credential-shaped keys and values each fail with 422 and never write a pro
   assert.equal(readFileSync(h.profileFile, 'utf8'), before);
 });
 
+test('credential shapes inside a profile name or folder are refused and ordinary paths still save', async (t) => {
+  const h = await setup(t);
+  const embedded = 'xAKIAIOSFODNN7EXAMPLE';
+  const samples = [
+    embedded,
+    'b64/oy/xOND4ejGNErip2qQDOoZA3rfktWEZP/vrie59rn0=',
+    'AAAAAAAAAAAAAAAAAAAA/BBBBBBBBBBBBBBBBBBBB=',
+    '-----BEGIN CERTIFICATE-----',
+  ];
+  const failures = [];
+  async function rejected(run, field, label) {
+    const before = existsSync(h.profileFile) ? readFileSync(h.profileFile, 'utf8') : '';
+    try {
+      await run();
+      failures.push(`${label} saved`);
+    } catch (err) {
+      try { refusal(err, 422, 'credential_in_profile', field); }
+      catch { failures.push(`${label} ${err.status} ${err.code} ${err.field}`); }
+    }
+    const after = existsSync(h.profileFile) ? readFileSync(h.profileFile, 'utf8') : '';
+    if (after !== before) failures.push(`${label} stored`);
+  }
+  await rejected(() => h.put(embedded, h.folders.office), 'name', embedded);
+  await rejected(() => h.put('AKIAIOSFODNN7EXAMPLE', h.folders.office), 'name', 'bare-name');
+  for (const sample of samples) {
+    const folder = join(h.root, 'cfg-plain', sample);
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    await rejected(() => h.put('office', folder), 'CLAUDE_CONFIG_DIR', sample);
+  }
+  assert.deepEqual(failures, []);
+  assert.equal(existsSync(h.profileFile), false);
+
+  for (const label of ['task-settings', 'flask-config', 'claude-code-work-account-profile']) {
+    const folder = join(h.root, label);
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    assert.equal((await h.put('ask-work', folder)).env.CLAUDE_CONFIG_DIR, folder);
+  }
+  const mac = join(h.root, 'private/var/folders/8k/2h3j4k5l6m7n8o9p0q1r2s3t4u/T/office');
+  mkdirSync(mac, { recursive: true, mode: 0o700 });
+  assert.equal((await h.put('mac-temp', mac)).env.CLAUDE_CONFIG_DIR, mac);
+
+  const outerHome = process.env.HOME;
+  process.env.HOME = join(h.root, 'Users/example');
+  t.after(() => {
+    if (outerHome === undefined) delete process.env.HOME;
+    else process.env.HOME = outerHome;
+  });
+  mkdirSync(process.env.HOME, { recursive: true, mode: 0o700 });
+  const claude = join(process.env.HOME, 'claude-work-config');
+  const codex = join(process.env.HOME, 'codex-work-config');
+  mkdirSync(claude, { mode: 0o700 });
+  mkdirSync(codex, { mode: 0o700 });
+  assert.equal((await h.call('profiles.set', { name: 'claude-work', agent: 'claude', env: { CLAUDE_CONFIG_DIR: '~/claude-work-config' } })).env.CLAUDE_CONFIG_DIR, claude);
+  assert.equal((await h.call('profiles.set', { name: 'codex-work', agent: 'codex', env: { CODEX_HOME: '~/codex-work-config' } })).env.CODEX_HOME, codex);
+  const listed = JSON.stringify(await h.call('profiles.list'));
+  for (const sample of [embedded, ...samples]) assert.equal(listed.includes(sample), false);
+});
+
 test('profiles are private and a profile used by an open session survives restart and cannot be deleted', async (t) => {
   const h = await setup(t);
   const entry = await h.put('office', h.folders.office);
@@ -386,7 +444,7 @@ test('the browser manages profiles and can select two accounts for the same race
   (await page.find(labeled('CLAUDE_CONFIG_DIR', 'input'))).children[1].value = h.folders.office;
   await (await page.find((node) => node.tag === 'form')).handlers.submit(submit);
   await page.find((node) => node.tag === '#text' && node.text === h.folders.office);
-  await page.find((node) => node.text.includes('Profiles store configuration folder paths and reject known credential shapes.'));
+  await page.find((node) => node.text.includes('A name or folder value is refused when it contains AKIA, ghp_, github_pat_ or -----BEGIN, when sk- starts a token, when a base64 run of 32 or more characters contains + or =, or when a token of 32 or more characters is not a hyphenated lowercase name.'));
   await h.put('personal', h.folders.personal);
   await h.put('other-agent', h.folders.personal, 'codex');
 

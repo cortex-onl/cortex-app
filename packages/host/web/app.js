@@ -889,7 +889,7 @@ function renderProfiles() {
           h('ul', null, Object.entries(env).map(([key, value]) => h('li', null, h('code', null, key), ' · ', value))),
           can_manage && remove);
       });
-      const title = h('p', { class: 'note' }, 'Profiles store configuration folder paths and reject known credential shapes. HOME changes everything the agent reads from its home directory. The agent can still use inherited settings to choose a login or endpoint.');
+      const title = h('p', { class: 'note' }, 'Profiles store configuration folder paths. A name or folder value is refused when it contains AKIA, ghp_, github_pat_ or -----BEGIN, when sk- starts a token, when a base64 run of 32 or more characters contains + or =, or when a token of 32 or more characters is not a hyphenated lowercase name. Slashes count inside a base64 run. HOME changes everything the agent reads from its home directory. The agent can still use inherited settings to choose a login or endpoint.');
       content.replaceChildren(title, h('p', { class: 'note' }, 'Allowed keys · ' + allowed_keys.join(', ')),
         ...(cards.length ? cards : [h('p', { class: 'note' }, 'No profiles yet.')]));
       if (can_manage) content.append(addProfileForm(allowed_keys, allowed_keys_by_agent, load));

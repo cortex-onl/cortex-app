@@ -15,8 +15,15 @@ const agentKeys = new Map([
   ['gemini', ['GEMINI_CLI_HOME', ...sharedKeys]],
 ]);
 const credentialKey = /KEY|TOKEN|SECRET|PASSWORD|AUTH|CREDENTIAL/i;
-// A slash counts as Base64 only inside a run that also has a mixed-case or '+' segment.
-// `/private/var/folders/.../T/...` stays a directory path. `Zm9v/q5oQ/...` does not.
+// AKIA, ghp_, github_pat_ and -----BEGIN match anywhere, including inside a longer word or path segment.
+// sk- keeps a token boundary so a hyphenated label such as flask-config still saves.
+const credentialLiteral = (value) =>
+  /(?:^|[^a-z0-9_])sk-/i.test(value) || /AKIA|ghp_|github_pat_|-----BEGIN/i.test(value);
+// `/`, `+` and `=` count inside one base64 run. A run of 32 or more that contains `+` or `=` is a
+// credential. Ordinary folder paths have neither, including a macOS temporary directory.
+function paddedBase64(value) {
+  return (String(value).match(/[A-Za-z0-9+/=]{32,}/g) || []).some((run) => run.includes('+') || run.includes('='));
+}
 function encodedPath(value) {
   const text = String(value);
   if (/[A-Za-z0-9+]{32,}/.test(text)) return true;
@@ -28,7 +35,8 @@ function encodedPath(value) {
 }
 const credentialValue = (value) =>
   publishSecretShapes.some(([pattern]) => pattern.test(value))
-  || /(?:^|[^a-z0-9_])(?:sk-[a-z0-9_-]*|AKIA|ghp_|github_pat_|-----BEGIN)(?=\/|$)/i.test(value)
+  || credentialLiteral(value)
+  || paddedBase64(value)
   || encodedPath(value)
   // Hyphenated lowercase words are ordinary labels. Also check Base64url runs.
   || (value.match(/[a-z0-9_-]{32,}/gi) || []).some((run) => !/^[a-z]+(?:-[a-z]+)+$/.test(run));
