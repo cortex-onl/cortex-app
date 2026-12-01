@@ -681,6 +681,23 @@ test('Codex supervised edits cannot overwrite an outside sentinel through a hard
   assert.match(stopped.events.find((e) => e.type === 'permission.skipped').data.note, /may have written through that link/);
 });
 
+test('Codex emits one failed completion when a patch update is blocked after the tool started', async (t) => {
+  const h = await setup(t);
+  const outside = join(h.root, 'outside-link');
+  writeFileSync(outside, 'kept\n');
+  symlinkSync(outside, join(h.project, 'linked-sym.txt'));
+  const s = await h.session('ask', 'fixture linked update');
+  const end = await h.wait(s.id, 'turn_failed');
+  const started = end.events.filter((e) => e.type === 'tool.started');
+  const completed = end.events.filter((e) => e.type === 'tool.completed');
+  assert.equal(started.length, 1);
+  assert.equal(started[0].data.id, 'patch');
+  assert.equal(completed.length, 1);
+  assert.deepEqual(completed[0].data, { id: 'patch', status: 'failed', output: end.session.last_error.message });
+  assert.match(end.session.last_error.message, /hard link or symbolic link/);
+  assert.equal(readFileSync(outside, 'utf8'), 'kept\n');
+});
+
 test('Codex stops a file change when a parent inside the session folder is a symbolic link', async (t) => {
   const h = await setup(t);
   const real = join(h.project, 'real');

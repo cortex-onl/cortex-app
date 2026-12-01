@@ -174,6 +174,9 @@ export class CodexAppServerRun {
     const message = network
       ? 'Codex started a web search or MCP tool call in ask or edits. Cortex stops the turn.'
       : 'Codex started a file change on a hard link or symbolic link. Codex may have written through that link before Cortex saw the change.';
+    if (item.id && turn.startedTools.has(item.id)) {
+      this.io.emit('tool.completed', { id: item.id, status: 'failed', output: message });
+    }
     this.#skipped(item.id, network ? 'other' : 'edit', network ? 'Codex network tool' : 'Codex file change', message);
     turn.auditError = agentError(message);
     this.#disconnect(turn.auditError);

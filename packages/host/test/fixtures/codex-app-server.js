@@ -259,6 +259,16 @@ function serve() {
         else if (input.text === 'edit then command') patch({ then: command });
         else if (input.text === 'native edit then command') patch({ native: true, then: command });
         else if (input.text === 'native edit') patch({ native: true });
+        else if (input.text === 'fixture linked update') {
+          const item = {
+            id: 'patch', type: 'fileChange', status: 'inProgress',
+            changes: [{ path: 'edited.txt', kind: { type: 'add' }, diff: 'fixture edit\n' }],
+          };
+          itemEvent('item/started', item);
+          notify('item/fileChange/patchUpdated', { turnId, itemId: item.id, changes: [
+            { path: 'linked-sym.txt', kind: { type: 'add' }, diff: 'fixture edit\n' },
+          ] });
+        }
         else if (input.text === 'fixture completed link') {
           itemEvent('item/completed', { id: 'patch', type: 'fileChange', status: 'completed', changes: [
             { path: 'via/file.txt', kind: { type: 'add' }, diff: 'x\n' },
