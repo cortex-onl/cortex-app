@@ -212,6 +212,64 @@ test('a quoted core.worktree with an inline comment reviews the edited file', as
   assertOneEdit(await changes(work));
 });
 
+function repoWithCommit(dir, file, body) {
+  mkdirSync(dir, { mode: 0o700 });
+  git(dir, ['init', '-q', '-b', 'main']);
+  writeFileSync(join(dir, file), body);
+  git(dir, ['add', file]);
+  git(dir, ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base']);
+}
+
+test('a linked worktree whose commondir points at another repository is refused', async (t) => {
+  const root = rootDir(t);
+  const main = join(root, 'main');
+  const other = join(root, 'other');
+  repoWithCommit(main, 'keep.txt', 'keep\n');
+  repoWithCommit(other, 'secret.txt', 'UNIQUE-SECRET-FROM-OTHER-REPO\n');
+  const wt = join(root, 'wt');
+  git(main, ['worktree', 'add', '-q', wt, '-b', 'paired']);
+  const gitDir = readFileSync(join(wt, '.git'), 'utf8').replace(/^gitdir:\s*/, '').trim();
+  writeFileSync(join(gitDir, 'commondir'), `${realpathSync(join(other, '.git'))}\n`);
+  const result = await changes(realpathSync(wt));
+  assert.equal(result.git, false, result.summary);
+  assert.match(result.summary, /commondir/);
+  assert.doesNotMatch(result.summary, /not a git repository/);
+  assert.equal(result.patch, '');
+  assert.equal(JSON.stringify(result).includes('UNIQUE-SECRET-FROM-OTHER-REPO'), false);
+});
+
+test('an alternates file that names another repository is refused', async (t) => {
+  const root = rootDir(t);
+  const repo = join(root, 'repo');
+  const other = join(root, 'other');
+  repoWithCommit(repo, 'note.txt', 'before\n');
+  repoWithCommit(other, 'secret.txt', 'UNIQUE-SECRET-FROM-OTHER-REPO\n');
+  const info = join(repo, '.git', 'objects', 'info');
+  mkdirSync(info, { recursive: true, mode: 0o700 });
+  writeFileSync(join(info, 'alternates'), `${realpathSync(join(other, '.git', 'objects'))}\n`);
+  writeFileSync(join(repo, 'note.txt'), 'before\nedited\n');
+  const result = await changes(realpathSync(repo));
+  assert.equal(result.git, false, result.summary);
+  assert.match(result.summary, /objects\/info\/alternates/);
+  assert.doesNotMatch(result.summary, /not a git repository/);
+  assert.equal(result.patch, '');
+  assert.equal(JSON.stringify(result).includes('UNIQUE-SECRET-FROM-OTHER-REPO'), false);
+});
+
+test('a registered linked worktree reviews its edited file', async (t) => {
+  const root = rootDir(t);
+  const main = join(root, 'main');
+  repoWithCommit(main, 'keep.txt', 'keep\n');
+  const wt = join(root, 'wt');
+  git(main, ['worktree', 'add', '-q', wt, '-b', 'paired']);
+  writeFileSync(join(wt, 'keep.txt'), 'keep\nedited\n');
+  const result = await changes(realpathSync(wt));
+  assert.equal(result.git, true, result.summary);
+  assert.equal(result.truncated, false, result.summary);
+  assert.deepEqual(result.files.map((file) => [file.path, file.change]), [['keep.txt', 'modified']]);
+  assert.match(result.patch, /\n\+edited\n/);
+});
+
 test('a fifo Git entry is refused by name', async (t) => {
   const root = rootDir(t);
   const repo = join(root, 'repo');

@@ -2,7 +2,7 @@
 // source repository. The comparison uses source objects and index entries, with our own config.
 import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, link, lstat, mkdir, mkdtemp, open, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { gitEnv, gitSettings, rawAttributes } from './git-runtime.js';
@@ -44,7 +44,23 @@ async function readBounded(path, max) {
 
 const refused = (summary) => ({ refusal: summary });
 
+const LINKED = 'This linked worktree\'s commondir does not match the main repository that lists it under worktrees/. Cortex will not review it. Run git worktree repair in the main repository, or review a folder in the registered checkout.';
+const ALTERNATES = 'This repository\'s objects/info/alternates names an object directory outside the repository. Cortex will not review it. Remove that alternates entry so the repository keeps its objects in its own Git directory.';
+const OBJECT_LINK = 'This repository\'s object store links to a path outside the repository. Cortex will not review it. Remove the link so every object stays inside the Git directory.';
 const FIFO_GIT = 'This folder\'s .git entry is a fifo, which Cortex does not review. Use a normal Git directory, a separate Git directory, or a registered linked worktree.';
+
+class ReviewRefusal extends Error {
+  constructor(summary) {
+    super(summary);
+    this.summary = summary;
+  }
+}
+
+function inside(child, parent) {
+  return child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
+}
+
+const reviewRefusal = (summary) => ({ git: false, branch: null, summary, files: [], patch: '', truncated: false });
 const ODD_GIT = 'This folder\'s .git entry is not a Git directory or a gitfile, which Cortex does not review. Use a normal Git directory, a separate Git directory, or a registered linked worktree.';
 const BROKEN_WORKTREE = 'This separate Git directory sets core.worktree to a path Cortex cannot resolve. Cortex will not review it. Point core.worktree at this work tree, or unset it, and review the folder again.';
 
@@ -63,18 +79,37 @@ async function objectsInside(common) {
   try {
     const commonReal = await realpath(common);
     const objects = join(commonReal, 'objects');
-    if (!(await lstat(objects)).isDirectory()) return null;
+    const stat = await lstat(objects);
+    if (stat.isSymbolicLink()) return refused(OBJECT_LINK);
+    if (!stat.isDirectory()) return null;
     const objectsReal = await realpath(objects);
-    return objectsReal.startsWith(commonReal + sep) ? objectsReal : null;
+    if (!inside(objectsReal, commonReal)) return refused(OBJECT_LINK);
+    return { objects: objectsReal, common: commonReal };
   } catch {
     return null;
   }
 }
 
-async function objectsOf(gitDir) {
+async function objectsOf(gitDir, dot) {
   const text = await readBounded(join(gitDir, 'commondir'), 16_384);
   const relative = text?.split('\n', 1)[0]?.replace(/\r$/, '').trim();
-  const common = relative ? await realpath(resolve(gitDir, relative)) : await realpath(gitDir);
+  if (!relative) return objectsInside(gitDir);
+  let common;
+  try { common = await realpath(resolve(gitDir, relative)); }
+  catch { return refused(LINKED); }
+  const entry = join(common, 'worktrees', basename(gitDir));
+  let stat;
+  try { stat = await lstat(entry); }
+  catch { return refused(LINKED); }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) return refused(LINKED);
+  try {
+    if (await realpath(entry) !== gitDir) return refused(LINKED);
+  } catch { return refused(LINKED); }
+  const back = (await readBounded(join(entry, 'gitdir'), 16_384))?.split('\n', 1)[0]?.replace(/\r$/, '').trim();
+  if (!back) return refused(LINKED);
+  try {
+    if (await realpath(resolve(entry, back)) !== await realpath(dot)) return refused(LINKED);
+  } catch { return refused(LINKED); }
   return objectsInside(common);
 }
 
@@ -102,16 +137,16 @@ async function ownedObjects(dir, dot, stat) {
   const back = (await readBounded(join(gitDir, 'gitdir'), 16_384))?.split('\n', 1)[0]?.replace(/\r$/, '').trim();
   if (back) {
     try {
-      if (await realpath(resolve(gitDir, back)) === await realpath(dot)) return objectsOf(gitDir);
+      if (await realpath(resolve(gitDir, back)) === await realpath(dot)) return objectsOf(gitDir, dot);
     } catch { /* The back-pointer is not usable, so try the other bindings. */ }
   }
   const worktree = await configuredWorktree(gitDir);
   if (worktree.error) return null;
-  if (worktree.path === root) return objectsOf(gitDir);
+  if (worktree.path === root) return objectsOf(gitDir, dot);
   if (worktree.missing) return refused(BROKEN_WORKTREE);
   if (worktree.path) return null;
   if (basename(gitDir) === '.git' && dirname(gitDir) !== root) return null;
-  return objectsOf(gitDir);
+  return objectsOf(gitDir, dot);
 }
 
 async function findWorktreeObjects(cwd) {
@@ -167,6 +202,111 @@ async function readCombinedIndex(git) {
   return null;
 }
 
+function parseAlternateLines(text) {
+  const lines = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\r$/, '').trim();
+    if (!line) continue;
+    if (line.length >= 2 && line.startsWith('"') && line.endsWith('"')) {
+      lines.push(line.slice(1, -1).replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\"/g, '"').replace(/\\\\/g, '\\'));
+    } else lines.push(line);
+  }
+  return lines;
+}
+
+async function collectObjectDirs(objectsReal, commonReal) {
+  const dirs = [];
+  const seen = new Set();
+  async function add(dir) {
+    let real;
+    try { real = await realpath(dir); }
+    catch { return refused(ALTERNATES); }
+    if (seen.has(real)) return null;
+    seen.add(real);
+    if (!inside(real, commonReal)) return refused(ALTERNATES);
+    const altPath = join(real, 'info', 'alternates');
+    let stat;
+    try { stat = await lstat(altPath); }
+    catch (error) {
+      if (error.code !== 'ENOENT') return refused(ALTERNATES);
+      dirs.push(real);
+      return null;
+    }
+    if (!stat.isFile()) return refused(ALTERNATES);
+    const text = await readBounded(altPath, 1_048_576);
+    if (text === null) return refused(ALTERNATES);
+    dirs.push(real);
+    for (const line of parseAlternateLines(text)) {
+      const nested = await add(isAbsolute(line) ? line : resolve(real, line));
+      if (nested?.refusal) return nested;
+    }
+    return null;
+  }
+  const failed = await add(objectsReal);
+  if (failed?.refusal) return failed;
+  return { dirs };
+}
+
+async function placeFile(src, dest) {
+  try { await link(src, dest); }
+  catch (error) {
+    if (error.code === 'EEXIST') return;
+    if (!['EXDEV', 'EPERM', 'ENOTSUP', 'EACCES', 'ENOSYS'].includes(error.code)) throw error;
+    await copyFile(src, dest, constants.COPYFILE_FICLONE);
+  }
+}
+
+async function copyEntry(src, dest, bound) {
+  const stat = await lstat(src);
+  if (stat.isSymbolicLink()) {
+    const real = await realpath(src);
+    if (!inside(real, bound)) throw new ReviewRefusal(OBJECT_LINK);
+    const target = await lstat(real);
+    if (target.isDirectory()) return copyObjectTree(real, dest, bound, false);
+    return placeFile(real, dest);
+  }
+  if (stat.isDirectory()) {
+    await mkdir(dest, { recursive: true, mode: 0o700 });
+    for (const name of await readdir(src)) await copyEntry(join(src, name), join(dest, name), bound);
+    return;
+  }
+  if (!stat.isFile()) throw new ReviewRefusal(OBJECT_LINK);
+  await placeFile(src, dest);
+}
+
+async function copyInfo(src, dest, bound) {
+  let stat;
+  try { stat = await lstat(src); }
+  catch (error) { if (error.code === 'ENOENT') return; throw error; }
+  if (stat.isSymbolicLink()) {
+    const real = await realpath(src);
+    if (!inside(real, bound)) throw new ReviewRefusal(OBJECT_LINK);
+    return copyInfo(real, dest, bound);
+  }
+  if (!stat.isDirectory()) return;
+  await mkdir(dest, { recursive: true, mode: 0o700 });
+  for (const name of await readdir(src)) {
+    if (name === 'alternates' || name === 'http-alternates') continue;
+    await copyEntry(join(src, name), join(dest, name), bound);
+  }
+}
+
+async function copyObjectTree(src, dest, bound, isRoot) {
+  await mkdir(dest, { recursive: true, mode: 0o700 });
+  for (const name of await readdir(src)) {
+    if (isRoot && name === 'info') {
+      await copyInfo(join(src, name), join(dest, name), bound);
+      continue;
+    }
+    await copyEntry(join(src, name), join(dest, name), bound);
+  }
+}
+
+async function snapshotObjects(dirs, dest, bound) {
+  await mkdir(dest, { recursive: true, mode: 0o700 });
+  for (const dir of dirs) await copyObjectTree(dir, dest, bound, true);
+}
+
 function skipPaths(records) {
   const paths = [];
   const seen = new Set();
@@ -185,8 +325,10 @@ export async function reviewGit(cwd, compare) {
   try { owned = await findWorktreeObjects(cwd); }
   catch { return null; }
   if (!owned) return null;
-  if (owned.refusal) return { git: false, branch: null, summary: owned.refusal, files: [], patch: '', truncated: false };
-  const env = { ...gitEnv(), GIT_NO_LAZY_FETCH: '1' };
+  if (owned.refusal) return reviewRefusal(owned.refusal);
+  const collected = await collectObjectDirs(owned.objects, owned.common);
+  if (collected.refusal) return reviewRefusal(collected.refusal);
+  const env = { ...gitEnv(), GIT_NO_LAZY_FETCH: '1', GIT_ALTERNATE_OBJECT_DIRECTORIES: '' };
   const metadata = runGit(cwd, env);
   const inside = await metadata(['rev-parse', '--is-inside-work-tree']);
   if (inside?.trim() !== 'true') return null;
@@ -205,7 +347,7 @@ export async function reviewGit(cwd, compare) {
   let reported = null;
   try { if (objects) reported = await realpath(objects.replace(/\n$/, '')); }
   catch { reported = null; }
-  if (reported !== owned) return null;
+  if (reported !== owned.objects) return null;
   if (!root || !['sha1', 'sha256'].includes(objectFormat) || !indexRecords) return incomplete();
   const entries = Buffer.concat(indexRecords.map((record) => record.info));
 
@@ -218,12 +360,14 @@ export async function reviewGit(cwd, compare) {
     const worktree = root.replace(/\n$/, '');
     const privateEnv = {
       ...env, GIT_DIR: directory, GIT_WORK_TREE: worktree,
-      GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(owned),
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: '',
     };
     const atRoot = runGit(worktree, privateEnv);
     const atSession = runGit(cwd, privateEnv);
     const initialized = await init(['init', '--bare', '--template=', '--object-format=' + objectFormat, '-q', directory]);
     if (initialized === null) return incomplete();
+    await rm(join(directory, 'objects'), { recursive: true, force: true });
+    await snapshotObjects(collected.dirs, join(directory, 'objects'), owned.common);
     // Disabling templates also omits info/ on some Git versions.
     try {
       await mkdir(join(directory, 'info'), { recursive: true, mode: 0o700 });
@@ -237,5 +381,8 @@ export async function reviewGit(cwd, compare) {
     const base = head?.trim() || (await atRoot(['hash-object', '-w', '-t', 'tree', '--stdin']))?.trim();
     if (index === null || marked === null || !base) return incomplete();
     return await compare({ branch, base, git: atSession, others });
+  } catch (error) {
+    if (error instanceof ReviewRefusal) return reviewRefusal(error.summary);
+    return null;
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
