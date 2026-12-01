@@ -2240,7 +2240,7 @@
   "/v1/races/{id}/apply": {
    "post": {
     "operationId": "races.apply",
-    "summary": "Request approval showing the checkout and pinned patch before merging the built race branch. Every application requires approval and a conservatively clean checkout.",
+    "summary": "Request approval showing the checkout and pinned patch before merging the built race branch. Every application requires approval and a conservatively clean checkout. Apply can refuse a path marked for Git’s union driver when both sides edit it.",
     "parameters": [
      {
       "name": "id",

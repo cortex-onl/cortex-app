@@ -38,7 +38,9 @@ The browser and iPhone can keep more than one host and switch among them.
 
 A host can delegate a session to a configured peer. Host-wide approval inboxes stay on the host that owns the session.
 
-After a race, the browser can select bounded worktree changes and the host can build them on a separate branch. Applying that branch waits for approval.
+After a race, the browser can select bounded worktree changes and the host can build them on a separate branch.
+
+Applying that branch requires approval and can stop on checkout conflicts.
 
 The clients can commit named files, push one fixed branch ref, and open a pull request after the published head matches.
 

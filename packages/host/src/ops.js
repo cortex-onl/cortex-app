@@ -151,7 +151,7 @@ export const OPS = [
       properties: { racer: { type: 'string' }, files: { type: 'array', items: { type: 'string' } } } },
       description: 'Each entry names a racer session id. Omit files to take all its changes, or list paths from races.compare.' },
       message: { type: 'string', required: true, description: 'Commit message for the selected changes.' } } },
-  { name: 'races.apply', method: 'POST', scope: 'control', path: '/v1/races/{id}/apply', summary: 'Request approval showing the checkout and pinned patch before merging the built race branch. Every application requires approval and a conservatively clean checkout.',
+  { name: 'races.apply', method: 'POST', scope: 'control', path: '/v1/races/{id}/apply', summary: 'Request approval showing the checkout and pinned patch before merging the built race branch. Every application requires approval and a conservatively clean checkout. Apply can refuse a path marked for Git’s union driver when both sides edit it.',
     input: { id: ID('race'), sha: { type: 'string', description: 'The expected merge commit from races.get, if already shown to the reviewer.' } } },
   { name: 'push.key', method: 'GET', scope: 'read', path: '/v1/push/key', summary: 'Validate the HTTPS or single-mailbox mailto VAPID contact and get the base64url public key for browser push.', input: {} },
   { name: 'push.subscribe', method: 'POST', scope: 'approve', path: '/v1/push/subscriptions', summary: 'Register a device for approval notifications within the host and credential limits.', input: {

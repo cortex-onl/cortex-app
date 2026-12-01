@@ -83,7 +83,7 @@ API refusals are JSON with `code`, `message` and `fix`. <!-- claim:C23 --> POST 
 - On request, `memory.propose` can queue proposals for review from a local session with no turn in progress. <!-- claim:C220 -->
 - The browser and iPhone can keep more than one host and switch among them. <!-- claim:C184 -->
 - A host can delegate a session to a configured peer. <!-- claim:C189 --> Host-wide approval inboxes stay on the host that owns the session. <!-- claim:C189 -->
-- After a race, the browser can select bounded worktree changes and the host can build them on a separate branch. <!-- claim:C240 --> Applying that branch waits for approval. <!-- claim:C240 -->
+- After a race, the browser can select bounded worktree changes and the host can build them on a separate branch. <!-- claim:C240 --> Applying that branch requires approval and can stop on checkout conflicts. <!-- claim:C242 -->
 - The clients can commit named files, push one fixed branch ref, and open a pull request after the published head matches. <!-- claim:C250 -->
 - The browser and iPhone can open a terminal on the host. <!-- claim:C192 --> The browser draws a VT100 subset. <!-- claim:C192 --> Closing the terminal ends its managed PTY process group. <!-- claim:C192 --> A job that creates its own session can outlive that close. <!-- claim:C192 -->
 - Pair a phone from Devices, or with the CLI. <!-- claim:C181 --> Each invitation expires and works once. <!-- claim:C181 --> The default scopes are read and approve. <!-- claim:C181 -->

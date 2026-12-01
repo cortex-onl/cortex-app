@@ -17,7 +17,7 @@ async function setup(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'cortex-merge-')));
   const home = join(root, 'host');
   const repo = join(root, 'repo');
-  mkdirSync(home);
+  mkdirSync(home, { mode: 0o700 });
   mkdirSync(repo);
   process.env.CORTEX_HOST_HOME = home;
   const agentIds = ['claude', 'codex', 'codex-local', ...[...ACP_AGENTS, ...ACP_REGISTRY_AGENTS].map(({ id }) => id)];
@@ -462,6 +462,41 @@ test('race apply ignores branch mergeOptions and uses the reviewed tree', async 
   assert.equal(readFileSync(join(f.repo, 'a.txt'), 'utf8'), 'from racer\n');
 });
 
+test('race apply ignores mergeOptions for a branch containing an equals sign', async (t) => {
+  const f = await setup(t);
+  f.git('branch', '-m', 'main=review');
+  f.git('config', 'branch.main=review.mergeOptions', '-s ours');
+  const race = await f.race('full', oneFile(f));
+  const merged = await f.ok('POST', race.url + '/merge', { pick: [{ racer: race.ids[0] }], message: 'Winner' });
+  const target = f.git('rev-parse', 'HEAD');
+  const { permission } = await f.ok('POST', race.url + '/apply');
+  const allowed = await f.ok('POST', `/v1/permissions/${permission.id}`, { decision: 'allow' });
+  assert.equal(f.git('show', '-s', '--format=%P', 'HEAD'), `${target} ${merged.sha}`);
+  assert.equal(readFileSync(join(f.repo, 'a.txt'), 'utf8'), 'from racer\n');
+  assert.deepEqual(f.logs(race.id).filter(({ type }) => type === 'race.applied').map(({ data }) => data), [{ sha: allowed.sha }]);
+});
+
+test('race apply refuses a checkout conflict on a union-marked path', async (t) => {
+  const f = await setup(t);
+  f.write(f.repo, '.gitattributes', 'a.txt merge=union\n');
+  f.git('add', '.gitattributes');
+  f.git('commit', '-qm', 'Mark file for union');
+  const race = await f.race('full', oneFile(f));
+  const merged = await f.ok('POST', race.url + '/merge', { pick: [{ racer: race.ids[0] }], message: 'Winner' });
+  assert.match(merged.patch, /\+from racer/);
+  f.write(f.repo, 'a.txt', 'from checkout\n');
+  f.git('commit', '-qam', 'Edit the same line');
+  const target = f.git('rev-parse', 'HEAD');
+  const index = f.git('write-tree');
+  const { permission } = await f.ok('POST', race.url + '/apply');
+  refusal(await f.call('POST', `/v1/permissions/${permission.id}`, { decision: 'allow' }), 409, 'checkout_merge_failed');
+  assert.equal(f.git('rev-parse', 'HEAD'), target);
+  assert.equal(f.git('write-tree'), index);
+  assert.equal(f.git('status', '--porcelain'), '');
+  assert.equal(readFileSync(join(f.repo, 'a.txt'), 'utf8'), 'from checkout\n');
+  assert.ok(!f.logs(race.id).some(({ type }) => type === 'race.applied'));
+});
+
 test('race compare bounds snapshots and serializes overlapping comparisons', async (t) => {
   const f = await setup(t);
   const race = await f.race('edits', [(cwd) => f.write(cwd, 'large.bin', Buffer.alloc(17_000_000, 1)), () => {}]);
@@ -511,6 +546,35 @@ test('restart records an interrupted race application that moved the exact targe
   await f.restart();
   assert.equal((await f.ok('GET', race.url)).merge.applied_sha, applied);
   assert.deepEqual(f.logs(race.id).filter(({ type }) => type === 'race.applied').map(({ data }) => data), [{ sha: applied }]);
+});
+
+test('a race write retries startup reconciliation after a Git ref lock clears', async (t) => {
+  const f = await setup(t);
+  const race = await f.race('full', oneFile(f));
+  const merged = await f.ok('POST', race.url + '/merge', { pick: [{ racer: race.ids[0] }], message: 'Winner' });
+  await f.ok('POST', race.url + '/apply');
+  const path = join(f.home, 'races.json');
+  const stored = JSON.parse(readFileSync(path, 'utf8'));
+  stored[race.id].merge.intent = { kind: 'build' };
+  writeFileSync(path, JSON.stringify(stored));
+  const lock = resolve(f.repo, f.git('rev-parse', '--git-path', `refs/heads/${race.branch}.lock`));
+  writeFileSync(lock, '', { flag: 'wx', mode: 0o600 });
+  await f.restart();
+  assert.equal((await f.ok('GET', race.url)).merge.intent.kind, 'build');
+  assert.equal(f.git('rev-parse', race.branch), merged.sha);
+  const blocked = await f.call('POST', race.url + '/apply');
+  unlinkSync(lock);
+  const reader = await f.device(['read']);
+  refusal(await f.call('POST', race.url + '/apply', undefined, reader), 403, 'scope_missing');
+  await f.ok('GET', race.url + '/compare', undefined, reader);
+  assert.equal(f.git('rev-parse', race.branch), merged.sha);
+  const recovered = await f.call('POST', race.url + '/apply');
+  assert.equal(f.git('rev-parse', race.branch), stored[race.id].merge.base);
+  refusal(blocked, 409, 'race_merge_busy');
+  refusal(recovered, 409, 'race_not_merged');
+  assert.equal((await f.ok('GET', race.url)).merge.intent, undefined);
+  assert.equal((await f.ok('GET', '/v1/permissions')).permissions.length, 0);
+  assert.ok(f.logs(race.id).some(({ type, data }) => type === 'permission.resolved' && data.decision === 'cancelled'));
 });
 
 test('race approval preserves ignored checkout files when a selected file would overwrite them', async (t) => {

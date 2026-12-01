@@ -313,7 +313,7 @@ Required scope: `control`.
 
 ### races.apply
 
-`POST /v1/races/{id}/apply` Request approval showing the checkout and pinned patch before merging the built race branch. Every application requires approval and a conservatively clean checkout.
+`POST /v1/races/{id}/apply` Request approval showing the checkout and pinned patch before merging the built race branch. Every application requires approval and a conservatively clean checkout. Apply can refuse a path marked for Git’s union driver when both sides edit it.
 Required scope: `control`.
 - `id` (string, required, in the path): The race id.
 - `sha` (string, optional): The expected merge commit from races.get, if already shown to the reviewer.

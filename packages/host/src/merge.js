@@ -32,11 +32,11 @@ function gitAt(cwd, { config = [], env = {}, guard, common, admin, workTree } = 
   if (admin) location.push('--git-dir=' + admin);
   if (workTree) location.push('--work-tree=' + workTree);
   const gitContext = common ? { GIT_COMMON_DIR: common } : {};
-  return async (args, { input, accepts = [] } = {}) => {
+  return async (args, { input, accepts = [], env: commandEnv = {} } = {}) => {
     await guard?.();
     return new Promise((done, reject) => {
       const child = execFile('git', ['--no-pager', '-C', cwd, ...location, ...settings, ...config, ...args],
-        { env: { ...gitEnv(), ...gitContext, ...env }, encoding: 'buffer', timeout: 15_000, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024 }, (error, output) => {
+        { env: { ...gitEnv(), ...gitContext, ...env, ...commandEnv }, encoding: 'buffer', timeout: 15_000, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024 }, (error, output) => {
           if (error && !accepts.includes(error.code)) return reject(error);
           const decoded = output.toString('utf8');
           if (!Buffer.from(decoded).equals(output)) return reject(new ApiError(409, 'race_patch_encoding',
@@ -69,6 +69,8 @@ const gitFailed = () => new ApiError(409, 'race_merge_failed', 'Git could not pr
   'Check the repository, file sizes and Git configuration, then try again.');
 const invalidPick = (message) => new ApiError(400, 'bad_field', message, 'Use racer session ids and paths from races.compare.', 'pick');
 const busy = () => new ApiError(409, 'race_merge_busy', 'The race has a build or approval in progress.', 'Wait for it to finish or answer the pending approval.');
+const recoveryPending = () => new ApiError(409, 'race_merge_busy', 'The host could not finish recovering this race merge.',
+  'Finish any Git operations in the repository and retry the race request.');
 const stale = () => new ApiError(409, 'race_merge_changed', 'The built branch or target checkout changed.',
   'Review the current race and checkout before requesting approval again.');
 const dirty = () => new ApiError(409, 'checkout_dirty', 'The checkout has uncommitted changes or a Git operation in progress.',
@@ -283,39 +285,47 @@ export class RaceMerges {
     this.ready = this.reconcile();
   }
 
-  async reconcile() {
-    for (const race of this.hub.races.values()) {
+  async reconcile(races = this.hub.races.values()) {
+    for (const race of races) {
       const merge = race.merge;
       if (!merge?.intent && !merge?.permission) continue;
       try {
         const pendingPermission = merge.permission;
         const source = await raceRepo(race, this.hub);
+        let recovered = { ...merge };
+        let applied;
         if (merge.intent?.kind === 'build') {
           if (merge.intent.worktree) await worktrees.remove(merge.intent.worktree, true, merge.branch);
           const tip = await branchTip(source.git, merge.branch);
           if (tip && tip !== merge.base) await source.git(['update-ref', `refs/heads/${merge.branch}`, merge.base, tip]);
-          race.merge = { branch: merge.branch, base: merge.base };
+          recovered = { branch: merge.branch, base: merge.base };
         } else if (merge.intent?.kind === 'apply') {
           const { target } = merge.intent;
           const tip = await branchTip(source.git, target.branch);
           if (tip && tip !== target.sha) {
             const parents = (await source.git(['show', '-s', '--format=%P', tip])).trim().split(' ');
             if (parents.length === 2 && parents[0] === target.sha && parents[1] === merge.sha) {
-              merge.applied_sha = tip;
-              this.hub.raceEvent(race, 'race.applied', { sha: tip });
+              applied = tip;
+              recovered.applied_sha = tip;
             }
           }
-          delete merge.intent;
+          delete recovered.intent;
         }
+        delete recovered.permission;
+        race.merge = recovered;
+        try { this.hub.saveRaces(); }
+        catch (error) {
+          race.merge = merge;
+          throw error;
+        }
+        if (applied) this.hub.raceEvent(race, 'race.applied', { sha: applied });
         if (pendingPermission) {
-          const permission = pendingPermission;
-          delete race.merge.permission;
           this.hub.raceEvent(race, 'permission.resolved', {
-            id: permission.id, tool: 'races.apply', decision: 'cancelled', note: 'The host restarted before this approval was answered.',
+            id: pendingPermission.id, tool: 'races.apply', decision: 'cancelled', note: 'The host restarted before this approval was answered.',
           });
-        } else this.hub.saveRaces();
+        }
       } catch {
-        // Keep the durable intent. A later request retries reconciliation instead of guessing.
+        // Keep the durable intent so a later race write can retry recovery.
       }
     }
   }
@@ -336,12 +346,17 @@ export class RaceMerges {
     });
   }
 
-  async exclusive(race, action) {
+  async exclusive(race, action, { recover = false } = {}) {
     await this.ready;
     if (this.busy.has(race.id) || this.hub.pending(race.id).length) throw busy();
     this.busy.add(race.id);
-    try { return await action(); }
-    catch (error) { throw error instanceof ApiError ? error : gitFailed(); }
+    try {
+      if (recover && (race.merge?.intent || race.merge?.permission)) {
+        await this.reconcile([race]);
+        if (race.merge?.intent || race.merge?.permission) throw recoveryPending();
+      }
+      return await action();
+    } catch (error) { throw error instanceof ApiError ? error : gitFailed(); }
     finally { this.busy.delete(race.id); }
   }
 
@@ -405,7 +420,7 @@ export class RaceMerges {
       } finally {
         if (registered) await worktrees.remove(registered, true, branch);
       }
-    });
+    }, { recover: true });
   }
 
   requestApply(race, expectedSha) {
@@ -428,7 +443,7 @@ export class RaceMerges {
       const patch = await source.git(['diff', '--binary', '--full-index', '--no-renames', '--no-color', '--no-ext-diff',
         '--no-textconv', '--unified=3', merge.base, merge.sha, '--']);
       return { permission: this.hub.requestRaceMerge(race, merge, target, patch, () => this.apply(race, merge, target)) };
-    });
+    }, { recover: true });
   }
 
   apply(race, merge, target) {
@@ -450,9 +465,13 @@ export class RaceMerges {
         this.hub.saveRaces();
         try {
           // Pin the approved commit. Disable directory renames so additions stay at reviewed paths.
-          await git(['-c', `branch.${target.branch}.mergeOptions=`, 'merge', '-s', 'ort', '--no-ff', '--no-edit',
+          // Git splits -c at the first equals sign. A branch name can contain one.
+          // Disable the union driver's automatic conflict resolution.
+          await git(['-c', 'merge.union.driver=false', 'merge', '-s', 'ort', '--no-ff', '--no-edit',
             '--commit', '--no-squash', '--no-autostash', '--no-overwrite-ignore', '--no-gpg-sign',
-            '-Xno-renames', '--', merge.sha]);
+            '-Xno-renames', '--', merge.sha], { env: {
+            GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `branch.${target.branch}.mergeOptions`, GIT_CONFIG_VALUE_0: '',
+          } });
         } catch {
           const mergeHead = (await git(['rev-parse', '--verify', '-q', 'MERGE_HEAD'], { accepts: [1] })).trim();
           if (mergeHead === merge.sha) await git(['merge', '--abort']);

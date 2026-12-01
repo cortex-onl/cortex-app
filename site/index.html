@@ -150,7 +150,7 @@ curl -s "http://127.0.0.1:7717/v1/sessions/$ID/wait?timeout_s=120" \
     <li data-claim="C220">On request, <code>memory.propose</code> can queue proposals for review from a local session with no turn in progress.</li>
     <li data-claim="C184">The browser and iPhone can keep more than one host and switch among them.</li>
     <li data-claim="C189">A host can delegate a session to a configured peer. Host-wide approval inboxes stay on the host that owns the session.</li>
-    <li data-claim="C240">After a race, the browser can select bounded worktree changes and the host can build them on a separate branch. Applying that branch waits for approval.</li>
+    <li data-claim="C240">After a race, the browser can select bounded worktree changes and the host can build them on a separate branch. <span data-claim="C242">Applying that branch requires approval and can stop on checkout conflicts.</span></li>
     <li data-claim="C250">The clients can commit named files, push one fixed branch ref, and open a pull request after the published head matches.</li>
     <li data-claim="C192">The browser and iPhone can open a terminal on the host. The browser draws a VT100 subset. Closing the terminal ends its managed PTY process group. A job that creates its own session can outlive that close.</li>
     <li data-claim="C24">The host listens on 127.0.0.1 unless you set <code>--listen</code>. <code>docs/REACH.md</code> is the guide for a Tailscale or WireGuard address you already run. The host speaks plain HTTP. Do not bind a public address or forward a router port.</li>
