@@ -326,6 +326,17 @@ test('revoking a corrupt revocation marker writes a valid revocation and keeps t
   const row = restarted.list().devices.find((device) => device.id === paired.id);
   assert.equal(row.revocation_unavailable, undefined);
   assert.equal(row.revoked_at, revoked.revoked_at);
+  // The saved date answers the list; the marker is read only when the device list has no date.
+  writeFileSync(record, 'not-json', { mode: 0o600 });
+  const again = new Devices(home, 'owner-token', () => {}).list().devices.find((device) => device.id === paired.id);
+  assert.equal(again.revoked_at, revoked.revoked_at);
+  assert.equal(again.revocation_unavailable, undefined);
+});
+
+test('the devices.list description says when the revocation marker is read', () => {
+  const summary = OPS.find((op) => op.name === 'devices.list').summary;
+  assert.match(summary, /A revocation date saved in the device list is returned without reading the revocation marker\./);
+  assert.match(summary, /a marker that exists but cannot be read is revocation_unavailable and has no date\./);
 });
 
 test('working tree review uses a raw diff with a read token', async (t) => {
@@ -389,6 +400,30 @@ test('a cone sparse checkout reports the same paths as git diff HEAD', async (t)
   assert.deepEqual(edited.files.map((file) => [file.path, file.change]), [['keep/a.txt', 'modified']]);
   assert.match(edited.patch, /\n\+changed\n/);
   assert.doesNotMatch(edited.patch, /hidden/);
+});
+
+test('a cone sparse checkout compares a skip-worktree entry by its staged contents', async (t) => {
+  const host = await setup(t);
+  const repo = host.project;
+  const git = (...args) => exec('git', ['-C', repo, ...args]);
+  await git('init', '-q', '-b', 'main');
+  mkdirSync(join(repo, 'keep'));
+  mkdirSync(join(repo, 'skip'));
+  writeFileSync(join(repo, 'keep', 'a.txt'), 'visible\n');
+  writeFileSync(join(repo, 'skip', 'b.txt'), 'hidden\n');
+  await git('add', '.');
+  await git('-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base');
+  writeFileSync(join(repo, 'skip', 'b.txt'), 'hidden\nstaged\n');
+  await git('add', 'skip/b.txt');
+  await git('sparse-checkout', 'set', '--cone', 'keep');
+  const listing = await git('ls-files', '-t', 'skip/b.txt');
+  assert.match(listing.stdout, /^S skip\/b\.txt$/m, 'Git marks the staged path skip-worktree');
+  assert.equal(existsSync(join(repo, 'skip', 'b.txt')), false);
+  const session = await host.ok('POST', '/v1/sessions', { agent: 'mock', cwd: realpathSync(repo) });
+  const { token } = await host.device(['read']);
+  const result = await host.ok('GET', `/v1/sessions/${session.id}/changes`, undefined, { token });
+  assert.deepEqual(result.files.map((file) => [file.path, file.change]), [['skip/b.txt', 'modified']], `${result.summary}\n${result.patch}`);
+  assert.match(result.patch, /\n\+staged\n/);
 });
 
 test('sessions.changes reads objects only from the Git directory that belongs to the work tree', async (t) => {

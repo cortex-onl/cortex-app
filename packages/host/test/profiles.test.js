@@ -1312,9 +1312,11 @@ test('a profiled or implicit spawn is forwarded only to a peer that advertises i
   assert.equal(typeof forwarded.id, 'string');
   assert.equal(property.length, 1);
   assert.equal(absent.length, 0);
+  // A local session's ID names nothing on the peer, so a raw spawn under it still needs the marker.
   const local = await h.session();
-  await h.call('peers.call', { name: 'prop', op: 'sessions.spawn', input: { id: local.id } });
-  assert.equal(property.length, 2);
+  assert.equal(local.profile, undefined);
+  await assert.rejects(h.call('peers.call', { name: 'prop', op: 'sessions.spawn', input: { id: local.id } }), older);
+  assert.equal(property.length, 1);
 });
 
 test('git status refuses when the top level changes before the checkout is bound', async (t) => {
@@ -1468,5 +1470,7 @@ test('a late codex recheck reports a missing or non-directory profile folder as 
 
 test('the readme explains why listing profiles needs read and changing them needs admin', () => {
   const readme = readFileSync(new URL('../../../README.md', import.meta.url), 'utf8');
-  assert.match(readme, /Listing profiles needs `read` because it returns names, agents and folder paths and never a credential; adding and deleting need `admin` because a profile decides which account an agent runs under\./);
+  assert.match(readme, /Listing profiles needs `read` because it returns names, agents and folder paths; adding and deleting need `admin` because a profile decides which account an agent runs under\./);
+  assert.match(readme, /Those checks match known shapes, so a credential in another form is not recognized\./);
+  assert.equal(readme.includes('never a credential'), false);
 });

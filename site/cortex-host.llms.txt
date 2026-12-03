@@ -154,7 +154,7 @@ Required scope: `read`.
 
 ### sessions.changes
 
-`GET /v1/sessions/{id}/changes` List changes since the last git commit or between two checkpoints, which can include edits from outside the turn. Return a bounded patch and explain when it is incomplete. A working-tree comparison uses raw file contents and skips submodule diffs. A cone sparse checkout keeps skip-worktree entries out of the review and lists changes inside the session folder. Untracked files are included. A rename is shown as a deletion and an addition. Skip-worktree paths are not deletions. A .git file or link that names another repository is not a repository. A registered linked worktree still compares that worktree.
+`GET /v1/sessions/{id}/changes` List changes since the last git commit or between two checkpoints, which can include edits from outside the turn. Return a bounded patch and explain when it is incomplete. A working-tree comparison uses raw file contents and skips submodule diffs. A cone sparse checkout compares skip-worktree entries by their staged contents, not their working-tree files, and lists changes inside the session folder. Untracked files are included unless Git ignores them. A rename is shown as a deletion and an addition. Skip-worktree paths are not deletions. A .git file or link that names another repository is not a repository. A registered linked worktree still compares that worktree.
 Required scope: `read`.
 - `id` (string, required, in the path): The session id.
 - `max_bytes` (integer, optional, default 200000): Limit the patch to about this many characters. The patch also includes at most 40 new files. Incomplete patches set "truncated".
@@ -427,7 +427,7 @@ Authentication: pairing code in the JSON body.
 
 ### devices.list
 
-`GET /v1/devices` List paired devices and their scopes and activity. A readable revocation includes its date. An unreadable revocation marker is revocation_unavailable and has no date.
+`GET /v1/devices` List paired devices and their scopes and activity. A revocation date saved in the device list is returned without reading the revocation marker. Otherwise a readable marker supplies the date, and a marker that exists but cannot be read is revocation_unavailable and has no date.
 Required scope: `admin`.
 
 ### devices.revoke
@@ -503,7 +503,7 @@ Peer operations contact only Cortex hosts you add as peers. The calling host sto
 
 When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription. Racer approvals go through the ordinary best-effort Web Push queue to eligible subscriptions, which can be absent, full, or fail. Race-merge requests are not sent by Web Push and are approved in the browser or the iPhone app. The iPhone Race view shows their approval card.
 
-Every ancestor of the push directory is checked. A non-sticky group-writable directory is accepted only when it is owned by the host account, its group is the effective group of the host process, and it is not world-writable, so members of that group are trusted. A sticky directory is accepted when it is owned by the host account or by root, without a group or world write check.
+Every ancestor of the push directory is checked. A non-sticky group-writable ancestor is accepted only when it is owned by the host account, its group is the effective group of the host process, and it is not world-writable, so members of that group are trusted. A sticky ancestor is accepted when it is owned by the host account or by root, without a group or world write check. The push directory itself must be owned by the host account and have no group or world permissions.
 
 Agent programs handle their own login. If an ACP session fails to open, the host may send `authenticate` with an advertised method whose id contains `cached`, `token` or `key`. That request carries the method id. Interactive sign-in stays in the agent program. For a session turn, the host starts the program with the host environment, configured overrides and any named session profile, in that order. Startup detection can run the program’s version check with the host environment alone. A profile supplies configuration folder overrides. Inherited settings and configuration can still determine login and endpoint. The program may send work to its vendor under your account.
 

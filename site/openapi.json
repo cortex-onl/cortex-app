@@ -869,7 +869,7 @@
   "/v1/sessions/{id}/changes": {
    "get": {
     "operationId": "sessions.changes",
-    "summary": "List changes since the last git commit or between two checkpoints, which can include edits from outside the turn. Return a bounded patch and explain when it is incomplete. A working-tree comparison uses raw file contents and skips submodule diffs. A cone sparse checkout keeps skip-worktree entries out of the review and lists changes inside the session folder. Untracked files are included. A rename is shown as a deletion and an addition. Skip-worktree paths are not deletions. A .git file or link that names another repository is not a repository. A registered linked worktree still compares that worktree.",
+    "summary": "List changes since the last git commit or between two checkpoints, which can include edits from outside the turn. Return a bounded patch and explain when it is incomplete. A working-tree comparison uses raw file contents and skips submodule diffs. A cone sparse checkout compares skip-worktree entries by their staged contents, not their working-tree files, and lists changes inside the session folder. Untracked files are included unless Git ignores them. A rename is shown as a deletion and an addition. Skip-worktree paths are not deletions. A .git file or link that names another repository is not a repository. A registered linked worktree still compares that worktree.",
     "parameters": [
      {
       "name": "id",
@@ -3131,7 +3131,7 @@
   "/v1/devices": {
    "get": {
     "operationId": "devices.list",
-    "summary": "List paired devices and their scopes and activity. A readable revocation includes its date. An unreadable revocation marker is revocation_unavailable and has no date.",
+    "summary": "List paired devices and their scopes and activity. A revocation date saved in the device list is returned without reading the revocation marker. Otherwise a readable marker supplies the date, and a marker that exists but cannot be read is revocation_unavailable and has no date.",
     "parameters": [],
     "security": [
      {

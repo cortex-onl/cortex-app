@@ -1006,6 +1006,14 @@ test('push storage requires a private host directory', async (t) => {
     assert.equal(JSON.parse(response.body).error.code, 'push_storage_error');
     assert.equal(existsSync(join(f.home, 'vapid.json')), false);
   } finally { chmodSync(f.home, 0o700); }
+  // A sticky bit makes an ancestor acceptable, never the push directory itself.
+  chmodSync(f.home, 0o1777);
+  try {
+    const response = await f.call('GET', '/v1/push/key');
+    assert.equal(response.status, 500);
+    assert.equal(JSON.parse(response.body).error.code, 'push_storage_error');
+    assert.equal(existsSync(join(f.home, 'vapid.json')), false);
+  } finally { chmodSync(f.home, 0o700); }
   await f.key();
 });
 
@@ -1029,8 +1037,9 @@ test('push works in a private host directory beneath an owner-primary-group pare
 test('the notifications section states when a push directory parent may be group-writable', () => {
   const sentences = [
     'Every ancestor of the push directory is checked.',
-    'A non-sticky group-writable directory is accepted only when it is owned by the host account, its group is the effective group of the host process, and it is not world-writable, so members of that group are trusted.',
-    'A sticky directory is accepted when it is owned by the host account or by root, without a group or world write check.',
+    'A non-sticky group-writable ancestor is accepted only when it is owned by the host account, its group is the effective group of the host process, and it is not world-writable, so members of that group are trusted.',
+    'A sticky ancestor is accepted when it is owned by the host account or by root, without a group or world write check.',
+    'The push directory itself must be owned by the host account and have no group or world permissions.',
   ];
   const retired = 'The host folder\u2019s parent may be group-writable when its group is the host account\u2019s primary group.';
   const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');

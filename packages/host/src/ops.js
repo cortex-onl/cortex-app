@@ -81,7 +81,7 @@ export const OPS = [
     input: { id: ID('session'), after: { type: 'integer', default: 0, description: 'Return events after this sequence number.' }, limit: { type: 'integer', default: 1000, description: 'How many session events to return (JSON only).' },
       after_outcome: { type: 'integer', strict: true, minimum: 0, description: 'Delegated Git warnings after this cursor. For JSON, continue from next_after_outcome.' },
       outcome_limit: { type: 'integer', strict: true, minimum: 1, maximum: 1000, description: 'How many delegated Git warnings to return in the outcomes list (JSON only, default 100).' } } },
-  { name: 'sessions.changes', method: 'GET', scope: 'read', path: '/v1/sessions/{id}/changes', summary: 'List changes since the last git commit or between two checkpoints, which can include edits from outside the turn. Return a bounded patch and explain when it is incomplete. A working-tree comparison uses raw file contents and skips submodule diffs. A cone sparse checkout keeps skip-worktree entries out of the review and lists changes inside the session folder. Untracked files are included. A rename is shown as a deletion and an addition. Skip-worktree paths are not deletions. A .git file or link that names another repository is not a repository. A registered linked worktree still compares that worktree.',
+  { name: 'sessions.changes', method: 'GET', scope: 'read', path: '/v1/sessions/{id}/changes', summary: 'List changes since the last git commit or between two checkpoints, which can include edits from outside the turn. Return a bounded patch and explain when it is incomplete. A working-tree comparison uses raw file contents and skips submodule diffs. A cone sparse checkout compares skip-worktree entries by their staged contents, not their working-tree files, and lists changes inside the session folder. Untracked files are included unless Git ignores them. A rename is shown as a deletion and an addition. Skip-worktree paths are not deletions. A .git file or link that names another repository is not a repository. A registered linked worktree still compares that worktree.',
     input: { id: ID('session'), max_bytes: { type: 'integer', default: 200000, description: 'Limit the patch to about this many characters. The patch also includes at most 40 new files. Incomplete patches set "truncated".' },
       turn: { type: 'integer', strict: true, description: 'Compare the folder at this turn’s start and end checkpoints. Omit to review changes since the last commit.' } } },
   { name: 'git.status', method: 'GET', scope: 'read', path: '/v1/sessions/{id}/git', summary: 'Read the branch, upstream, available ahead and behind counts, staged and unstaged files, five recent commits, and GitHub CLI sign-in status.',
@@ -192,7 +192,7 @@ export const OPS = [
       ttl_s: { type: 'integer', minimum: 1, maximum: 3600, default: 600, description: 'How many seconds the pairing code is valid.' } } },
   { name: 'devices.claim', method: 'POST', scope: 'admin', path: '/v1/pair', summary: 'Exchange a pairing code for its device token and scopes once.',
     input: { code: { type: 'string', required: true, description: 'The single-use pairing code.' }, name: { type: 'string', description: 'A label for the device that is claiming the code.' } } },
-  { name: 'devices.list', method: 'GET', scope: 'admin', path: '/v1/devices', summary: 'List paired devices and their scopes and activity. A readable revocation includes its date. An unreadable revocation marker is revocation_unavailable and has no date.', input: {} },
+  { name: 'devices.list', method: 'GET', scope: 'admin', path: '/v1/devices', summary: 'List paired devices and their scopes and activity. A revocation date saved in the device list is returned without reading the revocation marker. Otherwise a readable marker supplies the date, and a marker that exists but cannot be read is revocation_unavailable and has no date.', input: {} },
   { name: 'devices.revoke', method: 'DELETE', scope: 'admin', path: '/v1/devices/{id}', summary: 'Revoke a device token, disconnect its active event streams on this host and stop starting push deliveries for it.', input: { id: ID('device') } },
   { name: 'memory.status', method: 'GET', scope: 'read', path: '/v1/memory', summary: 'Report whether the memory CLI is in an absolute directory on PATH and its version if recognized.', input: {} },
   { name: 'memory.propose', method: 'POST', scope: 'control', path: '/v1/sessions/{id}/memory', summary: 'Queue memory proposals from a local session with no turn in progress, within the export limits, and return the candidates and summary.',
@@ -349,13 +349,8 @@ export function bindOps({ hub, adapters, config, push, devices, peers, delegated
     'peers.add': (input) => peers.add(input),
     'peers.list': () => peers.list(),
     'peers.remove': ({ name }) => peers.remove(name),
-    'peers.call': ({ name, op, input }, context) => {
-      const options = {};
-      if (op === 'sessions.spawn' && input && typeof input.id === 'string') {
-        const session = hub.sessions.get(input.id);
-        if (session && !session._peer_id) options.spawnParent = { known: true, profile: session.profile };
-      }
-      return peers.call(peers.must(name), op, input, context, options);
-    },
+    // A raw call names a session on the peer. A local session with the same ID says nothing about that remote
+    // parent, so a forwarded spawn without a profile still needs a peer that advertises identity-bound spawning.
+    'peers.call': ({ name, op, input }, context) => peers.call(peers.must(name), op, input, context),
   };
 }

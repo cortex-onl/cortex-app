@@ -444,8 +444,9 @@ test('the published cone sparse sentence describes the session folder', () => {
   const root = fileURLToPath(new URL('../../..', import.meta.url));
   const texts = [summary, ...['docs/CLAIMS.md', 'README.md', 'site/index.md', 'site/index.html'].map((rel) => readFileSync(join(root, rel), 'utf8'))];
   for (const text of texts) {
-    assert.match(text, /keeps skip-worktree entries out of the review and lists changes inside the session folder/);
-    assert.match(text, /Untracked files are included/);
+    assert.match(text, /compares skip-worktree entries by their staged contents, not their working-tree files, and lists changes inside the session folder/);
+    assert.match(text, /Untracked files are included unless Git ignores them\./);
+    assert.doesNotMatch(text, /keeps skip-worktree entries out of the review/);
     assert.match(text, /A rename is shown as a deletion and an addition/);
     assert.doesNotMatch(text, /lists the same paths as/);
   }
