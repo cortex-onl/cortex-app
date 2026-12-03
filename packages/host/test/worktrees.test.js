@@ -829,21 +829,23 @@ test('worktree removal retries unconfirmed ACP and Codex app-server stops', { sk
 test('worktree removal stops what Codex exec or Claude Code left in its process group after exiting', { skip: process.platform === 'win32' }, async (t) => {
   // Each fake agent answers one turn, leaves a worker in its own process group, then exits.
   const leave = `require('node:child_process').spawn(process.execPath, ['-e', 'require("node:fs").writeFileSync(process.env.MARKER, String(process.pid)); setInterval(() => {}, 1000);'], { stdio: 'ignore' }).unref();`;
+  // The agent exits only after its worker has written the marker, so the host's stop cannot win that race.
   const out = 'const out = (m) => process.stdout.write(JSON.stringify(m) + "\\n");\n' +
-    'process.on("exit", () => require("node:fs").writeFileSync(process.env.MARKER + ".exited", ""));';
+    'process.on("exit", () => require("node:fs").writeFileSync(process.env.MARKER + ".exited", ""));\n' +
+    'const exitAfterWorker = () => { try { if (require("node:fs").readFileSync(process.env.MARKER, "utf8")) return process.exit(0); } catch {} setTimeout(exitAfterWorker, 20); };';
   for (const [adapter, body] of [
     [codexLocal, `process.stdin.resume();
 process.stdin.on('end', () => {
   ${leave}
   out({ type: 'thread.started', thread_id: 't1' });
   out({ type: 'turn.completed', usage: {} });
-  setTimeout(() => process.exit(0), 100);
+  exitAfterWorker();
 });`],
     [claude, `require('node:readline').createInterface({ input: process.stdin }).once('line', () => {
   ${leave}
   out({ type: 'system', subtype: 'init', session_id: 'c1', model: 'm' });
   out({ type: 'result', subtype: 'success', session_id: 'c1', result: 'ok', usage: {} });
-  setTimeout(() => process.exit(0), 100);
+  exitAfterWorker();
 });`],
   ]) {
     await t.test(adapter.id, async () => {
@@ -859,8 +861,10 @@ process.stdin.on('end', () => {
         const session = await ownSession(fixture, { agent: adapter.id, mode: 'full', model: 'm' });
         const turn = fixture.hub.prompt(session.id, 'fixture');
         assert.equal((await fixture.hub.wait(session.id, { after: turn.after, timeout_s: 10 })).reason, 'turn_completed');
-        for (let i = 0; i < 100 && !existsSync(marker); i++) await delay(50);
+        const written = () => existsSync(marker) && readFileSync(marker, 'utf8') !== '';
+        for (let i = 0; i < 100 && !written(); i++) await delay(50);
         pid = Number(readFileSync(marker, 'utf8'));
+        assert.ok(pid > 0);
         // Close only after the agent itself has exited: a live agent's group was already stopped on close.
         for (let i = 0; i < 100 && !existsSync(marker + '.exited'); i++) await delay(50);
         assert.ok(existsSync(marker + '.exited'));
