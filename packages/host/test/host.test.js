@@ -618,6 +618,22 @@ test('the local tools cannot read outside the project folder', async () => {
   assert.match(toolResult.content, /outside the project folder/);
 });
 
+test('the search tool treats a folder name that looks like an option as a path', async () => {
+  mkdirSync(join(project, '-l'), { recursive: true });
+  writeFileSync(join(project, '-l', 'note.txt'), 'NEEDLE-IN-DASH-FOLDER\n');
+  try {
+    script = [toolCall('search', { pattern: 'NEEDLE-IN-DASH', path: '-l' }), say('Found it.')];
+    modelCalls.length = 0;
+    const s = await ok('POST', '/v1/sessions', { agent: 'fake', cwd: project, prompt: 'Search the -l folder' });
+    const w = await ok('GET', `/v1/sessions/${s.id}/wait?timeout_s=15`);
+    assert.equal(w.reason, 'turn_completed');
+    const toolResult = modelCalls[1].messages.find((m) => m.role === 'tool');
+    assert.match(toolResult.content, /^-l\/note\.txt:1:NEEDLE-IN-DASH-FOLDER$/m, toolResult.content);
+  } finally {
+    rmSync(join(project, '-l'), { recursive: true, force: true });
+  }
+});
+
 test('the local tools cannot write through a link that leads outside, even to a file that does not exist yet', async () => {
   symlinkSync(join(root, 'not-there-yet.txt'), join(project, 'dangling-link'));
   symlinkSync(join(root, 'outside.txt'), join(project, 'live-link'));

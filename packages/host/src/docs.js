@@ -57,7 +57,7 @@ export const SITE_GUIDE = [
   ['C189', 'A host can delegate a session to a configured peer. Host-wide approval inboxes stay on the host that owns the session.'],
   ['C240', 'After a race, the browser can select bounded worktree changes and the host can build them on a separate branch.'],
   ['C242', 'Applying that branch requires approval and can stop on checkout conflicts.'],
-  ['C254', 'Git writes require the owner token or a device granted `git`.'],
+  ['C254', 'Commit, push and pull request operations require the owner token or a device granted `git`. A race merge needs `control` to build and request, and is merged into the checkout after an `approve` decision allows it.'],
   ['C250', 'The clients can commit named files. A selected staged version takes precedence.'],
   ['C251', 'Push sends one branch ref with sending hooks disabled.'],
   ['C252', 'Pull request creation uses the host’s signed-in GitHub CLI for the verified GitHub host and repository after checking the exact published branch ref.'],
@@ -90,7 +90,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p();
   p(`- Base URL: \`${base}\` (the person may give you another).`);
   p('- For `devices.claim`, omit the `Authorization` header and send the one-time pairing code in a JSON body. All other `/v1` operations require a token in the `Authorization` header. Configured browser origins can preflight without a token. The `Bearer ` prefix is accepted. A header that is only `Bearer` is empty and is refused. The owner token, printed by `node packages/host/src/cli.js token` from a checkout, grants every scope. Device tokens grant the scopes returned at claim. At startup the host requires an existing owner token entry to be a regular file. An empty or whitespace token file is replaced, and the warning omits the new token.');
-  p('- Device pairing defaults to read and approve. Request git explicitly for Git writes and terminal explicitly for interactive shells and their live output.');
+  p('- Device pairing defaults to read and approve. Request git explicitly for commit, push and pull request operations and terminal explicitly for interactive shells and their live output.');
   p(`- ${REFUSAL} A field error can also name the field. ${PEER_REFUSAL} ${BODY_LIMIT} ${PAIRING_BODY_LIMIT}`);
   p('- From a checkout on the host machine, use `node packages/host/src/cli.js call <operation> --field value` or `node packages/host/src/cli.js mcp` for request-and-reply operations. When the package bin is on PATH, those commands are `cortex-host call` and `cortex-host mcp`. Live event feeds are HTTP only.');
   p();
@@ -166,7 +166,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p();
   p('The host has no telemetry, analytics or update check. The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected model server.');
   p();
-  p(`Peer operations contact only Cortex hosts you add as peers. ${PEER_TOKEN} The host sends that token with operation arguments, which can include folder paths, prompts and approval notes. Delegated summaries copied back can retain observed prompt and message snippets. Plain HTTP does not encrypt this connection. Use HTTPS or an encrypted private network for a nonloopback peer. Pair with the narrowest required scopes.`);
+  p(`Peer operations contact only the peer origins you add. Check that an origin is your Cortex host before adding it. ${PEER_TOKEN} The host sends that token with operation arguments, which can include folder paths, prompts and approval notes. Delegated summaries copied back can retain observed prompt and message snippets. Plain HTTP does not encrypt this connection. Use HTTPS or an encrypted private network for a nonloopback peer. Pair with the narrowest required scopes.`);
   p();
   p('When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription. Racer approvals go through the ordinary best-effort Web Push queue to eligible subscriptions, which can be absent, full, or fail. Race-merge requests are not sent by Web Push and are approved in the browser or the iPhone app. The iPhone Race view shows their approval card.');
   p();
@@ -174,7 +174,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p();
   p('Agent programs handle their own login. If an ACP session fails to open, the host may send `authenticate` with an advertised method whose id contains `cached`, `token` or `key`. That request carries the method id. Interactive sign-in stays in the agent program. For a session turn, the host starts the program with the host environment, configured overrides and any named session profile, in that order. Startup detection can run the program’s version check with the host environment alone. A profile supplies configuration folder overrides. Inherited settings and configuration can still determine login and endpoint. The program may send work to its vendor under your account.');
   p();
-  p('For a model server you add, `api_key_env` names an environment variable. If that variable is set and nonempty, the host sends its value as a Bearer header to that server’s configured endpoints. The request header is kept separate from session history. Model-server error text and output can be stored in session files.');
+  p('For a model server you add, `api_key_env` names an environment variable. Set it to a nonblank API key that is valid in an HTTP header, and the host sends it as a Bearer credential to that server’s configured endpoints. The request header is kept separate from session history. Model-server error text and output can be stored in session files.');
   p();
   p(FILE_TOOLS);
   p();

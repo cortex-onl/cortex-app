@@ -236,9 +236,10 @@ class LocalRun {
       .map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name)).join('\n') || '(empty folder)';
   }
   search({ pattern, path = '.' }) {
+    // `--` ends grep's options, so a checked folder name that starts with a hyphen stays the search target.
     const target = relative(this.session.cwd, this.inside(path)) || '.';
     this.checkFileWorkspace();
-    return this.exec('grep', ['-rnIE', '--exclude-dir=.git', '--exclude-dir=node_modules', '-e', pattern, target], 20000)
+    return this.exec('grep', ['-rnIE', '--exclude-dir=.git', '--exclude-dir=node_modules', '-e', pattern, '--', target], 20000)
       .then((out) => out.split('\n').slice(0, 200).join('\n') || 'No matches.');
   }
   write_file({ path, content }) {
