@@ -82,7 +82,8 @@ ${old ? legacyHelp : ''}import(${JSON.stringify(new URL('./fixtures/codex-app-se
   };
   t.after(async () => {
     await stop();
-    rmSync(root, { recursive: true, force: true });
+    // A fixture writer can still be finishing a file after the host stops; retry a transient ENOTEMPTY.
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     process.env.PATH = previousPath;
     if (previousHome === undefined) delete process.env.CORTEX_HOST_HOME;
     else process.env.CORTEX_HOST_HOME = previousHome;

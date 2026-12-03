@@ -625,13 +625,23 @@ function cCompiler() {
 }
 
 test('the shell liveness check treats an unreaped zombie as dead and a running process as alive', { timeout: 60000 }, async () => {
-  // `sleep 0` exits while its parent has become `sleep 10`, which never waits for it, so it stays a zombie that
-  // kill(pid, 0) still reaches. This is the state a launcher that is slow to reap leaves a shell in.
-  const child = spawn('/bin/sh', ['-c', 'sleep 0 & echo $!; exec sleep 10'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  // The background `head` exits only when the test writes to fd 3, and the test writes only after the shell has
+  // become `sleep 10`, which never waits for it. So it stays a zombie that kill(pid, 0) still reaches, the state
+  // a launcher that is slow to reap leaves a shell in. The shell cannot reap it first.
+  const child = spawn('/bin/sh', ['-c', 'head -c 1 <&3 >/dev/null & echo $!; exec sleep 10'],
+    { stdio: ['ignore', 'pipe', 'ignore', 'pipe'] });
   try {
-    const [line] = await once(child.stdout, 'data');
+    const [line] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(10000) });
     const zombie = Number(String(line).trim());
     assert.ok(zombie > 0, String(line));
+    const execDeadline = Date.now() + 10000;
+    const parentCommand = () => spawnSync('ps', ['-o', 'comm=', '-p', String(child.pid)], { encoding: 'utf8' })
+      .stdout.trim().split('/').pop();
+    while (parentCommand() !== 'sleep') {
+      assert.ok(Date.now() < execDeadline, 'the shell must become sleep before the background process is released');
+      await delay(20);
+    }
+    child.stdio[3].end('x');
     const deadline = Date.now() + 8000;
     let alive = true;
     while (alive && Date.now() < deadline) {
@@ -642,6 +652,7 @@ test('the shell liveness check treats an unreaped zombie as dead and a running p
     assert.doesNotThrow(() => process.kill(zombie, 0), 'the process must still be an unreaped zombie');
     assert.equal(await shellAlive(child.pid), true);
   } finally {
+    child.stdio[3].destroy();
     child.kill('SIGKILL');
   }
 });
