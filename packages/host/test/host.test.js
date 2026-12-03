@@ -17,9 +17,13 @@ const { OPS } = await import('../src/ops.js');
 const { ACP_AGENTS, ACP_REGISTRY_AGENTS } = await import('../src/agents/acp.js');
 const CLI = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 
-const root = mkdtempSync(join(tmpdir(), 'cortex-host-test-'));
 // Removed when the test process exits, after the shared host has closed, or when a signal stops it.
-removeOnExit([root]);
+// The list is registered before the folder exists and the folder is recorded in the same synchronous step
+// that creates it, so no signal can arrive between the two.
+const fixtures = [];
+removeOnExit(fixtures);
+const root = mkdtempSync(join(tmpdir(), 'cortex-host-test-'));
+fixtures.push(root);
 const home = join(root, 'home');
 const project = join(root, 'project');
 mkdirSync(home); mkdirSync(project);

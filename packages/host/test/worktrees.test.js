@@ -485,19 +485,24 @@ test('local commands drain stdout after the process exit event', async () => {
 test('a completed local command is not labelled timed out while a worker holds its pipe', { timeout: 20000 }, async (t) => {
   const { repo, hub, root } = setup();
   const release = join(root, 'release');
+  // The worker writes this once it has seen the release, as its last use of the fixture before it exits.
+  const gone = join(root, 'worker-gone');
   const run = localAdapter({ id: 'local-test' }).create({ cwd: repo, id: 'local-test' }, { store: hub.store });
   const worker = `
-    const { existsSync } = require('node:fs');
+    const { existsSync, writeFileSync } = require('node:fs');
     const end = Date.now() + 20000;
-    setInterval(() => { if (existsSync(process.argv[1]) || Date.now() >= end) process.exit(); }, 20);
+    setInterval(() => {
+      if (existsSync(process.argv[1])) { writeFileSync(process.argv[2], ''); process.exit(); }
+      if (Date.now() >= end) process.exit();
+    }, 20);
   `;
   const script = `
     const { spawn } = require('node:child_process');
     console.log('done');
-    spawn(process.execPath, ['-e', ${JSON.stringify(worker)}, process.argv[1]], { stdio: ['ignore', 1, 2] }).unref();
+    spawn(process.execPath, ['-e', ${JSON.stringify(worker)}, process.argv[1], process.argv[2]], { stdio: ['ignore', 1, 2] }).unref();
   `;
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const result = run.exec(process.execPath, ['-e', script, release], 2000);
+  const result = run.exec(process.execPath, ['-e', script, release, gone], 2000);
   const leader = run.child;
   const signal = AbortSignal.timeout(15000);
   try {
@@ -510,7 +515,13 @@ test('a completed local command is not labelled timed out while a worker holds i
     assert.equal(await result, 'done');
   } finally {
     writeFileSync(release, '');
+    // This file's fixtures are removed when its process exits, which can follow this test at once.
+    // Wait (real time, bounded) until the detached worker has seen the release and stopped using the fixture.
+    t.mock.timers.reset();
+    const deadline = Date.now() + 5000;
+    while (!existsSync(gone) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
   }
+  assert.equal(existsSync(gone), true, 'The detached worker did not confirm it stopped using the fixture');
 });
 
 test('adapter shutdown waits for its process group before close completes', { skip: process.platform === 'win32', timeout: 50000 }, async (t) => {
