@@ -375,13 +375,14 @@ function renderSide() {
       !window.CORTEX_DEMO && 'Notification' in window && window.Notification.permission !== 'denied' &&
         h('button', { class: 'btn quiet', title: 'Tell me when an agent needs an answer and this tab is hidden',
           'aria-pressed': String(tabAlerts), onclick: toggleTabAlerts }, 'Alerts'),
-      h('button', { class: 'btn primary', title: 'New session (n)', onclick: () => { location.hash = '#/new'; } }, 'New')),
+      // The replay answers session and race starts with 409, so it offers no way to start one.
+      !demo && h('button', { class: 'btn primary', title: 'New session (n)', onclick: () => { location.hash = '#/new'; } }, 'New')),
     h('div', { class: 'scroll' },
       notificationSettings,
       state.permissions.length ? [h('div', { class: 'label' }, 'Needs you'), state.permissions.map((p) => permCard(p, true))] : null,
       working.length ? [h('div', { class: 'label' }, 'Working'), working.map(row)] : null,
       rest.length ? [h('div', { class: 'label' }, 'Sessions'), rest.map(row)] : null,
-      !open.length ? h('div', { class: 'empty' }, h('h2', null, 'No sessions yet'), h('p', null, 'Start an agent in a folder on this machine. It keeps working when you close this tab.'), h('button', { class: 'btn primary', onclick: () => { location.hash = '#/new'; } }, 'Start a session')) : null),
+      !open.length ? h('div', { class: 'empty' }, h('h2', null, 'No sessions yet'), h('p', null, 'Start an agent in a folder on this machine. It keeps working when you close this tab.'), !demo && h('button', { class: 'btn primary', onclick: () => { location.hash = '#/new'; } }, 'Start a session')) : null),
     h('footer', { class: 'foot' }, !demo && [h('a', { href: '#/hosts' }, 'Hosts'), h('a', { href: '#/plans' }, 'Plans'), h('a', { href: '#/devices' }, 'Devices'), h('a', { href: '#/profiles' }, 'Profiles'), h('a', { href: '#/terminal' }, 'Terminal')], h('span', null, 'Agents can drive this host too:'), h('a', { href: endpoint('/llms.txt', active?.url), target: '_blank', rel: 'noopener' }, 'llms.txt'), h('a', { href: endpoint('/openapi.json', active?.url), target: '_blank', rel: 'noopener' }, 'openapi.json')));
 }
 
@@ -1312,7 +1313,7 @@ function renderMain() {
   if (r.name === 's') renderSession(r.id);
   else if (r.name === 'approval' && /^ses_[a-f0-9]{12}$/.test(r.id) && /^perm_[a-f0-9]{12}$/.test(r.permission)) {
     renderApproval(r.id, r.permission);
-  } else if (r.name === 'new') renderNew();
+  } else if (r.name === 'new' && !demo) renderNew();
   else if (r.name === 'race') renderRace(r.id);
   else if (r.name === 'profiles' && !demo) renderProfiles();
   else if (r.name === 'devices' && !demo) renderDevices();
@@ -1320,7 +1321,7 @@ function renderMain() {
   else if (r.name === 'plan' && r.id && !demo) renderPlan(r.id);
   else if (r.name === 'hosts' && !demo) renderHosts();
   else if (r.name === 'terminal' && !demo) renderTerminal(r.id);
-  else main.replaceChildren(h('div', { class: 'empty' }, h('h2', null, 'Pick a session, or start one'), h('p', null, typeof window !== 'undefined' && window.CORTEX_DEMO
+  else main.replaceChildren(h('div', { class: 'empty' }, h('h2', null, demo ? 'Pick a recorded session' : 'Pick a session, or start one'), h('p', null, typeof window !== 'undefined' && window.CORTEX_DEMO
     ? 'This page replays a saved session. No agent is running and nothing is sent.'
     : 'Vendor programs use their own login on this machine. The built-in loop sends the turn to the model server selected for the session.')));
   renderSide();
@@ -1447,7 +1448,7 @@ async function boot(message, retryCleanup = false) {
       return;
     }
     const open = state.sessions.filter((x) => x.state !== 'closed'); const at = open.findIndex((x) => x.id === route().id);
-    if (e.key === 'n') { e.preventDefault(); location.hash = '#/new'; }
+    if (e.key === 'n' && !demo) { e.preventDefault(); location.hash = '#/new'; }
     else if (e.key === 'j' && open.length) location.hash = `#/s/${open[Math.min(open.length - 1, at + 1)].id}`;
     else if (e.key === 'k' && open.length) location.hash = `#/s/${open[Math.max(0, at - 1)].id}`;
     else if (e.key === '/') { e.preventDefault(); document.querySelector('.composer textarea, .form textarea')?.focus(); }

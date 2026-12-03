@@ -19,7 +19,8 @@ test('Android advertises the pairing scheme and permits cleartext only at the pl
   const confirm = activity.indexOf('confirmButton', dialogStart);
   const dialog = activity.slice(dialogStart, confirm);
   assert.ok(dialog.includes('cleartextWarning(invite.origin)'));
-  assert.match(android('PairingInvite'), /This connection is not encrypted\. It works only on the local network\./);
+  assert.match(android('PairingInvite'), /This connection is not encrypted\. Cortex sends its device token to whatever answers at this address, so use it only on a network you trust\./);
+  assert.doesNotMatch(android('PairingInvite'), /works only on the local network/);
   const client = android('HostClient');
   const callAt = client.indexOf('private fun call');
   const opened = client.indexOf('openConnection', callAt);
@@ -87,11 +88,13 @@ test('Android pairing directions require a scanner that opens cortex links or ma
   const readme = read('README.md').split('## Android\n')[1].split('\n## ')[0];
   assert.match(readme, /scanner that opens `cortex:\/\/` links, or paste it into Cortex/);
   assert.doesNotMatch(readme, /app links/i);
-  assert.match(readme, /uses HTTPS, or HTTP on a local address with a warning that the connection is not encrypted and works only on the local network/);
+  assert.match(readme, /uses HTTPS, or HTTP to an address written as local .* with a warning that the connection is not encrypted\./);
+  assert.match(readme, /a saved HTTP pairing sends its token to whatever answers at that address, including on another network/);
+  assert.doesNotMatch(readme, /works only on the local network/);
   assert.doesNotMatch(readme, /requires an HTTPS host/);
   const behind = read('docs/SUPERIORITY.md').split('## Behind today\n')[1].split('\n## ')[0];
   assert.match(behind, /\| 15 \| Android \|/);
-  assert.match(behind, /uses HTTPS, or HTTP on a local address with a warning that the connection is not encrypted and works only on the local network/);
+  assert.match(behind, /uses HTTPS, or HTTP to an address written as local, with a warning that the connection is not encrypted; a saved HTTP pairing sends its token to whatever answers at that address/);
   assert.match(behind, /await Android toolchain verification/);
   assert.doesNotMatch(read('docs/SUPERIORITY.md').split('## Behind today\n')[0], /\| 15 \| Android \|/);
 });

@@ -533,8 +533,9 @@ async function branchRef(ctx, branch, field = 'branch') {
   return ref;
 }
 
-async function branchUpstreamRemote(ctx, ref) {
-  const name = await optionalGit(ctx, ['for-each-ref', '--format=%(upstream:remotename)', ref]);
+// The remote Git would push the branch to: its branch.<name>.remote setting, read with or without a merge entry.
+async function branchUpstreamRemote(ctx, branch) {
+  const name = await optionalGit(ctx, ['config', '--get', `branch.${branch}.remote`]);
   return name || undefined;
 }
 
@@ -591,7 +592,8 @@ async function bindLocalRepository(localPath) {
     else throw new Error('git entry');
   }
   if (canonical.includes('\n') || canonical.includes('\0')) throw new Error('path');
-  if (await statIfPresent(join(canonical, '.git'))) throw new Error('nested git');
+  // Git also tries <dir>/..git when <dir> is not a repository, so neither entry may exist.
+  if (await statIfPresent(join(canonical, '.git')) || await statIfPresent(join(canonical, '..git'))) throw new Error('nested git');
   return { path: localPath, canonical, configured, id: directoryIdentity(canonical) };
 }
 
@@ -602,7 +604,8 @@ async function guardPushDestination({ path, canonical, configured, id }) {
     if (await realpath(path) === configured &&
         await realpath(canonical) === canonical &&
         directoryIdentity(canonical) === id &&
-        !(await statIfPresent(join(canonical, '.git')))) return;
+        !(await statIfPresent(join(canonical, '.git'))) &&
+        !(await statIfPresent(join(canonical, '..git')))) return;
   } catch { /* The destination disappeared or became inaccessible. */ }
   throw new ApiError(409, 'push_rejected', DESTINATION_CHANGED,
     'Inspect the configured local remote and its branch before retrying.');
@@ -693,7 +696,7 @@ async function destination(ctx, remote, { push = false } = {}) {
   if (push && localPath) {
     try {
       const bound = await bindLocalRepository(localPath);
-      // The pack guard runs Git inside this directory, so a nested or sibling .git is not selected.
+      // The pack guard runs Git inside this directory and refuses a .git or ..git entry there before and after the pack.
       return { url: bound.canonical, github, helpers, localDestination: bound };
     } catch (error) {
       if (error instanceof ApiError) throw error;
@@ -726,8 +729,8 @@ async function push(ctx, input, home) {
   const repo = await checkout(ctx);
   const branch = input.branch ?? repo.branch;
   const ref = await branchRef(ctx, branch);
-  // A named branch uses its own upstream, or origin when it has none. An omitted branch keeps the checked-out upstream.
-  const requested = input.remote ?? (input.branch ? (await branchUpstreamRemote(ctx, ref)) ?? 'origin' : undefined);
+  // The branch pushes to its branch.<name>.remote, or to origin when none is set (the checked-out branch when omitted).
+  const requested = input.remote ?? (await branchUpstreamRemote(ctx, branch)) ?? 'origin';
   const remote = await remoteName(ctx, repo, requested);
   const sha = await optionalGit(ctx, ['rev-parse', '--verify', `${ref}^{commit}`]);
   if (!sha) throw new ApiError(400, 'bad_field', 'The branch has no local commit to push.', 'Choose an existing local branch with a commit.', 'branch');
@@ -749,7 +752,7 @@ async function push(ctx, input, home) {
       { timeout: REMOTE_TIMEOUT, env: transport.env, localDestination: transport.localDestination });
     } catch (error) {
       if (error instanceof ApiError) throw error;
-      if (destinationChanged(error.stderr)) {
+      if (transport.localDestination && destinationChanged(error.stderr)) {
         throw new ApiError(409, 'push_rejected', DESTINATION_CHANGED,
           'Inspect the configured local remote and its branch before retrying.');
       }
@@ -761,7 +764,7 @@ async function push(ctx, input, home) {
       }
     } catch (error) {
       if (error instanceof ApiError) throw error;
-      if (destinationChanged(error.stderr)) {
+      if (transport.localDestination && destinationChanged(error.stderr)) {
         throw new ApiError(409, 'push_rejected', DESTINATION_CHANGED,
           'Inspect the configured local remote and its branch before retrying.');
       }

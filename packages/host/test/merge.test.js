@@ -633,6 +633,48 @@ test('restart aborts a recorded conflicted race application whatever line ending
   }
 });
 
+test('restart recovery ignores a branch or tag named MERGE_HEAD', async (t) => {
+  // HARDEN-O r2 codex F1 / r3 grok F1: recovery read the name MERGE_HEAD, which also resolves refs/heads/MERGE_HEAD
+  // and refs/tags/MERGE_HEAD, so it kept the intent after the merge was aborted or completed.
+  for (const [label, kind] of [['conflicted, with a branch', 'branch'], ['completed, with a tag', 'tag']]) {
+    await t.test(label, async (subtest) => {
+      const f = await setup(subtest);
+      const race = await f.race('full', oneFile(f));
+      const merged = await f.ok('POST', race.url + '/merge', { pick: [{ racer: race.ids[0] }], message: 'Winner' });
+      f.write(f.repo, 'a.txt', 'from checkout\n');
+      f.git('commit', '-qam', 'Diverge');
+      const tip = f.git('rev-parse', 'HEAD');
+      await f.ok('POST', race.url + '/apply');
+      const saved = join(f.home, 'races.json');
+      const stored = JSON.parse(readFileSync(saved, 'utf8'));
+      stored[race.id].merge.intent = { kind: 'apply', target: { cwd: f.repo, branch: 'main', sha: tip }, merge_sha: merged.sha };
+      writeFileSync(saved, JSON.stringify(stored));
+      if (kind === 'branch') {
+        assert.throws(() => f.git('merge', '--no-ff', '--no-edit', merged.sha), { status: 1 });
+        f.git('branch', 'MERGE_HEAD', merged.sha);
+      } else {
+        f.write(f.repo, 'a.txt', 'from checkout\n');
+        f.git('merge', '-q', '--no-ff', '--no-edit', '-X', 'ours', merged.sha);
+        f.git('tag', 'MERGE_HEAD', merged.sha);
+      }
+      const applied = f.git('rev-parse', 'HEAD');
+      await f.restart();
+      const recovered = (await f.ok('GET', race.url)).merge;
+      assert.equal(recovered.intent, undefined);
+      assert.equal(f.git('status', '--porcelain'), '');
+      assert.throws(() => readFileSync(resolve(f.repo, f.git('rev-parse', '--git-path', 'MERGE_HEAD'))), { code: 'ENOENT' });
+      if (kind === 'branch') {
+        assert.equal(f.git('rev-parse', 'HEAD'), tip);
+        assert.equal(readFileSync(join(f.repo, 'a.txt'), 'utf8'), 'from checkout\n');
+        assert.equal(recovered.applied_sha, undefined);
+      } else {
+        assert.notEqual(applied, tip);
+        assert.equal(recovered.applied_sha, applied);
+      }
+    });
+  }
+});
+
 test('a race write retries startup reconciliation after a Git ref lock clears', async (t) => {
   const f = await setup(t);
   const race = await f.race('full', oneFile(f));

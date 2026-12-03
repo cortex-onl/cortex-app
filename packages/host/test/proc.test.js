@@ -89,3 +89,29 @@ for (const fault of [0, 'SIGTERM', 'SIGKILL']) {
     assert.equal(group.child.listenerCount('exit'), 0);
   });
 }
+
+test('stopChild does not signal the group number of an exited leader whose pid names another process', async () => {
+  const child = Object.assign(new EventEmitter(), { pid: 4242, cortexProcessGroup: true, exitCode: 0, signalCode: null });
+  const signals = [];
+  for (const live of [() => {}, () => { throw Object.assign(new Error('not permitted'), { code: 'EPERM' }); }]) {
+    await stopChild(child, {
+      platform: 'linux',
+      pidKill(pid, signal) { assert.deepEqual([pid, signal], [4242, 0]); live(); },
+      groupKill(pid, signal) { signals.push([pid, signal]); },
+    });
+  }
+  assert.deepEqual(signals, []);
+});
+
+test('an agent group that outlives the deadline fails with a stop code and fix', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const child = Object.assign(new EventEmitter(), { pid: 0x7fffffff, cortexProcessGroup: true, exitCode: 0, signalCode: null });
+  const stop = stopChild(child, {
+    platform: 'linux',
+    pidKill() { throw Object.assign(new Error('no such process'), { code: 'ESRCH' }); },
+    groupKill() {},
+  });
+  const failed = assert.rejects(stop, (error) => error.code === 'agent_stop_failed' && /still running/.test(error.fix));
+  t.mock.timers.tick(5000);
+  await failed;
+});

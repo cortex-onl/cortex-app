@@ -223,3 +223,14 @@ test('browser checkpoint review opens the selected window and restore requires c
   });
   assert.equal(review.textContent, 'Changes between checkpoints');
 });
+
+test('the replay offers no live-only way to start a session or race', () => {
+  // Site r8 codex F2: the replay showed New and an enabled Start form whose requests it refuses with 409.
+  const app = source('site/demo/app.js');
+  assert.match(app, /!demo && h\('button', \{ class: 'btn primary', title: 'New session \(n\)'/);
+  assert.match(app, /!demo && h\('button', \{ class: 'btn primary', onclick: \(\) => \{ location\.hash = '#\/new'; \} \}, 'Start a session'\)/);
+  assert.match(app, /else if \(r\.name === 'new' && !demo\) renderNew\(\);/);
+  assert.match(app, /if \(e\.key === 'n' && !demo\)/);
+  assert.match(app, /demo \? 'Pick a recorded session' : 'Pick a session, or start one'/);
+  assert.equal(app.match(/location\.hash = '#\/new'/g).length, 3);
+});

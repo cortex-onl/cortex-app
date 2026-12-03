@@ -336,7 +336,7 @@
            "full"
           ],
           "default": "ask",
-          "description": "For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. The host skips these prompts in full or for tools allowed for the session. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. In ask, Cortex offers one-time approval for supported Codex patch requests with a complete preview and verified in-folder targets. Existing targets must be regular files without links. Cortex refuses other patch requests in ask. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex declines explicit patch requests in edits. Cortex shows supported Codex app-server command approvals and human checkpoints. Trusted Codex commands can run without asking. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it. Full runs without an approval wait. In ask and edits, Cortex asks Codex to turn web search off and to start no MCP servers on app-server thread start, on thread resume, and on the exec JSON fallback. This app-server protocol has no approval for an MCP tool call. Cortex stops the turn when it sees a web search or MCP tool item in ask or edits and records a warning. Full keeps Codex's web search and MCP server defaults. In edits, the app server records a completed file change only when the session folder still has the device and inode saved when the session was created, every parent of a changed path is a real directory, an added or updated path (for a move, its new path) is a regular file with one link, and a deleted path (for a move, its old path) is either gone or still a regular file with one link. The exec JSON fallback records each file change Codex reports after the device and inode check and the link check, without that path check. Cortex checks the device and inode saved when the session was created before the Codex transport starts, before each turn, and when recording an edit, and does not replace that saved identity. In ask and edits, if a file change reported by Codex in either transport names a hard link or symbolic link in any path component inside the session folder, Cortex stops the turn and records a warning, because Codex may have written through that link before Cortex saw the change."
+          "description": "For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. The host skips built-in model loop, Claude Code and ACP prompts in full or for tools allowed for the session. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. In ask, Cortex offers one-time approval for supported Codex patch requests with a complete preview and verified in-folder targets. Existing targets must be regular files without links. Cortex refuses other patch requests in ask. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex declines explicit patch requests in edits. Cortex shows supported Codex app-server command approvals and human checkpoints. Trusted Codex commands can run without asking. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it. Full runs without an approval wait. In ask and edits, Cortex asks Codex to turn web search off and to start no MCP servers on app-server thread start, on thread resume, and on the exec JSON fallback. This app-server protocol has no approval for an MCP tool call. Cortex stops the turn when it sees a web search or MCP tool item in ask or edits and records a warning. Full keeps Codex's web search and MCP server defaults. In edits, the app server records a completed file change only when the session folder still has the device and inode saved when the session was created, every parent of a changed path is a real directory, an added or updated path (for a move, its new path) is a regular file with one link, and a deleted path (for a move, its old path) is either gone or still a regular file with one link. The exec JSON fallback records each file change Codex reports after the device and inode check and the link check, without that path check. Cortex checks the device and inode saved when the session was created before the Codex transport starts, before each turn, and when recording an edit, and does not replace that saved identity. In ask and edits, if a file change reported by Codex in either transport names a hard link or symbolic link in any path component inside the session folder, Cortex stops the turn and records a warning, because Codex may have written through that link before Cortex saw the change."
          },
          "title": {
           "type": "string",
@@ -869,7 +869,7 @@
   "/v1/sessions/{id}/changes": {
    "get": {
     "operationId": "sessions.changes",
-    "summary": "List changes since the last git commit or between two checkpoints, which can include edits from outside the turn. Return a bounded patch and explain when it is incomplete. A working-tree comparison uses raw file contents and skips submodule diffs. A cone sparse checkout compares skip-worktree entries by their staged contents, not their working-tree files, and lists changes inside the session folder. Untracked files are included unless Git ignores them. A rename is shown as a deletion and an addition. Skip-worktree paths are not deletions. A .git file or link that names another repository is not a repository. A registered linked worktree still compares that worktree.",
+    "summary": "List changes in a Git checkout since its last commit, or against an empty tree before the first commit, or between two checkpoints, which can include edits from outside the turn. Without a turn, a folder outside Git returns no patch. Return a bounded patch and explain when it is incomplete. A working-tree comparison uses raw file contents and skips submodule diffs. A cone sparse checkout compares skip-worktree entries by their staged contents, not their working-tree files, and lists changes inside the session folder. Untracked files are included unless the repository’s .gitignore files or .git/info/exclude ignore them; an excludes file set in Git configuration is not read. A rename is shown as a deletion and an addition. Skip-worktree paths are not deletions. A .git file or link that names another repository is not a repository. A registered linked worktree still compares that worktree.",
     "parameters": [
      {
       "name": "id",
@@ -894,7 +894,7 @@
       "name": "turn",
       "in": "query",
       "required": false,
-      "description": "Compare the folder at this turn’s start and end checkpoints. Omit to review changes since the last commit.",
+      "description": "Compare the folder at this turn’s start and end checkpoints. Omit to review a Git checkout’s changes since its last commit.",
       "schema": {
        "type": "integer"
       }
@@ -1126,7 +1126,7 @@
         "properties": {
          "remote": {
           "type": "string",
-          "description": "Configured remote name. Defaults to the branch’s upstream remote, or origin when it has no upstream. A local upstream requires an explicit remote."
+          "description": "Configured remote name. Defaults to the remote in the branch’s `branch.<name>.remote` setting, or origin when that is unset. A local remote (`.`) requires an explicit remote."
          },
          "branch": {
           "type": "string",
@@ -3131,7 +3131,7 @@
   "/v1/devices": {
    "get": {
     "operationId": "devices.list",
-    "summary": "List paired devices and their scopes and activity. A revocation date saved in the device list is returned without reading the revocation marker. Otherwise a readable marker supplies the date, and a marker that exists but cannot be read is revocation_unavailable and has no date.",
+    "summary": "List paired devices and their scopes and activity. A revocation date saved in the device list is returned without reading the revocation marker. Otherwise a marker file holding a valid date supplies the date, and a marker that cannot be checked, is not a regular file or holds no valid date is revocation_unavailable and has no date.",
     "parameters": [],
     "security": [
      {
@@ -3276,17 +3276,11 @@
       }
      },
      "default": {
-      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. A peer’s response can be relayed with its original status and body. Non-JSON bodies are labeled application/octet-stream. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
+      "description": "The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`. On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.",
       "content": {
        "application/json": {
         "schema": {
-         "description": "Host Error object or the JSON body relayed from the peer."
-        }
-       },
-       "application/octet-stream": {
-        "schema": {
-         "type": "string",
-         "format": "binary"
+         "$ref": "#/components/schemas/Error"
         }
        }
       }

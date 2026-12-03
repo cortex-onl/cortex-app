@@ -1,12 +1,14 @@
 // Claude Code, driven through the CLI's own streaming JSON mode on the person's machine under
 // the person's login. One process stays alive for the whole session; approvals arrive as
 // control requests and are answered from whichever surface the person (or an agent) is on.
-import { cliVersion, start, stopChild, kindOf, titleOf } from './proc.js';
+import { cliVersion, start, retryableStop, kindOf, titleOf } from './proc.js';
 import { onLines, clip, newId } from '../util.js';
 
 const MODE = { ask: 'manual', edits: 'acceptEdits', full: 'bypassPermissions' };
 
 class ClaudeRun {
+  #stopProcess = retryableStop({ graceful: true });
+
   constructor(session, io, cfg) { this.session = session; this.io = io; this.cfg = cfg; this.turn = null; this.sawDelta = false; }
 
   ensure() {
@@ -21,6 +23,8 @@ class ClaudeRun {
     onLines(proc.stdout, (line) => { let msg; try { msg = JSON.parse(line); } catch { return; } this.onMessage(msg); });
     proc.on('exit', (code) => {
       this.proc = null;
+      // Stop anything Claude Code left in its process group, and keep the handle until that is confirmed.
+      this.#stopProcess(proc);
       if (this.turn) {
         const err = new Error(`Claude Code exited (code ${code}). ${proc.stderrTail.trim().split('\n').slice(-3).join(' ')}`.trim());
         err.code = 'agent_exited'; err.fix = 'Run `claude` in a terminal on this machine to check that it starts and is signed in, then send the message again.';
@@ -31,7 +35,8 @@ class ClaudeRun {
 
   send(obj) { this.proc?.stdin.write(JSON.stringify(obj) + '\n'); }
 
-  prompt(text) {
+  async prompt(text) {
+    if (!this.proc) await this.#stopProcess();
     this.ensure();
     return new Promise((resolve, reject) => {
       this.turn = { resolve, reject };
@@ -102,7 +107,7 @@ class ClaudeRun {
   }
 
   interrupt() { this.send({ type: 'control_request', request_id: newId('int'), request: { subtype: 'interrupt' } }); }
-  close() { return stopChild(this.proc, { graceful: true }); }
+  close() { return this.#stopProcess(this.proc); }
 }
 
 export const claude = {

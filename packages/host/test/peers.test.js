@@ -780,6 +780,10 @@ test('the peer operations appear in OpenAPI, the host guide, MCP and the HTTP cl
   const localError = api.paths['/v1/peers'].get.responses.default;
   assert.match(localError.description, /JSON refusals.*error.*code.*message.*fix/);
   assert.deepEqual(Object.keys(localError.content), ['application/json']);
+  // FIX-R5 r2 grok F1: memory.propose sits under a session path but answers locally, so it relays nothing.
+  const memoryError = api.paths['/v1/sessions/{id}/memory'].post.responses.default;
+  assert.deepEqual(Object.keys(memoryError.content), ['application/json']);
+  assert.doesNotMatch(memoryError.description, /relayed/);
   assert.match(guide, /non-JSON bodies use application\/octet-stream/);
   const options = { base: a.base, token: a.token };
   await callOp('peers.add', { name: 'here', url: a.base, token: 'x'.repeat(43) }, options);

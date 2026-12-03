@@ -1,7 +1,7 @@
 // A race build uses a private index for review and a linked worktree for its commit.
 // Only a race permission decision can merge that commit into the original checkout.
 import { execFile } from 'node:child_process';
-import { access, copyFile, lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { access, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { raceChanges } from './changes.js';
@@ -98,6 +98,14 @@ async function protectIgnored(git, files) {
 
 async function gitPath(git, cwd, name) {
   return resolve(cwd, (await git(['rev-parse', '--git-path', name])).replace(/\n$/, ''));
+}
+// Git records an in-progress merge in the MERGE_HEAD file of the Git directory. Read that file as Git reads a ref
+// file (an object name, then the end or whitespace), so a branch or tag named MERGE_HEAD is not taken for a merge.
+async function mergeHead(git, cwd) {
+  let text;
+  try { text = await readFile(await gitPath(git, cwd, 'MERGE_HEAD'), 'utf8'); }
+  catch (error) { if (error.code === 'ENOENT') return ''; throw error; }
+  return /^([0-9a-f]{40}|[0-9a-f]{64})(?:\s|$)/i.exec(text)?.[1].toLowerCase() ?? '';
 }
 async function exists(path) {
   try { await access(path); return true; }
@@ -308,9 +316,8 @@ export class RaceMerges {
           const { target, merge_sha: mergeSha } = merge.intent;
           if (!source.working || source.repo !== target.cwd || mergeSha !== merge.sha || !oid.test(mergeSha)) throw stale();
           const tip = await branchTip(source.git, target.branch);
-          // Read MERGE_HEAD the way Git does (as the live apply path below does), not by its bytes: any ending
-          // Git accepts names the same commit (HARDEN-A grok r1 F1).
-          const inProgress = async () => (await source.git(['rev-parse', '--verify', '-q', 'MERGE_HEAD'], { accepts: [1] })).trim();
+          // Any ending Git accepts names the same commit (HARDEN-A grok r1 F1), and only the MERGE_HEAD file counts.
+          const inProgress = () => mergeHead(source.git, source.repo);
           if (await inProgress() === mergeSha) {
             if (tip !== target.sha) throw stale();
             if ([...this.hub.checkpoints.active.keys()].some((session) => overlaps(target, session))) throw busy();
@@ -498,8 +505,7 @@ export class RaceMerges {
             GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `branch.${target.branch}.mergeOptions`, GIT_CONFIG_VALUE_0: '',
           } });
         } catch {
-          const mergeHead = (await git(['rev-parse', '--verify', '-q', 'MERGE_HEAD'], { accepts: [1] })).trim();
-          if (mergeHead === merge.sha) await git(['merge', '--abort']);
+          if (await mergeHead(git, repo) === merge.sha) await git(['merge', '--abort']);
           delete merge.intent;
           this.hub.saveRaces();
           throw checkoutConflict();

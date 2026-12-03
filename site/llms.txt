@@ -28,7 +28,7 @@ When an ACP agent reports a completed edit or command in `ask`, or a completed c
 
 The built-in model loop needs streaming chat completions that accept tool definitions and return streamed tool calls. Detection also needs model discovery. The replay includes an Ollama turn. A scripted test exercises an OpenAI-compatible endpoint. An LM Studio adapter is included.
 
-The built-in file tools resolve paths at the time of the call and refuse paths that resolve outside the session folder. The host rechecks the recorded folder’s identity before file I/O. The path checks assume that directory entries and links stay in place between the check and I/O. Directory listings show link names as entries and mark directories with a slash.
+The built-in file tools resolve paths at the time of the call and refuse paths that resolve outside the session folder. The host rechecks the recorded folder’s identity before file I/O. The path checks assume that directory entries and links stay in place between the check and I/O. Directory listings omit `.git` and `node_modules`, show at most 300 entries without saying when more exist, show link names as entries and mark directories with a slash.
 
 On macOS and Linux, interrupt sends one SIGTERM to a running built-in command’s process group. Closing the session waits for the group and sends SIGKILL if it is still running. A process that leaves the group can keep running.
 
@@ -54,7 +54,7 @@ After a race, the browser can select bounded worktree changes and the host can b
 
 Applying that branch requires approval and can stop on checkout conflicts.
 
-Commit, push and pull request operations require the owner token or a device granted `git`. A race merge needs `control` to build and request, and is merged into the checkout after an `approve` decision allows it. <!-- claim:C254 -->
+Commit, push and pull request operations require the owner token or a device granted `git`. A race merge needs `control` to build and request it, and a credential with `approve` can answer the request with `allow`, which attempts the merge into the checkout. <!-- claim:C254 -->
 
 The clients can commit named files. A selected staged version takes precedence. <!-- claim:C250 -->
 

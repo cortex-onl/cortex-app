@@ -428,6 +428,31 @@ test('Git push of a named branch with no upstream publishes to origin when the c
   assert.equal(headOrNull(other, 'refs/heads/feature'), null);
 });
 
+test('Git push uses a branch remote set without a merge entry', async (t) => {
+  const { root, repo, remote, ok, call, session } = await setup(t, { bare: true });
+  const other = join(root, 'other.git');
+  git(root, 'init', '-q', '--bare', '-b', 'main', other);
+  git(repo, 'remote', 'add', 'other', other);
+  git(repo, 'push', '-u', 'origin', 'main');
+  git(repo, 'checkout', '-qb', 'feature');
+  git(repo, 'commit', '--allow-empty', '-qm', 'feature work');
+  const sha = git(repo, 'rev-parse', 'HEAD');
+  git(repo, 'checkout', '-q', 'main');
+  git(repo, 'config', 'branch.feature.remote', 'other');
+  const id = await session();
+  assert.deepEqual(await ok('POST', id + '/git/push', { branch: 'feature' }), { sha, branch: 'feature', remote: 'other' });
+  assert.equal(git(other, 'rev-parse', 'refs/heads/feature'), sha);
+  assert.equal(headOrNull(remote, 'refs/heads/feature'), null);
+  git(repo, 'config', 'branch.feature.remote', '.');
+  git(repo, 'commit', '--allow-empty', '-qm', 'main work');
+  git(repo, 'branch', '-f', 'feature', 'HEAD');
+  const local = await call('POST', id + '/git/push', { branch: 'feature' });
+  assert.equal(local.status, 409);
+  assert.equal(local.data.error?.code, 'no_remote');
+  assert.equal(git(other, 'rev-parse', 'refs/heads/feature'), sha);
+  assert.equal(headOrNull(remote, 'refs/heads/feature'), null);
+});
+
 test('Git push keeps an explicit remote ahead of the named branch upstream', async (t) => {
   const { repo, remote, ok, session } = await setup(t, { bare: true });
   git(repo, 'push', '-u', 'origin', 'main');
@@ -1176,6 +1201,58 @@ process.exit(child.status ?? 1);
   assert.equal(headOrNull(other, 'refs/heads/main'), null);
   assert.equal(existsSync(join(remote, 'refs', 'heads', 'main')), false);
 });
+
+test('Git push refuses a ..git entry that would send a local push to another repository', async (t) => {
+  const { root, repo, call, session } = await setup(t, { bare: true });
+  const other = join(root, 'other.git');
+  const marker = join(root, 'hook-ran');
+  git(root, 'init', '-q', '--bare', '-b', 'main', other);
+  writeFileSync(join(other, 'hooks', 'post-receive'), `#!${process.execPath}
+require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran\\n');
+`, { mode: 0o755 });
+  const plain = join(root, 'plain');
+  mkdirSync(plain);
+  symlinkSync(other, join(plain, '..git'));
+  git(repo, 'remote', 'set-url', 'origin', plain);
+  const linked = await call('POST', (await session()) + '/git/push', {});
+  assert.equal(linked.status, 409);
+  assert.equal(linked.data.error?.code, 'push_rejected');
+  rmSync(join(plain, '..git'));
+  writeFileSync(join(plain, '..git'), `gitdir: ${other}\n`);
+  const gitfile = await call('POST', (await session()) + '/git/push', {});
+  assert.equal(gitfile.status, 409);
+  assert.equal(gitfile.data.error?.code, 'push_rejected');
+  assert.equal(existsSync(marker), false);
+  assert.equal(headOrNull(other, 'refs/heads/main'), null);
+});
+
+for (const name of ['.git', '..git']) {
+  test(`Git push pack guard refuses a ${name} entry created after the host's check`, async (t) => {
+    const { root, remote, call, session } = await setup(t, { bare: true });
+    const other = join(root, 'other.git');
+    const marker = join(root, 'hook-ran');
+    git(root, 'init', '-q', '--bare', '-b', 'main', other);
+    writeFileSync(join(other, 'hooks', 'post-receive'), `#!${process.execPath}
+require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran\\n');
+`, { mode: 0o755 });
+    const link = join(remote, name);
+    installGitWrapper(root, (gitBin) => `#!${process.execPath}
+const { spawnSync } = require('node:child_process');
+const { symlinkSync } = require('node:fs');
+const args = process.argv.slice(2);
+if (args.includes('push')) symlinkSync(${JSON.stringify(other)}, ${JSON.stringify(link)});
+const child = spawnSync(${JSON.stringify(gitBin)}, args, { stdio: 'inherit' });
+process.exit(child.status ?? 1);
+`);
+    const response = await call('POST', (await session()) + '/git/push', {});
+    assert.equal(response.status, 409);
+    assert.equal(response.data.error?.code, 'push_rejected');
+    assert.equal(response.data.error?.message, 'The local push destination changed during the operation.');
+    assert.equal(existsSync(marker), false);
+    assert.equal(headOrNull(other, 'refs/heads/main'), null);
+    assert.equal(existsSync(join(remote, 'refs', 'heads', 'main')), false);
+  });
+}
 
 test('Git push refuses a .git entry that is not a repository directory or gitfile', async (t) => {
   const { root, repo, remote, call, session } = await setup(t, { bare: true });

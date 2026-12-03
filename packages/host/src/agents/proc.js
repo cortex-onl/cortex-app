@@ -51,11 +51,21 @@ export const procHooks = { groupExited: darwinGroupExited };
 
 /** Wait for the agent process group to stop before a caller removes its working folder. */
 export function stopChild(child, { graceful = false, platform = process.platform, groupKill = process.kill,
-  groupExited = procHooks.groupExited } = {}) {
+  pidKill = process.kill, groupExited = procHooks.groupExited } = {}) {
   if (!child?.pid) return;
   const grouped = child.cortexProcessGroup && platform !== 'win32';
   const darwinGroup = grouped && platform === 'darwin';
   const exited = () => child.exitCode !== null || child.signalCode !== null;
+  if (grouped && exited()) {
+    // A process ID is not reused while a process group with that ID exists. Once the leader has exited, a live
+    // process with its number means the group has ended, so do not signal a group that is no longer the agent's.
+    try {
+      pidKill(child.pid, 0);
+      return;
+    } catch (error) {
+      if (error?.code === 'EPERM') return;
+    }
+  }
   let permissionError;
   const signal = (name) => {
     try {
@@ -98,9 +108,13 @@ export function stopChild(child, { graceful = false, platform = process.platform
     };
     const check = setInterval(checkGroup, darwinGroup ? 200 : 40);
     const kill = setTimeout(() => { try { signal('SIGKILL'); } catch (error) { finish(error); } }, 1500);
-    const deadline = setTimeout(() => finish(permissionError || new Error('The agent process group did not exit.')), 5000);
+    const deadline = setTimeout(() => finish(permissionError || Object.assign(new Error('The agent process group did not exit.'), {
+      code: 'agent_stop_failed',
+      fix: 'A process from the earlier agent run is still running in its process group. End that process, then send the message again.',
+    })), 5000);
     child.once('exit', checkGroup);
-    if (graceful) child.stdin.end();
+    // An exited leader cannot read its input, so the rest of its group gets SIGTERM.
+    if (graceful && !exited()) child.stdin.end();
     else {
       try { signal('SIGTERM'); } catch (error) { finish(error); }
     }
@@ -110,12 +124,12 @@ export function stopChild(child, { graceful = false, platform = process.platform
 
 // A disconnected transport may still have a live process group. Retain its child
 // until a stop succeeds, and share an in-progress stop with concurrent callers.
-export function retryableStop() {
+export function retryableStop(options) {
   let child, pending;
   return (proc) => {
     if (proc) child = proc;
     if (!child || pending) return pending;
-    pending = Promise.resolve().then(() => stopChild(child)).then(() => {
+    pending = Promise.resolve().then(() => stopChild(child, options)).then(() => {
       child = null;
     }).finally(() => { pending = null; });
     pending.catch(() => {}); // A transport event can initiate the stop.

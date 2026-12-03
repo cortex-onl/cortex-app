@@ -336,7 +336,8 @@ test('revoking a corrupt revocation marker writes a valid revocation and keeps t
 test('the devices.list description says when the revocation marker is read', () => {
   const summary = OPS.find((op) => op.name === 'devices.list').summary;
   assert.match(summary, /A revocation date saved in the device list is returned without reading the revocation marker\./);
-  assert.match(summary, /a marker that exists but cannot be read is revocation_unavailable and has no date\./);
+  assert.match(summary, /Otherwise a marker file holding a valid date supplies the date, and a marker that cannot be checked, is not a regular file or holds no valid date is revocation_unavailable and has no date\./);
+  assert.doesNotMatch(summary, /readable marker supplies/);
 });
 
 test('working tree review uses a raw diff with a read token', async (t) => {

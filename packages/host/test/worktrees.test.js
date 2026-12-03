@@ -13,7 +13,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { removeOnExit } from './temp-cleanup.js';
 import { runInNewContext } from 'node:vm';
 import { acpAdapter } from '../src/agents/acp.js';
-import { codex } from '../src/agents/codex.js';
+import { codex, codexLocal } from '../src/agents/codex.js';
+import { claude } from '../src/agents/claude.js';
 import { localAdapter } from '../src/agents/local.js';
 import { procHooks } from '../src/agents/proc.js';
 import { Hub } from '../src/hub.js';
@@ -807,6 +808,9 @@ test('worktree removal retries unconfirmed ACP and Codex app-server stops', { sk
         assert.ok(existsSync(session.cwd));
         denied = false;
         assert.equal((await remove()).worktree_removed, true);
+        // The folder went only after the agent's process group was gone.
+        if (process.platform === 'darwin') assert.equal(await groupExited(-group), true);
+        else assert.throws(() => kill(group, 0), { code: 'ESRCH' });
         group = undefined;
       } finally {
         signal.mock.restore();
@@ -815,6 +819,67 @@ test('worktree removal retries unconfirmed ACP and Codex app-server stops', { sk
           // Cleanup only; macOS reports EPERM for a group whose members exited but are not reaped.
           try { kill(group, 'SIGKILL'); }
           catch (err) { if (err.code !== 'ESRCH' && err.code !== 'EPERM') throw err; }
+        }
+        await fixture.hub.shutdown();
+      }
+    });
+  }
+});
+
+test('worktree removal stops what Codex exec or Claude Code left in its process group after exiting', { skip: process.platform === 'win32' }, async (t) => {
+  // Each fake agent answers one turn, leaves a worker in its own process group, then exits.
+  const leave = `require('node:child_process').spawn(process.execPath, ['-e', 'require("node:fs").writeFileSync(process.env.MARKER, String(process.pid)); setInterval(() => {}, 1000);'], { stdio: 'ignore' }).unref();`;
+  const out = 'const out = (m) => process.stdout.write(JSON.stringify(m) + "\\n");\n' +
+    'process.on("exit", () => require("node:fs").writeFileSync(process.env.MARKER + ".exited", ""));';
+  for (const [adapter, body] of [
+    [codexLocal, `process.stdin.resume();
+process.stdin.on('end', () => {
+  ${leave}
+  out({ type: 'thread.started', thread_id: 't1' });
+  out({ type: 'turn.completed', usage: {} });
+  setTimeout(() => process.exit(0), 100);
+});`],
+    [claude, `require('node:readline').createInterface({ input: process.stdin }).once('line', () => {
+  ${leave}
+  out({ type: 'system', subtype: 'init', session_id: 'c1', model: 'm' });
+  out({ type: 'result', subtype: 'success', session_id: 'c1', result: 'ok', usage: {} });
+  setTimeout(() => process.exit(0), 100);
+});`],
+  ]) {
+    await t.test(adapter.id, async () => {
+      const fixture = setup();
+      const dir = tempDir('cortex-agent-');
+      const marker = join(dir, 'worker.pid');
+      const command = join(dir, 'agent');
+      writeFileSync(command, `#!${process.execPath}\n${out}\n${body}\n`, { mode: 0o755 });
+      fixture.adapters.set(adapter.id, adapter);
+      fixture.hub.config.agents = { [adapter.id]: { command, env: { MARKER: marker } } };
+      let pid;
+      try {
+        const session = await ownSession(fixture, { agent: adapter.id, mode: 'full', model: 'm' });
+        const turn = fixture.hub.prompt(session.id, 'fixture');
+        assert.equal((await fixture.hub.wait(session.id, { after: turn.after, timeout_s: 10 })).reason, 'turn_completed');
+        for (let i = 0; i < 100 && !existsSync(marker); i++) await delay(50);
+        pid = Number(readFileSync(marker, 'utf8'));
+        // Close only after the agent itself has exited: a live agent's group was already stopped on close.
+        for (let i = 0; i < 100 && !existsSync(marker + '.exited'); i++) await delay(50);
+        assert.ok(existsSync(marker + '.exited'));
+        await delay(300);
+        const closed = await fixture.hub.close(session.id, { worktree: 'remove', force: true });
+        assert.equal(closed.worktree_removed, true);
+        assert.equal(closed.agent_stopped, true);
+        assert.equal(existsSync(session.cwd), false);
+        let alive = true;
+        for (let i = 0; i < 40 && alive; i++) {
+          try { process.kill(pid, 0); await delay(25); }
+          catch (err) { assert.equal(err.code, 'ESRCH'); alive = false; }
+        }
+        assert.equal(alive, false, 'the worker the agent left in its group was stopped');
+        pid = undefined;
+      } finally {
+        if (pid) {
+          try { process.kill(pid, 'SIGKILL'); }
+          catch (err) { if (err.code !== 'ESRCH') throw err; }
         }
         await fixture.hub.shutdown();
       }

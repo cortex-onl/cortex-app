@@ -15,7 +15,9 @@ class CodexRun {
 
   constructor(session, io, cfg, extra) { this.session = session; this.io = io; this.cfg = cfg; this.extra = extra; }
 
-  prompt(text) {
+  async prompt(text) {
+    // A group left by the previous turn's process must be confirmed stopped before a new process starts.
+    await this.#stopProcess();
     const s = this.session;
     const args = ['exec'];
     if (s.native.thread_id) args.push('resume', s.native.thread_id);
@@ -108,6 +110,8 @@ class CodexRun {
         }
       });
       proc.on('exit', (code) => {
+        // Stop anything the process left in its group, and keep the handle until that is confirmed.
+        this.#stopProcess(proc);
         if (settled || stoppedNetwork) return;
         settled = true;
         if (this.proc === proc) this.proc = null;

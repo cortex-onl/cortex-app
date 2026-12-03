@@ -439,13 +439,33 @@ test('untracked files are included and a rename is a deletion and an addition', 
   assert.match(result.patch, /\n\+fresh\n/);
 });
 
+test('untracked files honor the repository ignore files but not an excludes file set in Git configuration', async (t) => {
+  // HARDEN-T r1 codex F2: Cortex runs Git with core.excludesFile=/dev/null and no global config.
+  const root = rootDir(t);
+  const repo = join(root, 'repo');
+  repoWithCommit(repo, '.gitignore', 'ignored-by-gitignore.txt\n');
+  mkdirSync(join(repo, '.git', 'info'), { recursive: true });
+  writeFileSync(join(repo, '.git', 'info', 'exclude'), 'ignored-by-info-exclude.txt\n');
+  writeFileSync(join(root, 'configured-excludes'), 'listed-despite-config.txt\n');
+  git(repo, ['config', 'core.excludesFile', join(root, 'configured-excludes')]);
+  for (const name of ['ignored-by-gitignore.txt', 'ignored-by-info-exclude.txt', 'listed-despite-config.txt', 'plain.txt']) {
+    writeFileSync(join(repo, name), `${name}\n`);
+  }
+  assert.equal(git(repo, ['ls-files', '--others', '--exclude-standard']).trim(), 'plain.txt');
+  const result = await changes(realpathSync(repo));
+  assert.equal(result.git, true, result.summary);
+  const listed = result.files.map((file) => file.path).sort();
+  assert.deepEqual(listed, ['listed-despite-config.txt', 'plain.txt']);
+  assert.match(result.patch, /\+listed-despite-config\.txt\n/);
+});
+
 test('the published cone sparse sentence describes the session folder', () => {
   const summary = OPS.find((op) => op.name === 'sessions.changes').summary;
   const root = fileURLToPath(new URL('../../..', import.meta.url));
   const texts = [summary, ...['docs/CLAIMS.md', 'README.md', 'site/index.md', 'site/index.html'].map((rel) => readFileSync(join(root, rel), 'utf8'))];
   for (const text of texts) {
     assert.match(text, /compares skip-worktree entries by their staged contents, not their working-tree files, and lists changes inside the session folder/);
-    assert.match(text, /Untracked files are included unless Git ignores them\./);
+    assert.match(text, /Untracked files are included unless the repository’s \.gitignore files or \.git\/info\/exclude ignore them; an excludes file set in Git configuration is not read\./);
     assert.doesNotMatch(text, /keeps skip-worktree entries out of the review/);
     assert.match(text, /A rename is shown as a deletion and an addition/);
     assert.doesNotMatch(text, /lists the same paths as/);

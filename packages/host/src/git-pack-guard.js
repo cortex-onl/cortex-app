@@ -16,20 +16,27 @@ function main() {
       !/^\d+$/.test(dev) || !/^\d+$/.test(ino)) refuse();
   try { process.chdir(repo); }
   catch { refuse(); }
-  let current;
-  try { current = lstatSync('.', { bigint: true }); }
-  catch { refuse(); }
-  if (!current.isDirectory() || String(current.dev) !== dev || String(current.ino) !== ino) refuse();
-  try {
-    lstatSync('./.git');
-    refuse();
-  } catch (error) {
-    if (!error || error.code !== 'ENOENT') refuse();
-  }
-  const child = spawn(pack, ['.'], { stdio: 'inherit', env: process.env });
+  const absent = (name) => {
+    try { lstatSync(name); }
+    catch (error) { return Boolean(error) && error.code === 'ENOENT'; }
+    return false;
+  };
+  // For "." Git tries ./.git, then ., then ..git/.git and ..git. Either entry would send the pack elsewhere.
+  const unchanged = () => {
+    let current;
+    try { current = lstatSync('.', { bigint: true }); }
+    catch { return false; }
+    return current.isDirectory() && String(current.dev) === dev && String(current.ino) === ino &&
+      absent('./.git') && absent('./..git');
+  };
+  if (!unchanged()) refuse();
+  // upload-pack --strict enters "." only, so a confirmation never reads another repository.
+  const child = spawn(pack, pack === 'git-upload-pack' ? ['--strict', '.'] : ['.'], { stdio: 'inherit', env: process.env });
   child.on('error', () => process.exit(1));
   child.on('exit', (code, signal) => {
     if (signal) process.exit(1);
+    // An entry created while the pack ran may have taken the write. Report it so the host does not answer success.
+    if (!unchanged()) refuse();
     process.exit(code === null ? 1 : code);
   });
 }
