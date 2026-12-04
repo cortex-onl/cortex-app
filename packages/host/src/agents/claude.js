@@ -8,6 +8,9 @@ const MODE = { ask: 'manual', edits: 'acceptEdits', full: 'bypassPermissions' };
 
 class ClaudeRun {
   #stopProcess = retryableStop({ graceful: true });
+  #closed = false;
+  #waiting = false;
+  #halted = false;
 
   constructor(session, io, cfg) { this.session = session; this.io = io; this.cfg = cfg; this.turn = null; this.sawDelta = false; }
 
@@ -36,7 +39,14 @@ class ClaudeRun {
   send(obj) { this.proc?.stdin.write(JSON.stringify(obj) + '\n'); }
 
   async prompt(text) {
-    if (!this.proc) await this.#stopProcess();
+    if (!this.proc) {
+      // Close or interrupt while the previous group's stop is confirmed ends the turn before Claude Code starts
+      // (HARDEN-U codex r1 F2).
+      this.#waiting = true;
+      this.#halted = false;
+      try { await this.#stopProcess(); } finally { this.#waiting = false; }
+      if (this.#closed || this.#halted) { this.#halted = false; return { stop_reason: 'cancelled' }; }
+    }
     this.ensure();
     return new Promise((resolve, reject) => {
       this.turn = { resolve, reject };
@@ -106,8 +116,11 @@ class ClaudeRun {
     this.send({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response } });
   }
 
-  interrupt() { this.send({ type: 'control_request', request_id: newId('int'), request: { subtype: 'interrupt' } }); }
-  close() { return this.#stopProcess(this.proc); }
+  interrupt() {
+    if (!this.proc && this.#waiting) { this.#halted = true; return; }
+    this.send({ type: 'control_request', request_id: newId('int'), request: { subtype: 'interrupt' } });
+  }
+  close() { this.#closed = true; return this.#stopProcess(this.proc); }
 }
 
 export const claude = {

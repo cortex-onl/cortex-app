@@ -75,7 +75,7 @@ for (const fault of [0, 'SIGTERM', 'SIGKILL']) {
     assert.deepEqual(group.inspections, [group.child.pid]);
     assert.equal(group.settled, false);
     t.mock.timers.tick(3500);
-    await assert.rejects(group.stop, (error) => error === group.denied);
+    await assert.rejects(group.stop, (error) => error.code === 'agent_stop_failed' && error.cause === group.denied && /still running/.test(error.fix));
     assert.equal(group.child.listenerCount('exit'), 0);
   });
 
@@ -83,7 +83,7 @@ for (const fault of [0, 'SIGTERM', 'SIGKILL']) {
     const group = processGroup(t, 'darwin', fault);
     await Promise.resolve();
     t.mock.timers.tick(5000);
-    await assert.rejects(group.stop, (error) => error === group.denied);
+    await assert.rejects(group.stop, (error) => error.code === 'agent_stop_failed' && error.cause === group.denied && /still running/.test(error.fix));
     assert.ok(group.calls.includes(fault));
     assert.deepEqual(group.inspections, []);
     assert.equal(group.child.listenerCount('exit'), 0);
@@ -112,6 +112,45 @@ test('an agent group that outlives the deadline fails with a stop code and fix',
     groupKill() {},
   });
   const failed = assert.rejects(stop, (error) => error.code === 'agent_stop_failed' && /still running/.test(error.fix));
+  t.mock.timers.tick(5000);
+  await failed;
+});
+
+test('stopChild stops signalling once the exited leader\'s pid names another process during the stop', async (t) => {
+  // HARDEN-U codex r1 F3: the reuse check ran once, before the stop; later probes and SIGKILL used the number.
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const child = Object.assign(new EventEmitter(), { pid: 0x7fffffff, cortexProcessGroup: true, exitCode: null, signalCode: null });
+  const signals = [];
+  let reusedPid = false;
+  const stop = stopChild(child, {
+    platform: 'linux',
+    pidKill() {
+      if (reusedPid) return;
+      throw Object.assign(new Error('no such process'), { code: 'ESRCH' });
+    },
+    groupKill(pid, signal) { signals.push(signal); },
+  });
+  assert.deepEqual(signals, [0, 'SIGTERM']);
+  // The leader exits, its group ends, and a new process takes the number.
+  child.exitCode = 0;
+  reusedPid = true;
+  child.emit('exit', 0, null);
+  t.mock.timers.tick(5000);
+  await stop;
+  assert.deepEqual(signals, [0, 'SIGTERM'], 'no probe or SIGKILL reached the reused number');
+});
+
+test('a Darwin group that outlives the deadline after EPERM fails with the stop code and fix', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const child = Object.assign(new EventEmitter(), { pid: 0x7fffffff, cortexProcessGroup: true, exitCode: 0, signalCode: null });
+  const denied = Object.assign(new Error('not permitted'), { code: 'EPERM' });
+  const stop = stopChild(child, {
+    platform: 'darwin',
+    pidKill() { throw Object.assign(new Error('no such process'), { code: 'ESRCH' }); },
+    groupKill(pid, signal) { if (signal === 0) return; throw denied; },
+    async groupExited() { return false; },
+  });
+  const failed = assert.rejects(stop, (error) => error.code === 'agent_stop_failed' && error.cause === denied && /still running/.test(error.fix));
   t.mock.timers.tick(5000);
   await failed;
 });

@@ -7,7 +7,7 @@ import java.net.URLDecoder
 internal data class PairingInvite(val origin: URI, val code: String) {
     companion object {
         private val codeFormat = Regex("[0-9A-Za-z]{4}-[0-9A-Za-z]{4}")
-        const val CLEARTEXT_WARNING = "This connection is not encrypted. Cortex sends its device token to whatever answers at this address, so use it only on a network you trust."
+        const val CLEARTEXT_WARNING = "This connection is not encrypted. Cortex sends its device token to whatever answers at this address, including after this phone moves to another network, so use it only on a network you trust."
         const val PUBLIC_HTTP_REFUSAL = "This HTTP address is not on the local network. Use HTTPS."
         const val ORIGIN_REFUSAL = "Android pairing and requests require a valid HTTPS origin, or HTTP on a local address."
 

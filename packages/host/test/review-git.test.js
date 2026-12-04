@@ -459,6 +459,39 @@ test('untracked files honor the repository ignore files but not an excludes file
   assert.match(result.patch, /\+listed-despite-config\.txt\n/);
 });
 
+test('every published copy says Git status can contact GitHub and when a folder has no patch', async () => {
+  // Site r9 codex F1 and F4, HARDEN-U codex r1 F7.
+  const root = fileURLToPath(new URL('../../..', import.meta.url));
+  const read = (rel) => readFileSync(join(root, rel), 'utf8');
+  const { llmsTxt } = await import('../src/docs.js');
+  const plain = (text) => text.replace(/<\/?code>/g, '`');
+  for (const text of [...['README.md', 'site/index.md', 'site/index.html', 'docs/CLAIMS.md'].map(read), llmsTxt()].map(plain)) {
+    assert.match(text, /Git status runs the installed GitHub CLI’s `gh auth status`, which can contact the GitHub hosts the CLI is signed in to with that sign-in, and the browser and iPhone Changes views load Git status\./);
+  }
+  for (const rel of ['README.md', 'site/index.md', 'site/index.html', 'docs/CLAIMS.md']) {
+    const text = read(rel);
+    assert.match(text, /Without a turn, a folder outside Git has no patch\./, rel);
+    assert.doesNotMatch(text.replaceAll('Without a turn, a folder outside Git has no patch.', ''), /A folder outside Git has no patch/, rel);
+  }
+  assert.match(read('README.md'), /`sessions\.changes` returns a bounded Git patch against the last commit, or an empty tree before the first commit, when no turn is requested; a folder outside Git returns no patch\./);
+  assert.match(OPS.find((op) => op.name === 'git.status').summary, /runs `gh auth status`, which can contact the GitHub hosts the CLI is signed in to/);
+  // HARDEN-U codex r1 F1 stays open; the push copy states the remaining local-destination window.
+  for (const text of [read('README.md'), read('docs/CLAIMS.md'), OPS.find((op) => op.name === 'git.push').summary]) {
+    assert.match(text, /For a local destination, Cortex checks the folder before and after Git receives the push; a process that can write in that folder while the push runs can still send it to another repository, and Cortex can still report the push as succeeded\./);
+  }
+});
+
+test('a review before the first commit says it compares against an empty tree', async (t) => {
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), 'cortex-empty-tree-')));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q', repo]);
+  writeFileSync(join(repo, 'first.txt'), 'one\n');
+  const result = await changes(repo);
+  assert.equal(result.git, true, result.summary);
+  assert.match(result.summary, /^1 file changed against an empty tree, before the first commit: 1 line added, 0 removed\.$/);
+  assert.doesNotMatch(result.summary, /since the last commit/);
+});
+
 test('the published cone sparse sentence describes the session folder', () => {
   const summary = OPS.find((op) => op.name === 'sessions.changes').summary;
   const root = fileURLToPath(new URL('../../..', import.meta.url));

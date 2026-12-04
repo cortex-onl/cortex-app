@@ -486,7 +486,7 @@ export async function reviewGit(cwd, compare) {
       sessionHandle = await open(owned.session, directoryFlags);
       rootHandle = await open(owned.root, directoryFlags);
     } catch { return reviewRefusal(CHANGED); }
-    const reviewed = await compare({ branch, base, git: atSession, others });
+    const reviewed = await compare({ branch, base, git: atSession, others, firstCommit: !head?.trim() });
     if (!(await directoryHeld(sessionHandle, pins, owned.session))) return reviewRefusal(CHANGED);
     if (!(await directoryHeld(rootHandle, pins, owned.root))) return reviewRefusal(CHANGED);
     if (!(await metadataStable(pins, owned.objects, altText))) return reviewRefusal(CHANGED);

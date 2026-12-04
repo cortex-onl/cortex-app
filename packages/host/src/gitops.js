@@ -534,9 +534,21 @@ async function branchRef(ctx, branch, field = 'branch') {
 }
 
 // The remote Git would push the branch to: its branch.<name>.remote setting, read with or without a merge entry.
+// Only a missing setting (git config exits 1) leaves the choice to origin; a setting that is empty or cannot be read
+// is refused, so the push never falls back to a remote the person did not set (HARDEN-U codex r1 F4).
 async function branchUpstreamRemote(ctx, branch) {
-  const name = await optionalGit(ctx, ['config', '--get', `branch.${branch}.remote`]);
-  return name || undefined;
+  const unusable = () => new ApiError(409, 'no_remote', `The branch.${branch}.remote setting is empty or could not be read.`,
+    `Set branch.${branch}.remote to a configured remote, remove the setting, or choose a remote.`, 'remote');
+  let raw;
+  try { raw = await git(ctx, ['config', '--null', '--get', `branch.${branch}.remote`]); }
+  catch (error) {
+    if (error instanceof ApiError) throw error;
+    if (error.code === 1) return undefined;
+    throw unusable();
+  }
+  const name = raw.replace(/\0$/, '');
+  if (!name) throw unusable();
+  return name;
 }
 
 async function remoteName(ctx, repo, given) {

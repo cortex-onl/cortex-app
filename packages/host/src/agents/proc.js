@@ -56,18 +56,22 @@ export function stopChild(child, { graceful = false, platform = process.platform
   const grouped = child.cortexProcessGroup && platform !== 'win32';
   const darwinGroup = grouped && platform === 'darwin';
   const exited = () => child.exitCode !== null || child.signalCode !== null;
-  if (grouped && exited()) {
-    // A process ID is not reused while a process group with that ID exists. Once the leader has exited, a live
-    // process with its number means the group has ended, so do not signal a group that is no longer the agent's.
+  // A process ID is not reused while a process group with that ID exists. Once the leader has exited, a live
+  // process with its number (or EPERM for it) means the group has ended, so the number is no longer the agent's.
+  // Checked before every group signal, including after an asynchronous inspection (HARDEN-U codex r1 F3).
+  const reused = () => {
+    if (!grouped || !exited()) return false;
     try {
       pidKill(child.pid, 0);
-      return;
+      return true;
     } catch (error) {
-      if (error?.code === 'EPERM') return;
+      return error?.code === 'EPERM';
     }
-  }
+  };
+  if (reused()) return;
   let permissionError;
   const signal = (name) => {
+    if (reused()) return false;
     try {
       if (grouped) groupKill(-child.pid, name);
       else child.kill(name);
@@ -108,7 +112,8 @@ export function stopChild(child, { graceful = false, platform = process.platform
     };
     const check = setInterval(checkGroup, darwinGroup ? 200 : 40);
     const kill = setTimeout(() => { try { signal('SIGKILL'); } catch (error) { finish(error); } }, 1500);
-    const deadline = setTimeout(() => finish(permissionError || Object.assign(new Error('The agent process group did not exit.'), {
+    // The deadline always reports agent_stop_failed with its fix; a macOS EPERM seen on the way is kept as the cause.
+    const deadline = setTimeout(() => finish(Object.assign(new Error('The agent process group did not exit.', permissionError ? { cause: permissionError } : undefined), {
       code: 'agent_stop_failed',
       fix: 'A process from the earlier agent run is still running in its process group. End that process, then send the message again.',
     })), 5000);

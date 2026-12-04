@@ -891,6 +891,82 @@ process.stdin.on('end', () => {
   }
 });
 
+test('close or interrupt while a turn waits for the earlier group stop starts no agent process', { skip: process.platform === 'win32' }, async (t) => {
+  // HARDEN-U codex r1 F2: a turn waiting for the previous group's stop spawned its agent after close or interrupt.
+  // The first run leaves a worker that ignores SIGTERM, so that stop takes until SIGKILL (1.5 s).
+  const leave = `require('node:child_process').spawn(process.execPath, ['-e', 'process.on("SIGTERM", () => {}); require("node:fs").writeFileSync(process.env.MARKER, String(process.pid)); setInterval(() => {}, 1000);'], { stdio: 'ignore' }).unref();`;
+  const out = 'const fs = require("node:fs");\n' +
+    'const out = (m) => process.stdout.write(JSON.stringify(m) + "\\n");\n' +
+    'fs.appendFileSync(process.env.MARKER + ".starts", "x");\n' +
+    'process.on("exit", () => fs.writeFileSync(process.env.MARKER + ".exited", ""));\n' +
+    'const first = !fs.existsSync(process.env.MARKER);\n' +
+    'const exitAfterWorker = () => { try { if (fs.readFileSync(process.env.MARKER, "utf8")) return process.exit(0); } catch {} setTimeout(exitAfterWorker, 20); };';
+  const bodies = new Map([
+    [codexLocal, `process.stdin.resume();
+process.stdin.on('end', () => {
+  if (first) { ${leave} }
+  out({ type: 'thread.started', thread_id: 't1' });
+  out({ type: 'turn.completed', usage: {} });
+  exitAfterWorker();
+});`],
+    [claude, `require('node:readline').createInterface({ input: process.stdin }).once('line', () => {
+  if (first) { ${leave} }
+  out({ type: 'system', subtype: 'init', session_id: 'c1', model: 'm' });
+  out({ type: 'result', subtype: 'success', session_id: 'c1', result: 'ok', usage: {} });
+  exitAfterWorker();
+});`],
+  ]);
+  for (const [adapter, body] of bodies) {
+    for (const action of ['close', 'interrupt']) {
+      await t.test(`${adapter.id} ${action}`, async () => {
+        const fixture = setup();
+        const dir = tempDir('cortex-agent-');
+        const marker = join(dir, 'worker.pid');
+        const command = join(dir, 'agent');
+        writeFileSync(command, `#!${process.execPath}\n${out}\n${body}\n`, { mode: 0o755 });
+        fixture.adapters.set(adapter.id, adapter);
+        fixture.hub.config.agents = { [adapter.id]: { command, env: { MARKER: marker } } };
+        let pid;
+        try {
+          const session = await ownSession(fixture, { agent: adapter.id, mode: 'full', model: 'm' });
+          const first = fixture.hub.prompt(session.id, 'one');
+          assert.equal((await fixture.hub.wait(session.id, { after: first.after, timeout_s: 10 })).reason, 'turn_completed');
+          for (let i = 0; i < 100 && !existsSync(marker + '.exited'); i++) await delay(20);
+          pid = Number(readFileSync(marker, 'utf8'));
+          assert.ok(pid > 0);
+          // The earlier group's stop is still waiting for SIGKILL; the second turn waits on it.
+          const second = fixture.hub.prompt(session.id, 'two');
+          await delay(100);
+          if (action === 'close') {
+            // A remove close is refused while the turn holds the worktree, so this is a keep close.
+            const closed = await fixture.hub.close(session.id);
+            assert.equal(closed.agent_stopped, true);
+          } else {
+            fixture.hub.interrupt(session.id);
+            await fixture.hub.wait(session.id, { after: second.after, timeout_s: 10 });
+          }
+          await delay(800);
+          assert.equal(readFileSync(marker + '.starts', 'utf8'), 'x', 'no second agent process started');
+          if (action === 'interrupt') await fixture.hub.close(session.id, { worktree: 'remove', force: true });
+          let alive = true;
+          for (let i = 0; i < 80 && alive; i++) {
+            try { process.kill(pid, 0); await delay(25); }
+            catch (err) { assert.equal(err.code, 'ESRCH'); alive = false; }
+          }
+          assert.equal(alive, false, 'the worker the first run left was stopped');
+          pid = undefined;
+        } finally {
+          if (pid) {
+            try { process.kill(pid, 'SIGKILL'); }
+            catch (err) { if (err.code !== 'ESRCH') throw err; }
+          }
+          await fixture.hub.shutdown();
+        }
+      });
+    }
+  }
+});
+
 test('keep close waits for confirmed adapter shutdown and reports it', async () => {
   const fixture = setup();
   const gate = Promise.withResolvers();

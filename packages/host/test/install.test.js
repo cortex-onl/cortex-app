@@ -513,3 +513,13 @@ test('npm pack lists only host source, web assets and package metadata', (t) => 
   assert.ok(paths.includes('src/cli.js'));
   assert.ok(paths.includes('web/index.html'));
 });
+
+test('the session events JSON schema names the delegated outcome fields', () => {
+  // Site round 9 codex F2: the schema omitted outcomes and next_after_outcome, which delegated replies carry.
+  const events = openapi().paths['/v1/sessions/{id}/events'].get;
+  const schema = events.responses['200'].content['application/json'].schema;
+  assert.deepEqual(schema.required, ['events', 'next_after']);
+  assert.equal(schema.properties.outcomes.type, 'array');
+  assert.equal(schema.properties.next_after_outcome.type, 'integer');
+  assert.match(events.responses['200'].description, /for a delegated session also outcomes and next_after_outcome/);
+});

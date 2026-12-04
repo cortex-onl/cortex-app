@@ -12,12 +12,19 @@ const SANDBOX = { ask: 'read-only', edits: 'workspace-write', full: 'danger-full
 
 class CodexRun {
   #stopProcess = retryableStop();
+  #closed = false;
+  #waiting = false;
+  #halted = false;
 
   constructor(session, io, cfg, extra) { this.session = session; this.io = io; this.cfg = cfg; this.extra = extra; }
 
   async prompt(text) {
     // A group left by the previous turn's process must be confirmed stopped before a new process starts.
-    await this.#stopProcess();
+    // Close or interrupt during that wait ends the turn before any process starts (HARDEN-U codex r1 F2).
+    this.#waiting = true;
+    this.#halted = false;
+    try { await this.#stopProcess(); } finally { this.#waiting = false; }
+    if (this.#closed || this.#halted) { this.#halted = false; this.cancelled = false; return { stop_reason: 'cancelled' }; }
     const s = this.session;
     const args = ['exec'];
     if (s.native.thread_id) args.push('resume', s.native.thread_id);
@@ -123,8 +130,11 @@ class CodexRun {
       });
     });
   }
-  interrupt() { if (this.proc) { this.cancelled = true; this.proc.kill('SIGINT'); } }
-  close() { this.cancelled = true; return this.#stopProcess(this.proc); }
+  interrupt() {
+    if (this.proc) { this.cancelled = true; this.proc.kill('SIGINT'); }
+    else if (this.#waiting) this.#halted = true;
+  }
+  close() { this.#closed = true; this.cancelled = true; return this.#stopProcess(this.proc); }
 }
 
 const approvals = 'Cortex requests the mode’s Codex sandbox without approval prompts. Local Codex settings and configured arguments can override it.';

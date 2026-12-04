@@ -635,11 +635,14 @@ test('the shell liveness check treats an unreaped zombie as dead and a running p
     const zombie = Number(String(line).trim());
     assert.ok(zombie > 0, String(line));
     const execDeadline = Date.now() + 10000;
-    // Each process-table query is bounded by the time left, and a failed query fails the test (HARDEN-T r1 F7).
+    // Each process-table query is bounded by the time left and starts only while time is left, and a query that
+    // fails, is killed or exits nonzero fails the test (HARDEN-T r1 F7, HARDEN-U codex r1 F6).
     const parentCommand = () => {
-      const probe = spawnSync('ps', ['-o', 'comm=', '-p', String(child.pid)],
-        { encoding: 'utf8', timeout: Math.max(1, execDeadline - Date.now()) });
-      assert.ok(!probe.error && probe.signal === null, `ps did not answer: ${probe.error?.message ?? probe.signal}`);
+      const left = execDeadline - Date.now();
+      assert.ok(left > 0, 'the shell must become sleep before the background process is released');
+      const probe = spawnSync('ps', ['-o', 'comm=', '-p', String(child.pid)], { encoding: 'utf8', timeout: left });
+      assert.ok(!probe.error && probe.signal === null && probe.status === 0,
+        `ps did not answer: ${probe.error?.message ?? probe.signal ?? `exit ${probe.status} ${probe.stderr.trim()}`}`);
       return probe.stdout.trim().split('/').pop();
     };
     while (parentCommand() !== 'sleep') {

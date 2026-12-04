@@ -815,7 +815,7 @@
     "x-cortex-scope": "read",
     "responses": {
      "200": {
-      "description": "application/json returns events and next_after. Accept text/event-stream for the live stream. Each stored event has an id: line with its sequence number. SSE frames have an event: line with the event type and a data: line with a JSON event object, followed by a blank line. Live ephemeral events omit id: and have ephemeral: true in data. Lines beginning with a colon are stream comments.",
+      "description": "application/json returns events and next_after, and for a delegated session also outcomes and next_after_outcome. Accept text/event-stream for the live stream. Each stored event has an id: line with its sequence number. SSE frames have an event: line with the event type and a data: line with a JSON event object, followed by a blank line. Live ephemeral events omit id: and have ephemeral: true in data. Lines beginning with a colon are stream comments.",
       "content": {
        "application/json": {
         "schema": {
@@ -835,6 +835,17 @@
           "next_after": {
            "type": "integer",
            "description": "Pass this sequence as after on the next JSON request."
+          },
+          "outcomes": {
+           "type": "array",
+           "items": {
+            "type": "object"
+           },
+           "description": "Delegated sessions only: local Git warnings after after_outcome, at most outcome_limit."
+          },
+          "next_after_outcome": {
+           "type": "integer",
+           "description": "Delegated sessions only: pass this as after_outcome on the next JSON request."
           }
          }
         }
@@ -894,7 +905,7 @@
       "name": "turn",
       "in": "query",
       "required": false,
-      "description": "Compare the folder at this turn’s start and end checkpoints. Omit to review a Git checkout’s changes since its last commit.",
+      "description": "Compare the folder at this turn’s start and end checkpoints. Omit to review a Git checkout’s changes since its last commit, or against an empty tree before the first commit.",
       "schema": {
        "type": "integer"
       }
@@ -939,7 +950,7 @@
   "/v1/sessions/{id}/git": {
    "get": {
     "operationId": "git.status",
-    "summary": "Read the branch, upstream, available ahead and behind counts, staged and unstaged files, five recent commits, and GitHub CLI sign-in status.",
+    "summary": "Read the branch, upstream, available ahead and behind counts, staged and unstaged files, five recent commits, and GitHub CLI sign-in status. The sign-in check runs `gh auth status`, which can contact the GitHub hosts the CLI is signed in to.",
     "parameters": [
      {
       "name": "id",
@@ -1071,7 +1082,7 @@
   "/v1/sessions/{id}/git/push": {
    "post": {
     "operationId": "git.push",
-    "summary": "Push one branch ref to one configured destination with sending hooks disabled. Local receivers can run their own hooks.",
+    "summary": "Push one branch ref to one configured destination with sending hooks disabled. Local receivers can run their own hooks. For a local destination, Cortex checks the folder before and after Git receives the push; a process that can write in that folder while the push runs can still send it to another repository, and Cortex can still report the push as succeeded.",
     "parameters": [
      {
       "name": "id",
@@ -1126,7 +1137,7 @@
         "properties": {
          "remote": {
           "type": "string",
-          "description": "Configured remote name. Defaults to the remote in the branch’s `branch.<name>.remote` setting, or origin when that is unset. A local remote (`.`) requires an explicit remote."
+          "description": "Configured remote name. Defaults to the remote in the branch’s `branch.<name>.remote` setting, or origin when that is unset. A setting that is empty or cannot be read is refused with `no_remote`, and a local remote (`.`) requires an explicit remote."
          },
          "branch": {
           "type": "string",

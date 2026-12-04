@@ -603,9 +603,10 @@ function renderSession(id) {
       h('h1', null, h('span', { class: 't' }, s?.title || 'Session'), h('span', { class: 'sub' }, s ? `${s.agent_label}${s.model ? ` · ${s.model}` : ''}${s.profile ? ' · ' + s.profile : ''} · ${modeWord(s)} · ${s.cwd}${usageWord(s.usage)}` : id)),
       reviewBtn,
       !demo && !s?.peer && h('a', { class: 'btn quiet terminal-link', href: `#/terminal/${id}` }, 'Terminal'),
-      h('button', { class: 'btn quiet', onclick: () => closeSession(id, s) }, 'Close')),
+      // The replay refuses Close, Send and Stop, so it does not offer them (site round 9 codex F3).
+      !demo && h('button', { class: 'btn quiet', onclick: () => closeSession(id, s) }, 'Close')),
     h('div', { class: 'scroll' }, timeline, memory, review),
-    h('div', { class: 'composer' }, text, send, stopBtn));
+    ...(demo ? [] : [h('div', { class: 'composer' }, text, send, stopBtn)]));
   state.timeline?.stop();
   state.timeline = new Timeline(id, timeline, busy, showReview);
   busy(s?.state === 'running' || s?.state === 'waiting', Boolean(s?.last_turn || s?.state === 'closed'));

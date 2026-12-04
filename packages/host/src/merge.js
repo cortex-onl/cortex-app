@@ -1,7 +1,8 @@
 // A race build uses a private index for review and a linked worktree for its commit.
 // Only a race permission decision can merge that commit into the original checkout.
 import { execFile } from 'node:child_process';
-import { access, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, copyFile, lstat, mkdir, mkdtemp, open, realpath, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { raceChanges } from './changes.js';
@@ -101,11 +102,22 @@ async function gitPath(git, cwd, name) {
 }
 // Git records an in-progress merge in the MERGE_HEAD file of the Git directory. Read that file as Git reads a ref
 // file (an object name, then the end or whitespace), so a branch or tag named MERGE_HEAD is not taken for a merge.
+// The read opens no link, never blocks on a special file and reads only the 65 bytes an object name and its
+// delimiter need (HARDEN-U codex r1 F5). A marker that is a link or not a regular file throws, so restart recovery
+// keeps its intent.
+const MERGE_HEAD_BYTES = 65;
 async function mergeHead(git, cwd) {
-  let text;
-  try { text = await readFile(await gitPath(git, cwd, 'MERGE_HEAD'), 'utf8'); }
+  let handle;
+  try { handle = await open(await gitPath(git, cwd, 'MERGE_HEAD'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
   catch (error) { if (error.code === 'ENOENT') return ''; throw error; }
-  return /^([0-9a-f]{40}|[0-9a-f]{64})(?:\s|$)/i.exec(text)?.[1].toLowerCase() ?? '';
+  try {
+    if (!(await handle.stat()).isFile()) throw new Error('MERGE_HEAD is not a regular file.');
+    const bytes = Buffer.alloc(MERGE_HEAD_BYTES);
+    const { bytesRead } = await handle.read(bytes, 0, MERGE_HEAD_BYTES, 0);
+    // Git reads the file as a C string, so a NUL ends it as the end of the file would.
+    const text = bytes.subarray(0, bytesRead).toString('latin1').split('\0')[0];
+    return /^([0-9a-f]{40}|[0-9a-f]{64})(?:\s|$)/i.exec(text)?.[1].toLowerCase() ?? '';
+  } finally { await handle.close(); }
 }
 async function exists(path) {
   try { await access(path); return true; }
@@ -505,7 +517,8 @@ export class RaceMerges {
             GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `branch.${target.branch}.mergeOptions`, GIT_CONFIG_VALUE_0: '',
           } });
         } catch {
-          if (await mergeHead(git, repo) === merge.sha) await git(['merge', '--abort']);
+          // A marker that cannot be read as a regular file is not this merge's (HARDEN-U codex r1 F5).
+          if (await mergeHead(git, repo).catch(() => '') === merge.sha) await git(['merge', '--abort']);
           delete merge.intent;
           this.hub.saveRaces();
           throw checkoutConflict();

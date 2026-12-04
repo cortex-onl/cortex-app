@@ -234,3 +234,12 @@ test('the replay offers no live-only way to start a session or race', () => {
   assert.match(app, /demo \? 'Pick a recorded session' : 'Pick a session, or start one'/);
   assert.equal(app.match(/location\.hash = '#\/new'/g).length, 3);
 });
+
+test('the replay offers no Close, message composer, Send or Stop for a recorded session', () => {
+  // Site r9 codex F3: the replay rendered Close, the composer, Send and Stop, whose requests it refuses with 409.
+  const app = source('site/demo/app.js');
+  assert.match(app, /!demo && h\('button', \{ class: 'btn quiet', onclick: \(\) => closeSession\(id, s\) \}, 'Close'\)/);
+  assert.match(app, /\.\.\.\(demo \? \[\] : \[h\('div', \{ class: 'composer' \}, text, send, stopBtn\)\]\)/);
+  assert.equal(app.match(/closeSession\(id, s\)/g).length, 1);
+  assert.equal(app.match(/class: 'composer'/g).length, 1);
+});

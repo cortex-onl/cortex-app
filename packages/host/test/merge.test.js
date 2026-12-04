@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -636,7 +636,8 @@ test('restart aborts a recorded conflicted race application whatever line ending
 test('restart recovery ignores a branch or tag named MERGE_HEAD', async (t) => {
   // HARDEN-O r2 codex F1 / r3 grok F1: recovery read the name MERGE_HEAD, which also resolves refs/heads/MERGE_HEAD
   // and refs/tags/MERGE_HEAD, so it kept the intent after the merge was aborted or completed.
-  for (const [label, kind] of [['conflicted, with a branch', 'branch'], ['completed, with a tag', 'tag']]) {
+  // HARDEN-U grok r1 F2: Git still reads a MERGE_HEAD whose object name is followed by a NUL as the merge.
+  for (const [label, kind] of [['conflicted, with a branch', 'branch'], ['completed, with a tag', 'tag'], ['conflicted, MERGE_HEAD ending in a NUL', 'nul']]) {
     await t.test(label, async (subtest) => {
       const f = await setup(subtest);
       const race = await f.race('full', oneFile(f));
@@ -652,6 +653,10 @@ test('restart recovery ignores a branch or tag named MERGE_HEAD', async (t) => {
       if (kind === 'branch') {
         assert.throws(() => f.git('merge', '--no-ff', '--no-edit', merged.sha), { status: 1 });
         f.git('branch', 'MERGE_HEAD', merged.sha);
+      } else if (kind === 'nul') {
+        assert.throws(() => f.git('merge', '--no-ff', '--no-edit', merged.sha), { status: 1 });
+        writeFileSync(resolve(f.repo, f.git('rev-parse', '--git-path', 'MERGE_HEAD')), merged.sha + '\0');
+        assert.equal(f.git('rev-parse', '--verify', 'MERGE_HEAD'), merged.sha);
       } else {
         f.write(f.repo, 'a.txt', 'from checkout\n');
         f.git('merge', '-q', '--no-ff', '--no-edit', '-X', 'ours', merged.sha);
@@ -663,7 +668,7 @@ test('restart recovery ignores a branch or tag named MERGE_HEAD', async (t) => {
       assert.equal(recovered.intent, undefined);
       assert.equal(f.git('status', '--porcelain'), '');
       assert.throws(() => readFileSync(resolve(f.repo, f.git('rev-parse', '--git-path', 'MERGE_HEAD'))), { code: 'ENOENT' });
-      if (kind === 'branch') {
+      if (kind !== 'tag') {
         assert.equal(f.git('rev-parse', 'HEAD'), tip);
         assert.equal(readFileSync(join(f.repo, 'a.txt'), 'utf8'), 'from checkout\n');
         assert.equal(recovered.applied_sha, undefined);
@@ -671,6 +676,42 @@ test('restart recovery ignores a branch or tag named MERGE_HEAD', async (t) => {
         assert.notEqual(applied, tip);
         assert.equal(recovered.applied_sha, applied);
       }
+    });
+  }
+});
+
+test('restart recovery keeps the apply intent when MERGE_HEAD is a link or a special file', { skip: process.platform === 'win32' }, async (t) => {
+  // HARDEN-U codex r1 F5: the marker read followed links, blocked on a FIFO and read the whole file.
+  for (const kind of ['link', 'fifo']) {
+    await t.test(kind, async (subtest) => {
+      const f = await setup(subtest);
+      const race = await f.race('full', oneFile(f));
+      const merged = await f.ok('POST', race.url + '/merge', { pick: [{ racer: race.ids[0] }], message: 'Winner' });
+      f.write(f.repo, 'a.txt', 'from checkout\n');
+      f.git('commit', '-qam', 'Diverge');
+      const tip = f.git('rev-parse', 'HEAD');
+      await f.ok('POST', race.url + '/apply');
+      const saved = join(f.home, 'races.json');
+      const stored = JSON.parse(readFileSync(saved, 'utf8'));
+      stored[race.id].merge.intent = { kind: 'apply', target: { cwd: f.repo, branch: 'main', sha: tip }, merge_sha: merged.sha };
+      writeFileSync(saved, JSON.stringify(stored));
+      assert.throws(() => f.git('merge', '--no-ff', '--no-edit', merged.sha), { status: 1 });
+      const marker = resolve(f.repo, f.git('rev-parse', '--git-path', 'MERGE_HEAD'));
+      rmSync(marker);
+      if (kind === 'link') {
+        writeFileSync(marker + '-target', merged.sha + '\n');
+        symlinkSync(marker + '-target', marker);
+      } else execFileSync('mkfifo', [marker]);
+      await f.restart();
+      let timer;
+      const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('recovery did not finish')), 10_000); });
+      try {
+        const recovered = (await Promise.race([f.ok('GET', race.url), late])).merge;
+        // Not read as this merge, and not cleared: the intent stays for a later retry.
+        assert.equal(recovered.intent?.kind, 'apply');
+      } finally { clearTimeout(timer); }
+      assert.equal(f.git('rev-parse', 'HEAD'), tip);
+      rmSync(marker);
     });
   }
 });

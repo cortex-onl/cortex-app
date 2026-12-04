@@ -453,6 +453,25 @@ test('Git push uses a branch remote set without a merge entry', async (t) => {
   assert.equal(headOrNull(remote, 'refs/heads/feature'), null);
 });
 
+test('Git push refuses a branch remote that is set but empty', async (t) => {
+  // HARDEN-U codex r1 F4: an empty branch.<name>.remote read as unset, so the push went to origin.
+  const { repo, remote, ok, call, session } = await setup(t, { bare: true });
+  git(repo, 'push', '-u', 'origin', 'main');
+  git(repo, 'checkout', '-qb', 'feature');
+  git(repo, 'commit', '--allow-empty', '-qm', 'feature work');
+  const sha = git(repo, 'rev-parse', 'HEAD');
+  git(repo, 'config', 'branch.feature.remote', '');
+  const id = await session();
+  for (const body of [{ branch: 'feature' }, {}]) {
+    const refused = await call('POST', id + '/git/push', body);
+    assert.equal(refused.status, 409);
+    assert.equal(refused.data.error?.code, 'no_remote');
+    assert.equal(headOrNull(remote, 'refs/heads/feature'), null);
+  }
+  git(repo, 'config', '--unset', 'branch.feature.remote');
+  assert.deepEqual(await ok('POST', id + '/git/push', { branch: 'feature' }), { sha, branch: 'feature', remote: 'origin' });
+});
+
 test('Git push keeps an explicit remote ahead of the named branch upstream', async (t) => {
   const { repo, remote, ok, session } = await setup(t, { bare: true });
   git(repo, 'push', '-u', 'origin', 'main');

@@ -5,7 +5,7 @@ const WORD = { M: 'modified', A: 'added', D: 'deleted', T: 'modified' };
 export const NEW_FILE_LIMIT = 40;
 
 export async function changes(cwd, maxBytes = 200_000) {
-  const result = await reviewGit(cwd, async ({ base, branch, git, others }) => {
+  const result = await reviewGit(cwd, async ({ base, branch, git, others, firstCommit }) => {
     const diff = ['diff', base, '--relative', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all'];
     const [names, counts, tracked] = await Promise.all([
       git([...diff, '--name-status', '-z', '--']), git([...diff, '--numstat', '-z', '--']), git([...diff, '--']),
@@ -25,7 +25,8 @@ export async function changes(cwd, maxBytes = 200_000) {
     }
     for (const path of fresh.slice(NEW_FILE_LIMIT)) files.set(path, { path, change: 'new', added: null, removed: null });
 
-    return patchAnswer({ files, patch, maxBytes, branch, since: 'since the last commit',
+    // Before the first commit the comparison is against an empty tree (site round 9 codex F4).
+    return patchAnswer({ files, patch, maxBytes, branch, since: firstCommit ? 'against an empty tree, before the first commit' : 'since the last commit',
       omitted: Math.max(0, fresh.length - NEW_FILE_LIMIT),
       incomplete: tracked === null || names === null || counts === null || others === null || failedNew });
   });
