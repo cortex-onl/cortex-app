@@ -17,6 +17,8 @@ The screenshots show sessions from the demo repository. <!-- claim:C38 --> Allow
 From a source checkout with Node.js 22 or later, start the host directly. <!-- claim:C33 -->
 
 ```sh
+git clone https://github.com/cortex-onl/cortex-app.git
+cd cortex-app
 node packages/host/src/cli.js serve
 ```
 

@@ -35,7 +35,7 @@ const PEER_REFUSAL = 'A peer’s response can be relayed with its original statu
 export const SITE_GUIDE = [
   ['C1', '> Cortex runs supported coding agents on the machine where your code lives.'],
   ['C2', '> A browser tab and an iPhone app can follow the same host.'],
-  ['C17', 'For setup instructions, start with the README in your source checkout.'],
+  ['C17', 'The source is at https://github.com/cortex-onl/cortex-app. For setup instructions, start with its README.'],
   ...INSTALL_GUIDE,
   ['C5', `[Open the replay](/demo/). ${REPLAY_SUMMARY} No agent runs or receives input from the replay.`],
   ['C18', 'Read the running host’s /llms.txt for its operations. The site publishes a [copy of the host guide](/cortex-host.llms.txt) and [OpenAPI document](/openapi.json) generated from the same operations list. Point an OpenAPI client at your own host. The published document names http://127.0.0.1:7717 as that default.'],

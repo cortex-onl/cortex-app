@@ -4,7 +4,7 @@
 
 > A browser tab and an iPhone app can follow the same host.
 
-For setup instructions, start with the README in your source checkout.
+The source is at https://github.com/cortex-onl/cortex-app. For setup instructions, start with its README.
 
 Run the host from a source checkout with Node.js 22 or later. <!-- claim:C33 -->
 

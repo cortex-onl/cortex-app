@@ -94,6 +94,6 @@ The site configuration sets a Content Security Policy with a same-origin default
 
 ## Where it stands
 
-Cortex needs Node 22 or newer and uses the Node standard library. <!-- claim:C33 --> The README shows how to run the host from a source checkout. <!-- claim:C17 -->
+Cortex needs Node 22 or newer and uses the Node standard library. <!-- claim:C33 --> The source is at [github.com/cortex-onl/cortex-app](https://github.com/cortex-onl/cortex-app), and its README shows how to run the host from a checkout. <!-- claim:C17 -->
 
 [Managed Cortex deployment](https://frontiercortex.com)
