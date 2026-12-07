@@ -460,13 +460,13 @@ test('untracked files honor the repository ignore files but not an excludes file
 });
 
 test('every published copy says Git status can contact GitHub and when a folder has no patch', async () => {
-  // Site r9 codex F1 and F4, HARDEN-U codex r1 F7.
+  // Site r9 codex F1 and F4, HARDEN-U codex r1 F7, site r10 codex F1.
   const root = fileURLToPath(new URL('../../..', import.meta.url));
   const read = (rel) => readFileSync(join(root, rel), 'utf8');
   const { llmsTxt } = await import('../src/docs.js');
-  const plain = (text) => text.replace(/<\/?code>/g, '`');
+  const plain = (text) => text.replace(/<\/?code>/g, '`').replace(/ <!-- claim:C\d+ -->/g, '');
   for (const text of [...['README.md', 'site/index.md', 'site/index.html', 'docs/CLAIMS.md'].map(read), llmsTxt()].map(plain)) {
-    assert.match(text, /Git status runs the installed GitHub CLI’s `gh auth status`, which can contact the GitHub hosts the CLI is signed in to with that sign-in, and the browser and iPhone Changes views load Git status\./);
+    assert.match(text, /The browser and iPhone load Git status in the live Changes view of a Git checkout\. When the GitHub CLI is installed, Git status runs its `gh auth status`, which can contact the GitHub hosts the CLI is signed in to with that sign-in\./);
   }
   for (const rel of ['README.md', 'site/index.md', 'site/index.html', 'docs/CLAIMS.md']) {
     const text = read(rel);
@@ -475,9 +475,9 @@ test('every published copy says Git status can contact GitHub and when a folder 
   }
   assert.match(read('README.md'), /`sessions\.changes` returns a bounded Git patch against the last commit, or an empty tree before the first commit, when no turn is requested; a folder outside Git returns no patch\./);
   assert.match(OPS.find((op) => op.name === 'git.status').summary, /runs `gh auth status`, which can contact the GitHub hosts the CLI is signed in to/);
-  // HARDEN-U codex r1 F1 stays open; the push copy states the remaining local-destination window.
+  // HARDEN-U codex r1 F1 and HARDEN-V grok r1 F1 stay open; the push copy states the remaining local-destination case.
   for (const text of [read('README.md'), read('docs/CLAIMS.md'), OPS.find((op) => op.name === 'git.push').summary]) {
-    assert.match(text, /For a local destination, Cortex checks the folder before and after Git receives the push; a process that can write in that folder while the push runs can still send it to another repository, and Cortex can still report the push as succeeded\./);
+    assert.match(text, /For a local destination, Cortex checks the folder before and after Git receives the push; a process that can write in that folder can still send it to another repository, and Cortex can still report the push as succeeded\./);
   }
 });
 

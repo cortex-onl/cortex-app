@@ -24,7 +24,7 @@ Cortex uses the Codex app server when its protocol passes discovery. Ask starts 
 
 For an ACP agent with a configured asking mode, the host requests that mode when the agent advertises it. The clients show a valid diff from a usable approval request when it fits the preview limit. A larger diff is replaced by a size notice. The host refuses unusable permission requests before building a preview.
 
-When an ACP agent reports a completed edit or command in `ask`, or a completed command in `edits`, without authorization through Cortex, the host records `permission.skipped`. This includes completions reported after a denial or cancellation. The browser and iPhone show that audit warning. The warning relies on the agent’s reports.
+While the host waits for an ACP agent’s answer to a prompt, it records `permission.skipped` when the agent reports a completed edit or command in `ask`, or a completed command in `edits`, without authorization through Cortex. The browser and iPhone show that audit warning. The warning relies on the agent’s reports.
 
 The built-in model loop needs streaming chat completions that accept tool definitions and return streamed tool calls. Detection also needs model discovery. The replay includes an Ollama turn. A scripted test exercises an OpenAI-compatible endpoint. An LM Studio adapter is included.
 

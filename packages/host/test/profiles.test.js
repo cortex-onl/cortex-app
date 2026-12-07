@@ -1470,7 +1470,7 @@ test('a late codex recheck reports a missing or non-directory profile folder as 
 
 test('the readme explains why listing profiles needs read and changing them needs admin', () => {
   const readme = readFileSync(new URL('../../../README.md', import.meta.url), 'utf8');
-  assert.match(readme, /Listing profiles needs `read` because it returns names, agents and folder paths; adding and deleting need `admin` because a profile decides which account an agent runs under\./);
+  assert.match(readme, /Listing profiles needs `read` because it returns names, agents and folder paths; adding and deleting need `admin` because a profile can affect the credentials and endpoints an agent uses\./);
   assert.match(readme, /Those checks match known shapes, so a credential in another form is not recognized\./);
   assert.equal(readme.includes('never a credential'), false);
 });
