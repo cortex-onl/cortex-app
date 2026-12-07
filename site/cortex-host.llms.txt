@@ -102,7 +102,7 @@ Required scope: `control`.
 - `model` (string, optional): Model name. For adapters that need a model, omit to use the configured or first detected model. Other CLIs choose their own default.
 - `mode` (string, optional, one of ask | edits | full, default ask): For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. In ask, Cortex offers one-time approval for supported Codex patch requests with a complete preview and verified in-folder targets. Existing targets must be regular files without links. Cortex refuses other patch requests in ask. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex declines explicit patch requests in edits. Cortex shows supported Codex app-server command approvals and human checkpoints. Trusted Codex commands can run without asking. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it. Full runs without an approval wait. In ask and edits, Cortex asks Codex to turn web search off and to start no MCP servers on app-server thread start, on thread resume, and on the exec JSON fallback. This app-server protocol has no approval for an MCP tool call. Cortex stops the turn when it sees a web search or MCP tool item in ask or edits and records a warning. Full keeps Codex's web search and MCP server defaults. In edits, the app server records a completed file change only when the session folder still has the device and inode saved when the session was created, every parent of a changed path is a real directory, an added or updated path (for a move, its new path) is a regular file with one link, and a deleted path (for a move, its old path) is either gone or still a regular file with one link. The exec JSON fallback records each file change Codex reports after the device and inode check and the link check, without that path check. Cortex checks the device and inode saved when the session was created before the Codex transport starts, before each turn, and when recording an edit, and does not replace that saved identity. In ask and edits, if a file change reported by Codex in either transport names a hard link or symbolic link in any path component inside the session folder, Cortex stops the turn and records a warning, because Codex may have written through that link before Cortex saw the change.
 - `title` (string, optional): A short name for the session.
-- `worktree` (boolean, optional, default false): Create a worktree from HEAD when Git identifies the primary checkout and the host worktree directory is outside every checkout and Git metadata.
+- `worktree` (boolean, optional, default false): Create a worktree from HEAD when Git identifies the primary checkout and the host worktree directory is outside the source repository’s checkouts and Git metadata.
 - `branch` (string, optional): New branch name for the worktree. Defaults to cortex/<session-id>.
 - `peer` (string, optional): Create the session on this configured peer. The folder must exist there.
 - `request_id` (string, optional): Idempotency key for delegated creation. Reuse it to reconcile an incomplete attempt.
@@ -300,7 +300,7 @@ Required scope: `approve`.
 
 ### races.create
 
-`POST /v1/races` Give the same prompt to two or more agents at once and compare. In edits and full, each racer gets its own worktree when the git repository has a commit, Git identifies its primary checkout, and the host worktree directory is outside every checkout and Git metadata. In ask, racers share the folder and use their usual approval rules.
+`POST /v1/races` Give the same prompt to two or more agents at once and compare. In edits and full, each racer gets its own worktree when the git repository has a commit, Git identifies its primary checkout, and the host worktree directory is outside the source repository’s checkouts and Git metadata. In ask, racers share the folder and use their usual approval rules.
 Required scope: `control`.
 - `prompt` (string, required): The task every agent receives.
 - `cwd` (string, required): Absolute path of a project folder separate from saved profile folders.
@@ -476,7 +476,7 @@ Required scope: `control`.
 
 ### events.feed
 
-`GET /v1/events` An HTTP-only live stream (text/event-stream) of new stored events from sessions owned by this host.
+`GET /v1/events` An HTTP-only live stream (text/event-stream) of new stored events from sessions owned by this host and from its races.
 Required scope: `read`.
 
 ## Example

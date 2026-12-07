@@ -46,7 +46,7 @@ export const SITE_GUIDE = [
   ['C10', 'The built-in model loop needs streaming chat completions that accept tool definitions and return streamed tool calls. Detection also needs model discovery. The replay includes an Ollama turn. A scripted test exercises an OpenAI-compatible endpoint. An LM Studio adapter is included.'],
   ['C41', FILE_TOOLS],
   ['C35', STOP_COMMAND],
-  ['C43', 'A session can create a Git worktree from HEAD when Git identifies the primary checkout and the destination is outside every checkout and Git metadata.'],
+  ['C43', 'A session can create a Git worktree from HEAD when Git identifies the primary checkout and the destination is outside the source repository’s checkouts and Git metadata.'],
   ['C200', 'The host attempts a checkpoint before a turn and after it completes or fails, and can restore checkpointed files.'],
   ['C210', 'Named profiles pass configuration folder paths to Claude Code and both Codex transports.'],
   ['C212', 'A profile name or folder value is refused when it contains AKIA, ASIA, ghp_, github_pat_ or -----BEGIN in that case, or when sk- starts a token. Inside one path segment, a run of 32 or more letters, digits, plus signs, equals signs, underscores or hyphens is refused unless it is lowercase words joined by single hyphens. Across slashes, a run of 32 or more base64 characters is refused when it contains + or =, or when two or more slash parts mix capital letters with lowercase letters or digits. Codex checks the profile folder before each start, and a change between that check and the agent opening it is not detected.'],

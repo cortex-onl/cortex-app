@@ -32,7 +32,7 @@ The built-in file tools resolve paths at the time of the call and refuse paths t
 
 On macOS and Linux, interrupt sends one SIGTERM to a running built-in command’s process group. Closing the session waits for the group and sends SIGKILL if it is still running. A process that leaves the group can keep running.
 
-A session can create a Git worktree from HEAD when Git identifies the primary checkout and the destination is outside every checkout and Git metadata.
+A session can create a Git worktree from HEAD when Git identifies the primary checkout and the destination is outside the source repository’s checkouts and Git metadata.
 
 The host attempts a checkpoint before a turn and after it completes or fails, and can restore checkpointed files.
 

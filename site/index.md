@@ -22,7 +22,7 @@ Cortex starts supported coding CLIs and can use a model server you provide. <!--
 | Start, follow, stop and continue a session | Works <!-- claim:C35 --> |
 | Approval cards in the browser and on iPhone | Render available command text and text diffs. <!-- claim:C6 --> |
 | Review changes in a Git checkout since its last commit and see when the patch is incomplete | Works <!-- claim:C7 --> |
-| Race several agents on one task | In `edits` and `full`, each racer gets its own worktree when the git repository has a commit, Git identifies its primary checkout, and the host worktree directory is outside every checkout and Git metadata. <!-- claim:C8 --> In `ask`, racers share the folder and use their usual approval rules. <!-- claim:C8 --> |
+| Race several agents on one task | In `edits` and `full`, each racer gets its own worktree when the git repository has a commit, Git identifies its primary checkout, and the host worktree directory is outside the source repository’s checkouts and Git metadata. <!-- claim:C8 --> In `ask`, racers share the folder and use their usual approval rules. <!-- claim:C8 --> |
 | Built-in model tool loop | The built-in model loop needs streaming chat completions that accept tool definitions and return streamed tool calls. <!-- claim:C10 --> Detection also needs model discovery. <!-- claim:C10 --> The replay includes an Ollama turn. <!-- claim:C10 --> A scripted test exercises an OpenAI-compatible endpoint. <!-- claim:C10 --> An LM Studio adapter is included. <!-- claim:C10 --> |
 | Claude Code and Codex | Recorded turns completed. <!-- claim:C11 --> |
 | OpenCode, Grok Build, Cursor Agent and Gemini CLI | ACP adapters included. <!-- claim:C12 --> |
@@ -74,7 +74,7 @@ The host produces JSON refusals with an `error` object containing `code`, `messa
 
 ## Also on this host
 
-- A session can create a Git worktree from HEAD when Git identifies the primary checkout and the destination is outside every checkout and Git metadata. <!-- claim:C43 -->
+- A session can create a Git worktree from HEAD when Git identifies the primary checkout and the destination is outside the source repository’s checkouts and Git metadata. <!-- claim:C43 -->
 - The host attempts a checkpoint before a turn and after it completes or fails, and can restore checkpointed files. <!-- claim:C200 -->
 - For an ACP agent with a configured asking mode, the host requests that mode when the agent advertises it. <!-- claim:C44 --> The clients show a valid diff from a usable approval request when it fits the preview limit. <!-- claim:C44 --> A larger diff is replaced by a size notice. <!-- claim:C44 --> The host refuses unusable permission requests before building a preview. <!-- claim:C44 -->
 - While the host waits for an ACP agent’s answer to a prompt, it records `permission.skipped` when the agent reports a completed edit or command in `ask`, or a completed command in `edits`, without authorization through Cortex. <!-- claim:C45 --> The browser and iPhone show that audit warning. <!-- claim:C45 --> The warning relies on the agent’s reports. <!-- claim:C45 -->
@@ -90,7 +90,7 @@ The host produces JSON refusals with an `error` object containing `code`, `messa
 - Commit, push and pull request operations require the owner token or a device granted `git`. <!-- claim:C254 --> A race merge needs `control` to build and request it, and a credential with `approve` can answer the request with `allow`, which attempts the merge into the checkout. <!-- claim:C254 --> The clients can commit named files. <!-- claim:C250 --> A selected staged version takes precedence. <!-- claim:C250 --> Push sends one branch ref with sending hooks disabled. <!-- claim:C251 --> Pull request creation uses the host’s signed-in GitHub CLI for the verified GitHub host and repository after checking the exact published branch ref. <!-- claim:C252 -->
 - Pair a phone from Devices, or with the CLI. <!-- claim:C181 --> Each invitation expires and works once. <!-- claim:C181 --> The default scopes are read and approve. <!-- claim:C181 -->
 
-The site configuration sets a Content Security Policy with a same-origin default. <!-- claim:C31 --> The site saves the theme choice in the browser and the replay saves a recording marker. <!-- claim:C31 --> The replay handles its recorded API requests locally and refuses requests outside that API. <!-- claim:C31 -->
+The site configuration sets a Content Security Policy with a same-origin default. <!-- claim:C31 --> When the browser allows storage, the site saves the chosen theme, and the replay saves a recording marker and the theme it shows. <!-- claim:C31 --> The replay answers the browser app’s fetch calls in the page and forwards none to the network. <!-- claim:C31 -->
 
 ## Where it stands
 

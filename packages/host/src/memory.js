@@ -145,7 +145,7 @@ export class Memory {
     const cli = findCli(path);
     if (!cli) {
       throw new ApiError(409, 'cortex_os_missing', 'cortex-os was not found on this host’s PATH.',
-        'Install the CLI from the Cortex OS source checkout at https://github.com/cortex-onl/cortex-os and put cortex-os on the host’s PATH.');
+        'Install the CLI from a Cortex OS source checkout and put cortex-os on the host’s PATH.');
     }
 
     if (signal.aborted) throw captureFailed();

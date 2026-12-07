@@ -345,7 +345,7 @@
          "worktree": {
           "type": "boolean",
           "default": false,
-          "description": "Create a worktree from HEAD when Git identifies the primary checkout and the host worktree directory is outside every checkout and Git metadata."
+          "description": "Create a worktree from HEAD when Git identifies the primary checkout and the host worktree directory is outside the source repository’s checkouts and Git metadata."
          },
          "branch": {
           "type": "string",
@@ -2083,7 +2083,7 @@
   "/v1/races": {
    "post": {
     "operationId": "races.create",
-    "summary": "Give the same prompt to two or more agents at once and compare. In edits and full, each racer gets its own worktree when the git repository has a commit, Git identifies its primary checkout, and the host worktree directory is outside every checkout and Git metadata. In ask, racers share the folder and use their usual approval rules.",
+    "summary": "Give the same prompt to two or more agents at once and compare. In edits and full, each racer gets its own worktree when the git repository has a commit, Git identifies its primary checkout, and the host worktree directory is outside the source repository’s checkouts and Git metadata. In ask, racers share the folder and use their usual approval rules.",
     "parameters": [],
     "security": [
      {
@@ -3524,7 +3524,7 @@
   "/v1/events": {
    "get": {
     "operationId": "events.feed",
-    "summary": "An HTTP-only live stream (text/event-stream) of new stored events from sessions owned by this host.",
+    "summary": "An HTTP-only live stream (text/event-stream) of new stored events from sessions owned by this host and from its races.",
     "parameters": [],
     "security": [
      {

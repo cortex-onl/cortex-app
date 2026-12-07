@@ -872,11 +872,13 @@ test('memory refuses oversized log snapshots and serialized transcripts without 
   if (existsSync(host.output)) assert.deepEqual(readdirSync(host.output), []);
 });
 
-test('memory missing-CLI refusal names the source repository', async (t) => {
+// The Cortex OS repository is private, so the fix names the checkout and no address a stranger cannot open.
+test('memory missing-CLI refusal names a Cortex OS source checkout and no repository address', async (t) => {
   const host = await setup(t, { installed: false });
   const { id } = await host.session();
   const { data } = await host.call('POST', host.proposal(id));
-  assert.match(data.error.fix, /https:\/\/github\.com\/cortex-onl\/cortex-os/);
+  assert.match(data.error.fix, /Cortex OS source checkout/);
+  assert.doesNotMatch(data.error.fix, /https?:\/\//);
 });
 
 test('memory CLI does not inherit the host token, model key or Node startup options', async (t) => {
