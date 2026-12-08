@@ -51,7 +51,7 @@ console.log(`operations documented: ${Object.keys(JSON.parse(readFileSync(at('do
 // nameable: the replay's code and recording carry them as host paths, never as site links.
 const MOVED = [
   [/cortex-host\.llms\.txt/, 'names the removed host guide copy'],
-  [/href="\/openapi\.json"|\]\(\/openapi\.json\)|cortex\.onl\/openapi\.json/, 'links to the removed OpenAPI copy'],
+  [/href=["']\/openapi\.json["']|\]\(\/openapi\.json\)|cortex\.onl\/openapi\.json/, 'links to the removed OpenAPI copy'],
 ];
 const leftovers = ['site/cortex-host.llms.txt', 'site/openapi.json'].filter((p) => existsSync(at(p)));
 const walk = (dir) => readdirSync(dir).flatMap((n) => statSync(join(dir, n)).isDirectory() ? walk(join(dir, n)) : [join(dir, n)]);

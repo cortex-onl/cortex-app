@@ -15,11 +15,21 @@ export async function changes(cwd, maxBytes = 200_000) {
     let patch = tracked || '';
     const fresh = (others || '').split('\0').filter(Boolean);
     let failedNew = 0;
+    let nested = 0;
     for (const path of fresh.slice(0, NEW_FILE_LIMIT)) {
-      // Exit code 1 from `diff --no-index` means "they differ", which is the answer wanted here.
+      // Git lists an untracked nested repository as its folder ("name/") and never its files, so the patch cannot
+      // show them: list the folder and mark the patch incomplete (site round 15 codex F4).
+      if (path.endsWith('/')) {
+        nested++;
+        files.set(path, { path, change: 'new', added: null, removed: null });
+        continue;
+      }
+      // Exit code 1 from `diff --no-index` means "they differ", which is the answer wanted here. A real difference
+      // always prints a header, so exit 1 with no output is Git failing to read the file.
       const text = await git(['diff', '--no-index', '--no-color', '--no-ext-diff', '--no-textconv', '--', '/dev/null', path], { accepts: [0, 1] });
-      if (text === null) failedNew++;
-      const hasCounts = text !== null && !/^Binary files /m.test(text);
+      const failed = text === null || text === '';
+      if (failed) failedNew++;
+      const hasCounts = !failed && !/^Binary files /m.test(text);
       files.set(path, { path, change: 'new', added: hasCounts ? text.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).length : null, removed: hasCounts ? 0 : null });
       patch += text || '';
     }
@@ -27,7 +37,7 @@ export async function changes(cwd, maxBytes = 200_000) {
 
     // Before the first commit the comparison is against an empty tree (site round 9 codex F4).
     return patchAnswer({ files, patch, maxBytes, branch, since: firstCommit ? 'against an empty tree, before the first commit' : 'since the last commit',
-      omitted: Math.max(0, fresh.length - NEW_FILE_LIMIT),
+      omitted: Math.max(0, fresh.length - NEW_FILE_LIMIT), nested,
       incomplete: tracked === null || names === null || counts === null || others === null || failedNew });
   });
   return result ?? { git: false, branch: null, summary: 'This folder is not a git repository, so there is no earlier state to compare with.', files: [], patch: '', truncated: false };
@@ -89,13 +99,14 @@ function readFiles(names, counts, countTabbedPaths = false) {
   return files;
 }
 
-function patchAnswer({ files, patch, maxBytes, branch, since, context, omitted, incomplete }) {
+function patchAnswer({ files, patch, maxBytes, branch, since, context, omitted, nested, incomplete }) {
   const list = [...files.values()];
   const added = list.reduce((n, f) => n + (f.added || 0), 0);
   const removed = list.reduce((n, f) => n + (f.removed || 0), 0);
   const limit = Math.max(1000, Math.min(Number(maxBytes) || 200_000, 2_000_000));
   const reasons = [];
   if (omitted) reasons.push(`${omitted} new ${omitted === 1 ? 'file was' : 'files were'} left out of the patch (limit: ${NEW_FILE_LIMIT} new files).`);
+  if (nested) reasons.push(`${nested} untracked nested Git ${nested === 1 ? 'repository is' : 'repositories are'} listed as ${nested === 1 ? 'a folder' : 'folders'}, without ${nested === 1 ? 'its' : 'their'} files.`);
   if (incomplete) reasons.push('Git could not read all changes.');
   if (patch.length > limit) {
     const line = patch.lastIndexOf('\n', limit);

@@ -510,3 +510,24 @@ test('the published cone sparse sentence describes the session folder', () => {
     assert.doesNotMatch(text, /lists the same paths as/);
   }
 });
+
+test('an untracked nested repository is listed as its folder and marks the patch incomplete', async (t) => {
+  // Site round 15 codex F4: Git lists an untracked nested repository as "nested/" and never its files.
+  const work = join(rootDir(t), 'outer');
+  mkdirSync(work, { mode: 0o700 });
+  git(work, ['init', '-q', '-b', 'main']);
+  writeFileSync(join(work, 'base.txt'), 'base\n');
+  git(work, ['add', 'base.txt']);
+  git(work, ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base']);
+  mkdirSync(join(work, 'nested'));
+  git(join(work, 'nested'), ['init', '-q']);
+  writeFileSync(join(work, 'nested', 'note.txt'), 'inside\n');
+  writeFileSync(join(work, 'plain.txt'), 'plain\n');
+  const result = await changes(work);
+  assert.equal(result.git, true, result.summary);
+  assert.deepEqual(result.files.map((file) => [file.path, file.change, file.added]), [['nested/', 'new', null], ['plain.txt', 'new', 1]]);
+  assert.equal(result.truncated, true, result.summary);
+  assert.match(result.summary, /1 untracked nested Git repository is listed as a folder, without its files\./);
+  assert.doesNotMatch(result.patch, /inside/);
+  assert.match(result.patch, /\n\+plain\n/);
+});
