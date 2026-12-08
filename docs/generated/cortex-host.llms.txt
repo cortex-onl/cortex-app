@@ -495,7 +495,7 @@ Stored events have `seq`, `ts`, `type` and `data`. The session event stream can 
 
 The owner token file is mode 0600. The host stores only SHA-256 hashes of tokens it issues to paired devices in `devices.json`, also mode 0600.
 
-By default, sessions are plain text files under `~/.cortex/host/sessions/<id>/`, including `session.json` and `events.jsonl`. The host also attempts a Git checkpoint of the session folder before each turn and after it completes or fails. Checkpoints are Git objects under `~/.cortex/host/checkpoints`. `CORTEX_HOST_HOME` changes the host folder.
+By default, sessions are plain text files under `~/.cortex/host/sessions/<id>/`, including `session.json` and `events.jsonl`. The host also attempts a Git checkpoint of the session folder before each turn and after it completes or fails. It leaves out files that .gitignore files or the repository’s .git/info/exclude ignore, so Restore cannot bring them back. Checkpoints are Git objects under `~/.cortex/host/checkpoints`. `CORTEX_HOST_HOME` changes the host folder.
 
 The host has no telemetry, analytics or update check. To list models, the host contacts configured model servers and the built-in Ollama and LM Studio addresses on 127.0.0.1, unless a configured server uses the ID `ollama` or `lmstudio`. When the Codex CLI is installed, the host also checks the built-in Ollama address. Completions go only to the selected server. The browser and iPhone load Git status in the live Changes view of a Git checkout. When the GitHub CLI is installed, Git status runs `gh auth status`, which can make network requests. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected model server.
 
