@@ -81,7 +81,7 @@ export const OPS = [
     input: { id: ID('session'), after: { type: 'integer', default: 0, description: 'Return events after this sequence number.' }, limit: { type: 'integer', default: 1000, description: 'How many session events to return (JSON only).' },
       after_outcome: { type: 'integer', strict: true, minimum: 0, description: 'Delegated Git warnings after this cursor. For JSON, continue from next_after_outcome.' },
       outcome_limit: { type: 'integer', strict: true, minimum: 1, maximum: 1000, description: 'How many delegated Git warnings to return in the outcomes list (JSON only, default 100).' } } },
-  { name: 'sessions.changes', method: 'GET', scope: 'read', path: '/v1/sessions/{id}/changes', summary: 'List changes in a Git checkout since its last commit, or against an empty tree before the first commit, or between two checkpoints, which can include edits from outside the turn. Without a turn, a folder outside Git returns no patch. Return a bounded patch and explain when it is incomplete. A working-tree comparison uses raw file contents and skips submodule diffs. A cone sparse checkout compares skip-worktree entries by their staged contents, not their working-tree files, and lists changes inside the session folder. Untracked files are included unless the repository’s .gitignore files or .git/info/exclude ignore them; an excludes file set in Git configuration is not read. An untracked nested Git repository is listed as its folder, without its files, and the patch is marked incomplete. Binary files are listed without their contents, and the patch is marked incomplete. A file removed from the index but kept on disk is listed as new, and the patch shows it deleted and added. A repository is not reviewed, and the view says why, when its Git alternates name an object directory outside it, as git clone --shared and --reference set up, or one that does not exist. A rename is shown as a deletion and an addition. Skip-worktree paths are not deletions. A .git file or link that names another repository is not a repository. A registered linked worktree still compares that worktree. A folder whose .git file or link names a separate Git directory is reviewed only when it is a registered linked worktree or that directory’s core.worktree names the folder.',
+  { name: 'sessions.changes', method: 'GET', scope: 'read', path: '/v1/sessions/{id}/changes', summary: 'List changes in a Git checkout since its last commit, or against an empty tree before the first commit, or between two checkpoints, which can include edits from outside the turn. Without a turn, a folder outside Git returns no patch. Return a bounded patch and explain when it is incomplete. A working-tree comparison uses raw file contents and skips submodule diffs. A cone sparse checkout compares skip-worktree entries by their staged contents, not their working-tree files, and lists changes inside the session folder. Untracked files are included unless the repository’s .gitignore files or .git/info/exclude ignore them; an excludes file set in Git configuration is not read. An untracked nested Git repository is listed as its folder, without its files, and the patch is marked incomplete. Files Git treats as binary are listed without their contents, and the patch is marked incomplete. Git checks only the start of a file for binary content, so a file with binary bytes further in is shown as text. A file removed from the index but kept on disk is listed as new, and the patch shows it deleted and added. If an ignore rule covers the kept file, it is listed as deleted. File names that are not valid UTF-8 are shown with replacement characters, and two such names can be listed as one. A repository is not reviewed, and the view says why, when its Git alternates name an object directory outside it, as git clone --shared and --reference set up, or one that does not exist. A rename is shown as a deletion and an addition. Skip-worktree paths are not deletions. A .git file or link that names another repository is not a repository. A registered linked worktree still compares that worktree. A folder whose .git file or link names a separate Git directory is reviewed only when it is a registered linked worktree or that directory’s core.worktree names the folder.',
     input: { id: ID('session'), max_bytes: { type: 'integer', default: 200000, description: 'Limit the patch to about this many characters. A working-tree patch includes at most 40 untracked files, and a checkpoint comparison at most 40 added files. Incomplete patches set "truncated".' },
       turn: { type: 'integer', strict: true, description: 'Compare the folder at this turn’s start and end checkpoints. Omit to review a Git checkout’s changes since its last commit, or against an empty tree before the first commit.' } } },
   { name: 'git.status', method: 'GET', scope: 'read', path: '/v1/sessions/{id}/git', summary: 'Read the branch, upstream, available ahead and behind counts, staged and unstaged files, and five recent commits. When the GitHub CLI is installed, Git status runs `gh auth status`, which can make network requests.',
@@ -213,22 +213,30 @@ export function isPairingClaim(op) {
   return op?.name === 'devices.claim' && op.method === 'POST' && op.path === '/v1/pair';
 }
 
+/**
+ * A local agent named without a model gets the largest one installed. Vendor agents choose their own. A cached
+ * scan can predate the model server starting, so a scan that found no model is repeated once before refusing
+ * (site round 17 codex F3).
+ */
+export async function pickModel(adapters, config, agentId) {
+  const adapter = adapters.get(agentId);
+  if (!adapter?.needs_model) return undefined;
+  const configured = config.agents?.[agentId]?.model;
+  if (configured) return configured;
+  const first = (list) => list.find((a) => a.id === agentId)?.models?.[0];
+  const model = first(await detectAgents(adapters, config)) || first(await detectAgents(adapters, config, { fresh: true }));
+  if (!model) {
+    throw new ApiError(400, 'missing_field', `${adapter.label} needs a model and none was found on this machine.`,
+      'Send "model", or install one first (for Ollama: `ollama pull <model>`), then call agents.list with fresh=true.', 'model');
+  }
+  return model;
+}
+
 /** Bind each operation name to the function that performs it. */
 export function bindOps({ hub, adapters, config, push, devices, peers, delegated, terminals }) {
   const raceMerges = new RaceMerges(hub);
   const memory = new Memory(hub);
-  /** A local agent named without a model gets the largest one installed. Vendor agents choose their own. */
-  async function defaultModel(agentId) {
-    const adapter = adapters.get(agentId);
-    if (!adapter?.needs_model) return undefined;
-    const found = (await detectAgents(adapters, config)).find((a) => a.id === agentId);
-    const model = config.agents?.[agentId]?.model || found?.models?.[0];
-    if (!model) {
-      throw new ApiError(400, 'missing_field', `${adapter.label} needs a model and none was found on this machine.`,
-        'Send "model", or install one first (for Ollama: `ollama pull <model>`), then call agents.list with fresh=true.', 'model');
-    }
-    return model;
-  }
+  const defaultModel = (agentId) => pickModel(adapters, config, agentId);
 
   const delegatedCreates = new Map();
   const createSession = async (input, parent, context = {}) => {

@@ -277,7 +277,7 @@ struct SessionView: View {
             }
             Button("Cancel", role: .cancel) { restoreConfirmation.cancel() }
         } message: { checkpoint in
-            Text("This can overwrite files changed since turn \(checkpoint.turn) started and delete files added since then. Cortex will save a checkpoint of the current folder first, leaving out ignored files.")
+            Text("This can overwrite files changed since turn \(checkpoint.turn) started and delete files added since then. Cortex will save a checkpoint of the current folder first, leaving out ignored files; if it cannot, nothing is restored.")
         }
         .task(id: id) {
             timeline.setBusy(session?.isBusy ?? false)

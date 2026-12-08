@@ -573,6 +573,39 @@ test('a file removed from the index but kept on disk is listed as new, and the p
   assert.match(result.patch, /new file mode[\s\S]*\n\+kept\n/);
 });
 
+test('a file removed from the index and then ignored is listed as deleted', async (t) => {
+  // Site round 17 codex F1: an ignore rule hides the kept copy from the untracked list, so only the deletion shows.
+  const work = join(rootDir(t), 'cached-ignored');
+  mkdirSync(work, { mode: 0o700 });
+  git(work, ['init', '-q', '-b', 'main']);
+  writeFileSync(join(work, 'keep.txt'), 'kept\n');
+  git(work, ['add', 'keep.txt']);
+  git(work, ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base']);
+  git(work, ['rm', '-q', '--cached', 'keep.txt']);
+  writeFileSync(join(work, '.git', 'info', 'exclude'), 'keep.txt\n');
+  const result = await changes(work);
+  assert.equal(result.git, true, result.summary);
+  assert.deepEqual(result.files.map((file) => [file.path, file.change]), [['keep.txt', 'deleted']]);
+  assert.match(result.patch, /deleted file mode[\s\S]*\n-kept\n/);
+  assert.doesNotMatch(result.patch, /new file mode/);
+});
+
+test('a file whose binary bytes come after the start Git checks is shown as text in the patch', async (t) => {
+  // Site round 17 codex F12: Git looks for binary content only in a file's first 8,000 bytes.
+  const work = join(rootDir(t), 'late-binary');
+  mkdirSync(work, { mode: 0o700 });
+  git(work, ['init', '-q', '-b', 'main']);
+  writeFileSync(join(work, 'notes.txt'), 'one\n');
+  git(work, ['add', 'notes.txt']);
+  git(work, ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base']);
+  writeFileSync(join(work, 'late.dat'), Buffer.concat([Buffer.from('a'.repeat(9000) + '\n'), Buffer.from([0, 1, 2, 0, 10])]));
+  const result = await changes(work);
+  assert.equal(result.git, true, result.summary);
+  assert.deepEqual(result.files.map((file) => [file.path, file.change]), [['late.dat', 'new']]);
+  assert.doesNotMatch(result.patch, /^Binary files /m);
+  assert.ok(result.patch.includes('\0'), 'the bytes after the checked start reach the patch');
+});
+
 test('a clone made with git clone --shared is refused because its objects live outside it', async (t) => {
   const root = rootDir(t);
   const source = join(root, 'source');

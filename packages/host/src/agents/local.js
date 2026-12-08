@@ -78,6 +78,11 @@ class LocalRun {
       content: `You are a coding agent working in the folder ${session.cwd} on the user's own machine. Use the tools to read files, change files and run commands. Paths are relative to that folder. Read before you edit. Keep answers short. When the task is done, say what you did and what you verified.`,
     }];
     this.children = new Set();
+    // The address this session's conversation goes to, recorded just before its first completion request. If the
+    // configured address for the same ID changes later, the session sends nothing to the new one, so its saved
+    // history and tool results stay with the server they were sent to (site round 17 codex F5). A session that
+    // predates this record adopts the address it next uses.
+    this.server = io.store.readJson(session.id, 'local-server.json', null)?.base_url || null;
   }
 
   // Where a path really leads, with every link on the way followed, the last part included.
@@ -130,6 +135,15 @@ class LocalRun {
   }
 
   async complete() {
+    if (!this.server) {
+      this.io.store.writeJson(this.session.id, 'local-server.json', { base_url: this.def.base_url }, { atomic: true });
+      this.server = this.def.base_url;
+    }
+    if (this.server !== this.def.base_url) {
+      const e = new Error(`This session's conversation went to ${this.server}, and ${this.def.label} is now configured at ${this.def.base_url}, so nothing was sent.`);
+      e.code = 'model_server_changed'; e.fix = 'Start a new session to use the new address, or set the address back.';
+      throw e;
+    }
     const model = this.session.model || this.cfg.model;
     const headers = { 'content-type': 'application/json' };
     const key = this.def.api_key_env && process.env[this.def.api_key_env];
