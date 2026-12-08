@@ -1047,10 +1047,7 @@ test('the notifications section states when a push directory parent may be group
   const passages = [
     readme.split('## Notifications')[1].split('\n## ')[0],
     read('../../../docs/CLAIMS.md'),
-    read('../../../site/index.html'),
-    read('../../../site/index.md'),
     read('../src/docs.js'),
-    read('../../../site/llms.txt'),
     read('../../../site/cortex-host.llms.txt'),
   ];
   for (const passage of passages) {
@@ -1339,10 +1336,7 @@ test('approvals inside a racer are pushed and a race merge request is not', asyn
     readme.split('## Notifications')[1].split('\n## ')[0],
     readme.split('## What the host does with your data')[1].split('\n## ')[0],
     read('../../../docs/CLAIMS.md'),
-    read('../../../site/index.html'),
-    read('../../../site/index.md'),
     read('../src/docs.js'),
-    read('../../../site/llms.txt'),
     read('../../../site/cortex-host.llms.txt'),
   ];
   for (const passage of passages) {

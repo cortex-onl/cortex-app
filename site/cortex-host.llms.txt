@@ -38,7 +38,7 @@ The repository includes native Android source and its pairing and event decoding
 ## Rules for agents
 
 - The person decides approvals. Do not call `permissions.decide` with `allow` or `allow_session` unless the person told you to approve that action or that kind of action.
-- Start in `ask` unless the person requested `edits` or `full`. The built-in model loop asks about edits and commands in `ask`. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. In ask, Cortex offers one-time approval for supported Codex patch requests with a complete preview and verified in-folder targets. Existing targets must be regular files without links. Cortex refuses other patch requests in ask. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex shows supported Codex app-server command approvals and human checkpoints. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it. Full runs without an approval wait. In ask and edits, Cortex asks Codex to turn web search off and to start no MCP servers on app-server thread start, on thread resume, and on the exec JSON fallback. This app-server protocol has no approval for an MCP tool call. Cortex stops the turn when it sees a web search or MCP tool item in ask or edits and records a warning. Full keeps Codex's web search and MCP server defaults. In edits, the app server records a completed file change only when the session folder still has the device and inode saved when the session was created, every parent of a changed path is a real directory, an added or updated path (for a move, its new path) is a regular file with one link, and a deleted path (for a move, its old path) is either gone or still a regular file with one link. The exec JSON fallback records each file change Codex reports after the device and inode check and the link check, without that path check. Cortex checks the device and inode saved when the session was created before the Codex transport starts, before each turn, and when recording an edit, and does not replace that saved identity. In ask and edits, if a file change reported by Codex in either transport names a hard link or symbolic link in any path component inside the session folder, Cortex stops the turn and records a warning, because Codex may have written through that link before Cortex saw the change.
+- Start in `ask` unless the person requested `edits` or `full`. The built-in model loop asks about edits and commands in `ask`. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. In ask, Cortex offers one-time approval for supported Codex patch requests with a complete preview and verified in-folder targets. Existing targets must be regular files without links. Cortex refuses other patch requests in ask. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex shows supported Codex app-server command approvals and human checkpoints. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it. Full runs without an approval wait. In ask and edits, Cortex asks Codex to turn web search off and to start no MCP servers on app-server thread start, on thread resume, and on the exec JSON fallback. This app-server protocol has no approval for an MCP tool call. Full keeps Codex's web search and MCP server defaults. In edits, the app server records a completed file change only when the session folder still has the device and inode saved when the session was created, every parent of a changed path is a real directory, an added or updated path (for a move, its new path) is a regular file with one link, and a deleted path (for a move, its old path) is either gone or still a regular file with one link. The exec JSON fallback records each file change Codex reports after the device and inode check and the link check, without that path check. Cortex checks the device and inode saved when the session was created before the Codex transport starts, before each turn, and when recording an edit, and does not replace that saved identity.
 - Use an agent the person named. If they named none, list the available ones and ask.
 - Do not point a session at a folder the person did not mention.
 - Tell the person which model server or vendor CLI you will use. Check the configured model server address before treating it as local.
@@ -79,7 +79,7 @@ Required scope: `read`.
 
 ### profiles.set
 
-`PUT /v1/profiles/{name}` Save configuration folder overrides in a named profile. A name or folder value is refused when it contains AKIA, ASIA, ghp_, github_pat_ or -----BEGIN in that case, or when sk- starts a token. Inside one path segment, a run of 32 or more letters, digits, plus signs, equals signs, underscores or hyphens is refused unless it is lowercase words joined by single hyphens. Across slashes, a run of 32 or more base64 characters is refused when it contains + or =, or when two or more slash parts mix capital letters with lowercase letters or digits. HOME changes everything the agent reads from its home directory. The agent can still use inherited settings for login and endpoints.
+`PUT /v1/profiles/{name}` Save configuration folder overrides in a named profile. HOME changes everything the agent reads from its home directory. The agent can still use inherited settings for login and endpoints.
 Required scope: `admin`.
 - `name` (string, required, in the path): The profile name, using letters, digits, underscores or hyphens.
 - `agent` (string, required): The CLI agent id from agents.list.
@@ -100,7 +100,7 @@ Required scope: `control`.
 - `profile` (string, optional): A nonempty profile name from profiles.list for this agent. Omit to use the agent default.
 - `prompt` (string, optional): The first message. Leave out to create an idle session.
 - `model` (string, optional): Model name. For adapters that need a model, omit to use the configured or first detected model. Other CLIs choose their own default.
-- `mode` (string, optional, one of ask | edits | full, default ask): For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. In ask, Cortex offers one-time approval for supported Codex patch requests with a complete preview and verified in-folder targets. Existing targets must be regular files without links. Cortex refuses other patch requests in ask. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex declines explicit patch requests in edits. Cortex shows supported Codex app-server command approvals and human checkpoints. Trusted Codex commands can run without asking. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it. Full runs without an approval wait. In ask and edits, Cortex asks Codex to turn web search off and to start no MCP servers on app-server thread start, on thread resume, and on the exec JSON fallback. This app-server protocol has no approval for an MCP tool call. Cortex stops the turn when it sees a web search or MCP tool item in ask or edits and records a warning. Full keeps Codex's web search and MCP server defaults. In edits, the app server records a completed file change only when the session folder still has the device and inode saved when the session was created, every parent of a changed path is a real directory, an added or updated path (for a move, its new path) is a regular file with one link, and a deleted path (for a move, its old path) is either gone or still a regular file with one link. The exec JSON fallback records each file change Codex reports after the device and inode check and the link check, without that path check. Cortex checks the device and inode saved when the session was created before the Codex transport starts, before each turn, and when recording an edit, and does not replace that saved identity. In ask and edits, if a file change reported by Codex in either transport names a hard link or symbolic link in any path component inside the session folder, Cortex stops the turn and records a warning, because Codex may have written through that link before Cortex saw the change.
+- `mode` (string, optional, one of ask | edits | full, default ask): For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. In ask, Cortex offers one-time approval for supported Codex patch requests with a complete preview and verified in-folder targets. Existing targets must be regular files without links. Cortex refuses other patch requests in ask. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex declines explicit patch requests in edits. Cortex shows supported Codex app-server command approvals and human checkpoints. Trusted Codex commands can run without asking. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it. Full runs without an approval wait. In ask and edits, Cortex asks Codex to turn web search off and to start no MCP servers on app-server thread start, on thread resume, and on the exec JSON fallback. This app-server protocol has no approval for an MCP tool call. Full keeps Codex's web search and MCP server defaults. In edits, the app server records a completed file change only when the session folder still has the device and inode saved when the session was created, every parent of a changed path is a real directory, an added or updated path (for a move, its new path) is a regular file with one link, and a deleted path (for a move, its old path) is either gone or still a regular file with one link. The exec JSON fallback records each file change Codex reports after the device and inode check and the link check, without that path check. Cortex checks the device and inode saved when the session was created before the Codex transport starts, before each turn, and when recording an edit, and does not replace that saved identity.
 - `title` (string, optional): A short name for the session.
 - `worktree` (boolean, optional, default false): Create a worktree from HEAD when Git identifies the primary checkout and the host worktree directory is outside the source repository’s checkouts and Git metadata.
 - `branch` (string, optional): New branch name for the worktree. Defaults to cortex/<session-id>.
@@ -162,13 +162,13 @@ Required scope: `read`.
 
 ### git.status
 
-`GET /v1/sessions/{id}/git` Read the branch, upstream, available ahead and behind counts, staged and unstaged files, five recent commits, and whether the GitHub CLI is installed and signed in. When it is installed, the sign-in check runs `gh auth status`, which can contact the GitHub hosts the CLI is signed in to.
+`GET /v1/sessions/{id}/git` Read the branch, upstream, available ahead and behind counts, staged and unstaged files, and five recent commits. When the GitHub CLI is installed, Git status runs `gh auth status`, which can make network requests.
 Required scope: `read`.
 - `id` (string, required, in the path): The session id.
 
 ### git.commit
 
-`POST /v1/sessions/{id}/git/commits` Commit named files in the session folder, preferring staged versions. Refuse while a Git operation such as a merge or rebase is in progress.
+`POST /v1/sessions/{id}/git/commits` Commit named files in the session folder, preferring staged versions.
 Required scope: `git`.
 - `id` (string, required, in the path): The session id.
 - `message` (string, required): Commit message, 1 to 5000 characters.
@@ -179,12 +179,12 @@ Required scope: `git`.
 `POST /v1/sessions/{id}/git/push` Push one branch ref to one configured destination with sending hooks disabled. Local receivers can run their own hooks. For a local destination, Cortex checks the folder before and after Git receives the push; a process that can write in that folder can still send it to another repository, and Cortex can still report the push as succeeded.
 Required scope: `git`.
 - `id` (string, required, in the path): The session id.
-- `remote` (string, optional): Configured remote name. Defaults to the remote in the branch’s `branch.<name>.remote` setting, or origin when that is unset. A setting that is empty or cannot be read is refused with `no_remote`, and a local remote (`.`) requires an explicit remote.
+- `remote` (string, optional): Configured remote name. Defaults to the remote in the branch’s `branch.<name>.remote` setting, or origin when that is unset.
 - `branch` (string, optional): Local branch name. Defaults to the current branch.
 
 ### git.pr
 
-`POST /v1/sessions/{id}/git/pulls` Open a pull request with the host’s signed-in GitHub CLI for the verified GitHub host and repository after checking the exact published branch ref.
+`POST /v1/sessions/{id}/git/pulls` Open a pull request with the host’s GitHub CLI.
 Required scope: `git`.
 - `id` (string, required, in the path): The session id.
 - `title` (string, required): Pull request title.
@@ -222,13 +222,13 @@ Required scope: `control`.
 
 ### sessions.interrupt
 
-`POST /v1/sessions/{id}/interrupt` Request interruption of the current turn and cancel its pending approvals. On macOS and Linux, send one SIGTERM to the current built-in model command’s process group and return immediately.
+`POST /v1/sessions/{id}/interrupt` Request interruption of the current turn and cancel its pending approvals.
 Required scope: `control`.
 - `id` (string, required, in the path): The session id.
 
 ### sessions.close
 
-`DELETE /v1/sessions/{id}` Close the session and wait for the agent to stop before reporting success. On macOS and Linux, wait for a built-in model command’s process group and send SIGKILL if it is still running. A process that left the group can keep running. The log stays on disk.
+`DELETE /v1/sessions/{id}` Close the session and wait for the agent to stop before reporting success. The log stays on disk.
 Required scope: `control`.
 - `id` (string, required, in the path): The session id.
 - `worktree` (string, optional, one of keep | remove, default keep): Keep the session worktree, or remove it when unused, unlocked and on a branch.
@@ -236,11 +236,11 @@ Required scope: `control`.
 
 ### sessions.spawn
 
-`POST /v1/sessions/{id}/children` Create a child session up to three spawn links from its root. The child inherits the parent mode or uses a stricter one. A child of the same agent inherits the parent profile when profile is omitted only if that saved profile is still the one the parent used. If it was replaced, name the profile. An unknown profile is refused, and a profile for another agent is refused. A forwarded spawn that uses a profile needs a peer that advertises identity-bound profile spawning, which this version does.
+`POST /v1/sessions/{id}/children` Create a child session up to three spawn links from its root. The child inherits the parent mode or uses a stricter one. A child of the same agent inherits the parent profile when profile is omitted only if that saved profile is still the one the parent used. If it was replaced, name the profile. A forwarded spawn that uses a profile needs a peer that advertises identity-bound profile spawning, which this version does.
 Required scope: `control`.
 - `id` (string, required, in the path): The parent session id.
 - `agent` (string, optional): An agent id from agents.list. Defaults to the parent agent.
-- `profile` (string, optional): A nonempty profile name from profiles.list for this agent. Omit to inherit the parent profile when the child uses the same agent and that saved profile is still the one the parent used. If it was replaced, name the profile. An unknown profile is refused, and a profile for another agent is refused. A forwarded spawn that uses a profile needs a peer that advertises identity-bound profile spawning, which this version does.
+- `profile` (string, optional): A nonempty profile name from profiles.list for this agent. Omit to inherit the parent profile when the child uses the same agent and that saved profile is still the one the parent used. If it was replaced, name the profile. A forwarded spawn that uses a profile needs a peer that advertises identity-bound profile spawning, which this version does.
 - `cwd` (string, optional): Folder for the child. Omit to use the parent folder if its recorded identity still matches.
 - `mode` (string, optional, one of ask | edits | full): The child approval mode. Omit to inherit the parent mode.
 - `prompt` (string, optional): First message. Omit to create an idle child.
@@ -320,7 +320,7 @@ Required scope: `read`.
 
 ### races.compare
 
-`GET /v1/races/{id}/compare` Compare one bounded racer snapshot at a time with the race base and list the files each pair changed in common. Non-UTF-8 text patches are refused by name.
+`GET /v1/races/{id}/compare` Compare one bounded racer snapshot at a time with the race base and list the files each pair changed in common.
 Required scope: `read`.
 - `id` (string, required, in the path): The race id.
 
@@ -334,7 +334,7 @@ Required scope: `control`.
 
 ### races.apply
 
-`POST /v1/races/{id}/apply` Request approval showing the checkout and pinned patch before merging the built race branch. Every application requires approval and a conservatively clean checkout. Apply can refuse a path marked for Git’s union driver when both sides edit it.
+`POST /v1/races/{id}/apply` Request approval showing the checkout and pinned patch before merging the built race branch. Every application requires approval and a conservatively clean checkout.
 Required scope: `control`.
 - `id` (string, required, in the path): The race id.
 - `sha` (string, optional): The expected merge commit from races.get, if already shown to the reviewer.
@@ -371,7 +371,7 @@ Required scope: `approve`.
 
 ### terminals.open
 
-`POST /v1/terminals` Open an interactive shell in a session folder or an existing folder. Returns the terminal ID, folder, shell and process ID.
+`POST /v1/terminals` On macOS or Linux, open an interactive shell through a compatible system `script` program, in a session folder or an existing folder. Returns the terminal ID, folder, shell and process ID.
 Required scope: `terminal`.
 - `session_id` (string, optional): Open in a session running on this host. Takes precedence over cwd.
 - `cwd` (string, optional): An existing folder on the host. Required when session_id is omitted.
@@ -401,7 +401,7 @@ Required scope: `terminal`.
 
 ### terminals.close
 
-`DELETE /v1/terminals/{id}` Close a terminal after confirming its managed PTY processes stopped. If cleanup cannot be confirmed, the terminal stays listed for retry. On Linux the host can retry when it can verify the original PTY session. On macOS, a background job can outlive a supervisor that died first or survive after its ancestry can no longer be verified. A job that creates an independent session may outlive close.
+`DELETE /v1/terminals/{id}` Close a terminal after confirming its managed PTY processes stopped. On macOS, a background job can outlive a supervisor that died first or survive after its ancestry can no longer be verified. A job that creates an independent session may outlive close.
 Required scope: `terminal`.
 - `id` (string, required, in the path): The terminal id.
 
@@ -427,7 +427,7 @@ Authentication: pairing code in the JSON body.
 
 ### devices.list
 
-`GET /v1/devices` List paired devices and their scopes and activity. A revocation date saved in the device list is returned without reading the revocation marker. Otherwise a marker file holding a valid date supplies the date, and a marker that cannot be checked, is not a regular file or holds no valid date is revocation_unavailable and has no date.
+`GET /v1/devices` List paired devices and their scopes and activity.
 Required scope: `admin`.
 
 ### devices.revoke
@@ -497,7 +497,7 @@ The owner token file is mode 0600. The host stores only SHA-256 hashes of tokens
 
 By default, sessions are plain text files under `~/.cortex/host/sessions/<id>/`, including `session.json` and `events.jsonl`. `CORTEX_HOST_HOME` changes the host folder.
 
-The host has no telemetry, analytics or update check. The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. The browser and iPhone load Git status in the live Changes view of a Git checkout. When the GitHub CLI is installed, Git status runs its `gh auth status`, which can contact the GitHub hosts the CLI is signed in to with that sign-in. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected model server.
+The host has no telemetry, analytics or update check. The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. The browser and iPhone load Git status in the live Changes view of a Git checkout. When the GitHub CLI is installed, Git status runs `gh auth status`, which can make network requests. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected model server.
 
 Peer operations contact only the peer origins you add. Check that an origin is your Cortex host before adding it. The calling host stores the peer’s full device token in mode 0600 `peers.json`. The host sends that token with operation arguments, which can include folder paths, prompts and approval notes. Delegated summaries copied back can retain observed prompt and message snippets. Plain HTTP does not encrypt this connection. Use HTTPS or an encrypted private network for a nonloopback peer. Pair with the narrowest required scopes.
 
@@ -511,4 +511,4 @@ For a model server you add, `api_key_env` names an environment variable. Set it 
 
 The built-in file tools resolve paths at the time of the call and refuse paths that resolve outside the session folder. The host rechecks the recorded folder’s identity before file I/O. The path checks assume that directory entries and links stay in place between the check and I/O. Directory listings omit `.git` and `node_modules`, show at most 300 entries without saying when more exist, show link names as entries and mark directories with a slash.
 
-The built-in shell runs without a sandbox. On macOS and Linux, interrupt sends one SIGTERM to a running built-in command’s process group. Closing the session waits for the group and sends SIGKILL if it is still running. A process that leaves the group can keep running.
+The built-in shell runs without a sandbox.

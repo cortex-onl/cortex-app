@@ -78,9 +78,8 @@ test('Android install claims name the HTTPS Chrome path and the notification req
     ['README.md', /HTTPS in Chrome on Android, then use Chrome’s install option/],
     ['docs/CLAIMS.md', /standalone web app in Chrome on Android over HTTPS/],
     ['docs/SUPERIORITY.md', /Android \| Standalone web app in Chrome on Android over HTTPS/],
-    ['site/index.html', /Standalone web app in Chrome on Android over HTTPS\./],
-    ['site/index.md', /Standalone web app in Chrome on Android over HTTPS\./],
   ]) assert.match(read(file), pattern, file);
+  // Site r12 cut round: the landing page lists Android as source only.
   assert.match(read('README.md'), /approval notifications require Web Push and Web Locks support, opt-in and notification permission/i);
 });
 

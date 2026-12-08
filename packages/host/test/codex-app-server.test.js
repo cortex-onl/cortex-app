@@ -940,8 +940,8 @@ test('Codex public mode and decision descriptions reach the host guide, OpenAPI 
   assert.match(mode, /A process that can already write there could still change the paths after that check/);
   assert.match(mode, /Local Codex settings and configured arguments can override it/);
   assert.match(mode, /asks Codex to turn web search off and to start no MCP servers/);
-  assert.match(mode, /stops the turn when it sees a web search or MCP tool item/);
-  assert.match(mode, /records a warning/);
+  // Site r12 codex F3: the stop after a web search, MCP tool or link item can fail with its cleanup, so the copy no longer promises it.
+  assert.doesNotMatch(mode, /stops the turn/);
   assert.doesNotMatch(mode, /sets Codex web search to disabled/);
   assert.doesNotMatch(mode, /MCP servers turned off/);
   assert.match(mode, /no approval for an MCP tool call/);
@@ -954,9 +954,6 @@ test('Codex public mode and decision descriptions reach the host guide, OpenAPI 
   assert.doesNotMatch(mode, /absent only as the final name/);
   assert.match(mode, /before the Codex transport starts, before each turn, and when recording an edit/);
   assert.match(mode, /does not replace that saved identity/);
-  assert.match(mode, /hard link or symbolic link/);
-  assert.match(mode, /file change reported by Codex in either transport/);
-  assert.match(mode, /any path component inside the session folder/);
   assert.ok(guide.includes(mode));
   assert.equal(tools.find((x) => x.name === 'cortex_sessions_create').inputSchema.properties.mode.description, mode);
   const decision = spec.paths['/v1/permissions/{id}'].post.requestBody.content['application/json'].schema.properties.decision.description;
@@ -1250,5 +1247,6 @@ test('every public copy of the Codex link sentence is scoped to ask and edits, w
       assert.match(match[1], /In ask and edits, $/, `${file}: ${match[0]}`);
     }
   }
-  assert.ok(seen >= 9, `found ${seen} copies`);
+  // Site r12 cut round: the published copies dropped the sentence; the agent list's approvals text keeps it.
+  assert.ok(seen >= 1, `found ${seen} copies`);
 });

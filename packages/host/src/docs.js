@@ -6,27 +6,25 @@ const fields = (op) => Object.entries(op.input || {});
 
 export const REPLAY_SUMMARY = 'Allow plays the recorded decision. Deny simulates a refusal and stops the playback. Before the recorded edit, the Changes view is reconstructed. After the edit, the saved patch is shown for that session only.';
 
+const RUN_FROM_SOURCE = ['C33', 'Run the host from a source checkout with Node.js 22 or later.'];
+const ANDROID_SOURCE = ['C151', 'The repository includes native Android source and its pairing and event decoding tests.'];
 const INSTALL_GUIDE = [
-  ['C33', 'Run the host from a source checkout with Node.js 22 or later.'],
+  RUN_FROM_SOURCE,
   ['C160', 'To build a single host executable and an npm tarball into a new local directory, use a Git checkout, the Git executable, npm and a Node.js 26 or later executable with `--build-sea` and an embedded SEA fuse. The packager reads the Git index for its file list.'],
   ['C161', 'The shell installer, `sh scripts/install.sh`, accepts a local file or an HTTP or HTTPS URL and uses curl for URLs.'],
   ['C161', 'Plain HTTP requires an independent `CORTEX_SHA256`. Local files and HTTPS URLs can also supply it for verification.'],
 ];
 const ANDROID_GUIDE = [
   ['C150', 'Chrome on Android can install the host page as a standalone web app over HTTPS.'],
-  ['C151', 'The repository includes native Android source and its pairing and event decoding tests.'],
+  ANDROID_SOURCE,
 ];
-const TAGGED_GUIDE_IDS = new Set([
-  ...[...INSTALL_GUIDE, ...ANDROID_GUIDE].map(([id]) => id),
-  'C250', 'C251', 'C252', 'C254',
-]);
+const TAGGED_GUIDE_IDS = new Set([...INSTALL_GUIDE, ...ANDROID_GUIDE].map(([id]) => id));
 const taggedLine = ([id, line]) => `${line} <!-- claim:${id} -->`;
 const ACP_PREVIEW = 'For an ACP agent with a configured asking mode, the host requests that mode when the agent advertises it. The clients show a valid diff from a usable approval request when it fits the preview limit. A larger diff is replaced by a size notice. The host refuses unusable permission requests before building a preview.';
 const ACP_AUDIT = 'While the host waits for an ACP agent’s answer to a prompt, it records `permission.skipped` when the agent reports a completed edit or command in `ask`, or a completed command in `edits`, without authorization through Cortex. The browser and iPhone show that audit warning. The warning relies on the agent’s reports.';
 const OWNER_TOKEN = 'The owner token file is mode 0600. The host stores only SHA-256 hashes of tokens it issues to paired devices in `devices.json`, also mode 0600.';
 const PEER_TOKEN = 'The calling host stores the peer’s full device token in mode 0600 `peers.json`.';
 const FILE_TOOLS = 'The built-in file tools resolve paths at the time of the call and refuse paths that resolve outside the session folder. The host rechecks the recorded folder’s identity before file I/O. The path checks assume that directory entries and links stay in place between the check and I/O. Directory listings omit `.git` and `node_modules`, show at most 300 entries without saying when more exist, show link names as entries and mark directories with a slash.';
-const STOP_COMMAND = 'On macOS and Linux, interrupt sends one SIGTERM to a running built-in command’s process group. Closing the session waits for the group and sends SIGKILL if it is still running. A process that leaves the group can keep running.';
 const BODY_LIMIT = 'On authenticated, matched routes that read a request body, a body over 2 MB gets a 413 refusal.';
 const PAIRING_BODY_LIMIT = 'Pairing claims that reach JSON body reading also return 413 for a body over 2 MB.';
 const REFUSAL = 'The host produces JSON refusals with an `error` object containing `code`, `message` and `fix`.';
@@ -36,40 +34,16 @@ export const SITE_GUIDE = [
   ['C1', '> Cortex runs supported coding agents on the machine where your code lives.'],
   ['C2', '> A browser tab and an iPhone app can follow the same host.'],
   ['C17', 'The source is at https://github.com/cortex-onl/cortex-app. For setup instructions, start with its README.'],
-  ...INSTALL_GUIDE,
+  RUN_FROM_SOURCE,
   ['C5', `[Open the replay](/demo/). ${REPLAY_SUMMARY} No agent runs or receives input from the replay.`],
   ['C18', 'Read the running host’s /llms.txt for its operations. The site publishes a [copy of the host guide](/cortex-host.llms.txt) and [OpenAPI document](/openapi.json) generated from the same operations list. Point an OpenAPI client at your own host. The published document names http://127.0.0.1:7717 as that default.'],
   ['C14', 'Use HTTP for live event feeds. From a checkout, `node packages/host/src/cli.js mcp` and `node packages/host/src/cli.js call` expose the request-and-reply operations. When the package bin is on PATH, those commands are `cortex-host mcp` and `cortex-host call`.'],
-  ['C4', `Cortex uses the Codex app server when its protocol passes discovery. Ask starts read-only. Edits allows sandboxed workspace writes. ${CODEX_PATCH} Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex declines explicit patch requests in edits. Cortex shows supported Codex app-server command approvals and human checkpoints. Full runs without an approval wait. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it. In ask and edits, Cortex asks Codex to turn web search off and to start no MCP servers on app-server thread start, on thread resume, and on the exec JSON fallback. This app-server protocol has no approval for an MCP tool call. Cortex stops the turn when it sees a web search or MCP tool item in ask or edits and records a warning. Full keeps Codex\'s web search and MCP server defaults. In edits, the app server records a completed file change only when the session folder still has the device and inode saved when the session was created, every parent of a changed path is a real directory, an added or updated path (for a move, its new path) is a regular file with one link, and a deleted path (for a move, its old path) is either gone or still a regular file with one link. The exec JSON fallback records each file change Codex reports after the device and inode check and the link check, without that path check. Cortex checks the device and inode saved when the session was created before the Codex transport starts, before each turn, and when recording an edit, and does not replace that saved identity. In ask and edits, if a file change reported by Codex in either transport names a hard link or symbolic link in any path component inside the session folder, Cortex stops the turn and records a warning, because Codex may have written through that link before Cortex saw the change.`],
-  ['C44', ACP_PREVIEW],
-  ['C45', ACP_AUDIT],
-  ['C10', 'The built-in model loop needs streaming chat completions that accept tool definitions and return streamed tool calls. Detection also needs model discovery. The replay includes an Ollama turn. A scripted test exercises an OpenAI-compatible endpoint. An LM Studio adapter is included.'],
-  ['C41', FILE_TOOLS],
-  ['C35', STOP_COMMAND],
-  ['C43', 'A session can create a Git worktree from HEAD when Git identifies the primary checkout and the destination is outside the source repository’s checkouts and Git metadata.'],
-  ['C200', 'The host attempts a checkpoint before a turn and after it completes or fails, and can restore checkpointed files.'],
-  ['C210', 'Named profiles pass configuration folder paths to Claude Code and both Codex transports.'],
-  ['C212', 'A profile name or folder value is refused when it contains AKIA, ASIA, ghp_, github_pat_ or -----BEGIN in that case, or when sk- starts a token. Inside one path segment, a run of 32 or more letters, digits, plus signs, equals signs, underscores or hyphens is refused unless it is lowercase words joined by single hyphens. Across slashes, a run of 32 or more base64 characters is refused when it contains + or =, or when two or more slash parts mix capital letters with lowercase letters or digits. Codex checks the profile folder before each start, and a change between that check and the agent opening it is not detected.'],
-  ['C230', 'A saved plan can start a step after its prerequisites end their first turns with end_turn or stop_sequence. The browser draws the graph.'],
-  ['C233', 'sessions.spawn starts a child session at the parent mode or a stricter one, up to three spawn links from the root. A child of the same agent inherits the parent profile when profile is omitted only if that saved profile is still the one the parent used. If it was replaced, name the profile. An unknown profile is refused, and a profile for another agent is refused. A forwarded spawn that uses a profile needs a peer that advertises identity-bound profile spawning, which this version does.'],
-  ['C220', 'On request, memory.propose can queue proposals for review from a local session with no turn in progress.'],
-  ['C184', 'The browser and iPhone can keep more than one host and switch among them.'],
-  ['C189', 'A host can delegate a session to a configured peer. Host-wide approval inboxes stay on the host that owns the session.'],
-  ['C240', 'After a race, the browser can select bounded worktree changes and the host can build them on a separate branch.'],
-  ['C242', 'Applying that branch requires approval and can stop on checkout conflicts.'],
-  ['C254', 'Commit, push and pull request operations require the owner token or a device granted `git`. A race merge needs `control` to build and request it, and a credential with `approve` can answer the request with `allow`, which attempts the merge into the checkout.'],
-  ['C250', 'The clients can commit named files. A selected staged version takes precedence.'],
-  ['C251', 'Push sends one branch ref with sending hooks disabled.'],
-  ['C252', 'Pull request creation uses the host’s signed-in GitHub CLI for the verified GitHub host and repository after checking the exact published branch ref.'],
-  ['C192', 'The browser and iPhone can open a terminal on the host. The browser draws a VT100 subset.'],
-  ['C194', 'If cleanup cannot be confirmed, the terminal stays listed for retry. On macOS, a background job can outlive a supervisor that died first or survive after its ancestry can no longer be verified. A job that creates its own session can outlive that close.'],
-  ...ANDROID_GUIDE,
+  ['C4', 'Cortex shows supported Codex app-server command approvals and human checkpoints. The exec JSON fallback runs without Cortex approval prompts. Full runs without an approval wait.'],
+  ANDROID_SOURCE,
   ['C24', 'The host listens on 127.0.0.1 unless you set --listen. docs/REACH.md is the guide for a Tailscale or WireGuard address you already run. The host speaks plain HTTP. Do not bind a public address or forward a router port.'],
   ['C181', 'Pair a phone from Devices, or with the CLI. Each invitation expires and works once. The default scopes are read and approve.'],
-  ['C170', 'When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription. Racer approvals go through the ordinary best-effort Web Push queue to eligible subscriptions, which can be absent, full, or fail. Race-merge requests are not sent by Web Push and are approved in the browser or the iPhone app. The iPhone Race view shows their approval card.'],
-  ['C172', 'Every ancestor of the push directory is checked. A non-sticky group-writable ancestor is accepted only when it is owned by the host account, its group is the effective group of the host process, and it is not world-writable, so members of that group are trusted. A sticky ancestor is accepted when it is owned by the host account or by root, without a group or world write check. The push directory itself must be owned by the host account and have no group or world permissions.'],
+  ['C170', 'When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription.'],
   ['C25', OWNER_TOKEN],
-  ['C187', PEER_TOKEN],
 ];
 
 export function siteLlmsTxt() {
@@ -112,7 +86,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p('## Rules for agents');
   p();
   p('- The person decides approvals. Do not call `permissions.decide` with `allow` or `allow_session` unless the person told you to approve that action or that kind of action.');
-  p(`- Start in \`ask\` unless the person requested \`edits\` or \`full\`. The built-in model loop asks about edits and commands in \`ask\`. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. ${CODEX_PATCH} Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex shows supported Codex app-server command approvals and human checkpoints. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it. Full runs without an approval wait. In ask and edits, Cortex asks Codex to turn web search off and to start no MCP servers on app-server thread start, on thread resume, and on the exec JSON fallback. This app-server protocol has no approval for an MCP tool call. Cortex stops the turn when it sees a web search or MCP tool item in ask or edits and records a warning. Full keeps Codex\'s web search and MCP server defaults. In edits, the app server records a completed file change only when the session folder still has the device and inode saved when the session was created, every parent of a changed path is a real directory, an added or updated path (for a move, its new path) is a regular file with one link, and a deleted path (for a move, its old path) is either gone or still a regular file with one link. The exec JSON fallback records each file change Codex reports after the device and inode check and the link check, without that path check. Cortex checks the device and inode saved when the session was created before the Codex transport starts, before each turn, and when recording an edit, and does not replace that saved identity. In ask and edits, if a file change reported by Codex in either transport names a hard link or symbolic link in any path component inside the session folder, Cortex stops the turn and records a warning, because Codex may have written through that link before Cortex saw the change.`);
+  p(`- Start in \`ask\` unless the person requested \`edits\` or \`full\`. The built-in model loop asks about edits and commands in \`ask\`. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. ${CODEX_PATCH} Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex shows supported Codex app-server command approvals and human checkpoints. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it. Full runs without an approval wait. In ask and edits, Cortex asks Codex to turn web search off and to start no MCP servers on app-server thread start, on thread resume, and on the exec JSON fallback. This app-server protocol has no approval for an MCP tool call. Full keeps Codex\'s web search and MCP server defaults. In edits, the app server records a completed file change only when the session folder still has the device and inode saved when the session was created, every parent of a changed path is a real directory, an added or updated path (for a move, its new path) is a regular file with one link, and a deleted path (for a move, its old path) is either gone or still a regular file with one link. The exec JSON fallback records each file change Codex reports after the device and inode check and the link check, without that path check. Cortex checks the device and inode saved when the session was created before the Codex transport starts, before each turn, and when recording an edit, and does not replace that saved identity.`);
   p('- Use an agent the person named. If they named none, list the available ones and ask.');
   p('- Do not point a session at a folder the person did not mention.');
   p('- Tell the person which model server or vendor CLI you will use. Check the configured model server address before treating it as local.');
@@ -164,7 +138,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p();
   p('By default, sessions are plain text files under `~/.cortex/host/sessions/<id>/`, including `session.json` and `events.jsonl`. `CORTEX_HOST_HOME` changes the host folder.');
   p();
-  p('The host has no telemetry, analytics or update check. The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. The browser and iPhone load Git status in the live Changes view of a Git checkout. When the GitHub CLI is installed, Git status runs its `gh auth status`, which can contact the GitHub hosts the CLI is signed in to with that sign-in. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected model server.');
+  p('The host has no telemetry, analytics or update check. The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. The browser and iPhone load Git status in the live Changes view of a Git checkout. When the GitHub CLI is installed, Git status runs `gh auth status`, which can make network requests. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected model server.');
   p();
   p(`Peer operations contact only the peer origins you add. Check that an origin is your Cortex host before adding it. ${PEER_TOKEN} The host sends that token with operation arguments, which can include folder paths, prompts and approval notes. Delegated summaries copied back can retain observed prompt and message snippets. Plain HTTP does not encrypt this connection. Use HTTPS or an encrypted private network for a nonloopback peer. Pair with the narrowest required scopes.`);
   p();
@@ -178,7 +152,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p();
   p(FILE_TOOLS);
   p();
-  p(`The built-in shell runs without a sandbox. ${STOP_COMMAND}`);
+  p('The built-in shell runs without a sandbox.');
   p();
   return lines.join('\n');
 }
