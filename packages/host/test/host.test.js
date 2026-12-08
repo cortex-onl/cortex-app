@@ -1,6 +1,6 @@
 // The host, end to end, on loopback with scripted agents and a fake model server.
 //   node --test packages/host/test
-import { test, before, after } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, mkdirSync, writeFileSync, statSync, readFileSync, existsSync, chmodSync, symlinkSync, realpathSync, closeSync, openSync, lstatSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -69,7 +69,8 @@ const model = http.createServer((req, res) => {
 let host, base, token;
 const listen = (server) => new Promise((r) => server.listen(0, '127.0.0.1', () => r(server.address().port)));
 
-before(async () => {
+// Awaited at import, not in a before hook: Node 22.0's runner does not await a top-level async before hook.
+await (async () => {
   const modelPort = await listen(model);
   writeFileSync(join(home, 'config.json'), JSON.stringify({
     ...isolatedConfig,
@@ -82,7 +83,7 @@ before(async () => {
   host = createHost({ home });
   base = `http://127.0.0.1:${await listen(host.server)}`;
   token = host.token;
-});
+})();
 after(() => { host.server.closeAllConnections(); host.server.close(); model.close(); });
 
 async function call(method, path, body, { auth = token } = {}) {

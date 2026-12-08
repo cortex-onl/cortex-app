@@ -1,4 +1,4 @@
-import { after, before, test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -28,7 +28,8 @@ const model = createServer((req, res) => {
 });
 const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 let host, base, config;
-before(async () => {
+// Awaited at import, not in a before hook: Node 22.0's runner does not await a top-level async before hook.
+await (async () => {
   const modelPort = await listen(model);
   config = {
     agents: Object.fromEntries([...buildAdapters().keys()].map((id) => [id, { command: join(root, 'absent-agent') }])),
@@ -42,7 +43,7 @@ before(async () => {
   writeFileSync(join(home, 'config.json'), JSON.stringify(config));
   host = createHost({ home });
   base = `http://127.0.0.1:${await listen(host.server)}`;
-});
+})();
 after(async () => {
   await Promise.all([host?.server, model].filter(Boolean).map((server) => {
     server.closeAllConnections();

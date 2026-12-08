@@ -4,7 +4,9 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { registerHooks } from 'node:module';
+import * as nodeModule from 'node:module';
+// Read from the namespace: a named import fails to link where node:module has no registerHooks (Node 22.0).
+const { registerHooks } = nodeModule;
 import { tmpdir } from 'node:os';
 import { join, posix, relative, sep } from 'node:path';
 import { test } from 'node:test';
@@ -199,7 +201,7 @@ test('the install example adds the default bin directory to PATH before starting
   assert.match(text, /sh scripts\/install\.sh \.\/dist\/cortex-host-linux-x64\nexport PATH="\$HOME\/\.local\/bin:\$PATH"\ncortex-host serve/);
 });
 
-test('the SEA checkpoint module loads and selects the embedded restore entry', async () => {
+test('the SEA checkpoint module loads and selects the embedded restore entry', { skip: !registerHooks && 'this Node has no module.registerHooks' }, async () => {
   registerHooks({
     resolve(specifier, context, nextResolve) {
       if (specifier.startsWith('cortex-sea:')) return { url: specifier, shortCircuit: true };
