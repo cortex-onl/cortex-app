@@ -96,7 +96,7 @@
 
 <section id="agents" data-claims="required">
   <h2 data-claim="C14">Built for agents as much as for people</h2>
-  <p class="intro" data-claim="C18">Routes, OpenAPI, the host’s <code>/llms.txt</code> and MCP tools use one operations list. <span data-claim="C14">From a checkout, <code>node packages/host/src/cli.js mcp</code> and <code>node packages/host/src/cli.js call</code> expose the request-and-reply operations. When the package bin is on PATH, those commands are <code>cortex-host mcp</code> and <code>cortex-host call</code>. Live event feeds use HTTP.</span></p>
+  <p class="intro" data-claim="C18">Routes, OpenAPI, the host’s <code>/llms.txt</code> and MCP tools use one operations list. A running host serves its guide at <code>/llms.txt</code> and its OpenAPI document at <code>/openapi.json</code> without a token. On the default address, those are <code>http://127.0.0.1:7717/llms.txt</code> and <code>http://127.0.0.1:7717/openapi.json</code>. <span data-claim="C14">From a checkout, <code>node packages/host/src/cli.js mcp</code> and <code>node packages/host/src/cli.js call</code> expose the request-and-reply operations. When the package bin is on PATH, those commands are <code>cortex-host mcp</code> and <code>cortex-host call</code>. Live event feeds use HTTP.</span></p>
   <ol class="loop">
     <li data-claim="C20"><code>sessions.create</code> starts a session in a folder.</li>
     <li data-claim="C21"><code>sessions.wait</code> can wait for a turn to finish or need approval.</li>
@@ -109,9 +109,7 @@
 curl -s "http://127.0.0.1:7717/v1/sessions/$ID/wait?timeout_s=120" \
   -H "Authorization: Bearer $TOKEN"</code></pre>
   <p class="acts">
-    <a class="btn" href="/llms.txt" data-claim="C18">/llms.txt</a>
-    <a class="btn" href="/cortex-host.llms.txt" data-claim="C18">The host's own guide</a>
-    <a class="btn" href="/openapi.json" data-claim="C18">/openapi.json</a>
+    <a class="btn" href="/llms.txt" data-claim="C18">Site guide for agents</a>
     <a class="btn" href="/index.md" data-claim="C18">This page as Markdown</a>
   </p>
 </section>
@@ -148,7 +146,7 @@ curl -s "http://127.0.0.1:7717/v1/sessions/$ID/wait?timeout_s=120" \
 
 <footer class="bottom">
   <p>Cortex</p>
-  <p><a href="/llms.txt">llms.txt</a> <a href="/openapi.json">openapi.json</a> <a href="/index.md">index.md</a> <a href="/demo/">Replay</a></p>
+  <p><a href="/llms.txt">llms.txt</a> <a href="/index.md">index.md</a> <a href="/demo/">Replay</a></p>
   <p>Looking for a managed Cortex deployment? <a href="https://frontiercortex.com" rel="noopener">frontiercortex.com</a></p>
 </footer>
 </body>

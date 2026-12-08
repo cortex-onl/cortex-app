@@ -276,6 +276,7 @@ test('llms.txt, openapi.json and MCP are generated from the one operations list'
   const llms = await call('GET', '/llms.txt', undefined, { auth: null });
   assert.equal(llms.status, 200);
   const api = await call('GET', '/openapi.json', undefined, { auth: null });
+  assert.equal(api.status, 200);
   const paths = JSON.stringify(api.json.paths);
   for (const op of OPS) {
     assert.ok(llms.text.includes(op.name), `llms.txt names ${op.name}`);
@@ -284,12 +285,12 @@ test('llms.txt, openapi.json and MCP are generated from the one operations list'
   assert.ok(!llms.text.includes(token), 'the public instructions never contain the token');
 });
 
-test('live OpenAPI uses the address it was fetched from and published OpenAPI keeps the default', async () => {
+test('live OpenAPI uses the address it was fetched from and the generated reference OpenAPI keeps the default', async () => {
   const { status, json: api } = await call('GET', '/openapi.json', undefined, { auth: null });
   assert.equal(status, 200);
   assert.equal(api.servers[0].url, '/');
   assert.equal(new URL(api.servers[0].url, base + '/openapi.json').href, base + '/');
-  const published = JSON.parse(readFileSync(new URL('../../../site/openapi.json', import.meta.url), 'utf8'));
+  const published = JSON.parse(readFileSync(new URL('../../../docs/generated/openapi.json', import.meta.url), 'utf8'));
   assert.equal(published.servers[0].url, 'http://127.0.0.1:7717');
   assert.match(published.servers[0].description, /your own host/i);
 });
@@ -315,10 +316,10 @@ test('OpenAPI points at the host and documents JSON and SSE event responses', as
   assert.match(schema.description, /id:.*event:.*data:.*blank line/);
 });
 
-test('live and published OpenAPI describe terminal output as framed SSE text', async () => {
+test('live and generated reference OpenAPI describe terminal output as framed SSE text', async () => {
   const { status, json: live } = await call('GET', '/openapi.json', undefined, { auth: null });
   assert.equal(status, 200);
-  const published = JSON.parse(readFileSync(new URL('../../../site/openapi.json', import.meta.url), 'utf8'));
+  const published = JSON.parse(readFileSync(new URL('../../../docs/generated/openapi.json', import.meta.url), 'utf8'));
   for (const api of [live, published]) {
     const output = api.paths['/v1/terminals/{id}/output'].get.responses[200];
     assert.deepEqual(Object.keys(output.content), ['text/event-stream']);

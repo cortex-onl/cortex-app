@@ -454,8 +454,8 @@ export async function checkClaims(directory = repo) {
   }
   for (const [file, expected] of [
     ['site/llms.txt', siteLlmsTxt()],
-    ['site/cortex-host.llms.txt', llmsTxt()],
-    ['site/openapi.json', `${JSON.stringify(openapi(), null, 1)}\n`],
+    ['docs/generated/cortex-host.llms.txt', llmsTxt()],
+    ['docs/generated/openapi.json', `${JSON.stringify(openapi(), null, 1)}\n`],
   ]) {
     if (read(file) !== expected) errors.push(`${file}: stale. Run node scripts/build-site.mjs`);
   }

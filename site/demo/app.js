@@ -383,7 +383,7 @@ function renderSide() {
       working.length ? [h('div', { class: 'label' }, 'Working'), working.map(row)] : null,
       rest.length ? [h('div', { class: 'label' }, 'Sessions'), rest.map(row)] : null,
       !open.length ? h('div', { class: 'empty' }, h('h2', null, 'No sessions yet'), h('p', null, 'Start an agent in a folder on this machine. It keeps working when you close this tab.'), !demo && h('button', { class: 'btn primary', onclick: () => { location.hash = '#/new'; } }, 'Start a session')) : null),
-    h('footer', { class: 'foot' }, !demo && [h('a', { href: '#/hosts' }, 'Hosts'), h('a', { href: '#/plans' }, 'Plans'), h('a', { href: '#/devices' }, 'Devices'), h('a', { href: '#/profiles' }, 'Profiles'), h('a', { href: '#/terminal' }, 'Terminal')], h('span', null, 'For agents:'), h('a', { href: endpoint('/llms.txt', active?.url), target: '_blank', rel: 'noopener' }, 'llms.txt'), h('a', { href: endpoint('/openapi.json', active?.url), target: '_blank', rel: 'noopener' }, 'openapi.json')));
+    h('footer', { class: 'foot' }, !demo && [h('a', { href: '#/hosts' }, 'Hosts'), h('a', { href: '#/plans' }, 'Plans'), h('a', { href: '#/devices' }, 'Devices'), h('a', { href: '#/profiles' }, 'Profiles'), h('a', { href: '#/terminal' }, 'Terminal'), h('span', null, 'For agents:'), h('a', { href: endpoint('/llms.txt', active?.url), target: '_blank', rel: 'noopener' }, 'llms.txt'), h('a', { href: endpoint('/openapi.json', active?.url), target: '_blank', rel: 'noopener' }, 'openapi.json')]));
 }
 
 function renderApproval(session, id) {

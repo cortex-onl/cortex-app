@@ -1239,7 +1239,7 @@ test('every public copy of the Codex link sentence is scoped to ask and edits, w
   // Full mode returns before the link stop in both transports, so the sentence must not read as unconditional.
   const repo = fileURLToPath(new URL('../../../', import.meta.url));
   const files = ['README.md', 'docs/CLAIMS.md', 'docs/SUPERIORITY.md', 'site/index.md', 'site/index.html', 'site/llms.txt',
-    'site/cortex-host.llms.txt', 'site/openapi.json', 'packages/host/src/agents/codex.js', 'packages/host/src/docs.js', 'packages/host/src/ops.js'];
+    'docs/generated/cortex-host.llms.txt', 'docs/generated/openapi.json', 'packages/host/src/agents/codex.js', 'packages/host/src/docs.js', 'packages/host/src/ops.js'];
   let seen = 0;
   for (const file of files) {
     const text = readFileSync(join(repo, file), 'utf8').replace(/<\/?code>/g, '');

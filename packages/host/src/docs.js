@@ -36,7 +36,7 @@ export const SITE_GUIDE = [
   ['C17', 'The source is at https://github.com/cortex-onl/cortex-app. For setup instructions, start with its README.'],
   RUN_FROM_SOURCE,
   ['C5', `[Open the replay](/demo/). ${REPLAY_SUMMARY} No agent runs or receives input from the replay.`],
-  ['C18', 'Read the running host’s /llms.txt for its operations. The site publishes a [copy of the host guide](/cortex-host.llms.txt) and [OpenAPI document](/openapi.json) generated from the same operations list. Point an OpenAPI client at your own host. The published document names http://127.0.0.1:7717 as that default.'],
+  ['C18', 'A running host serves its guide at /llms.txt and its OpenAPI document at /openapi.json, both generated from its operations list. Neither needs a token. On the default address, those are http://127.0.0.1:7717/llms.txt and http://127.0.0.1:7717/openapi.json. Read the host’s guide for its operations, and point an OpenAPI client at your own host.'],
   ['C14', 'Use HTTP for live event feeds. From a checkout, `node packages/host/src/cli.js mcp` and `node packages/host/src/cli.js call` expose the request-and-reply operations. When the package bin is on PATH, those commands are `cortex-host mcp` and `cortex-host call`.'],
   ['C4', 'Cortex shows supported Codex app-server command approvals and human checkpoints. The exec JSON fallback runs without Cortex approval prompts. Full runs without an approval wait.'],
   ANDROID_SOURCE,

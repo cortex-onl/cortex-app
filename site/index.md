@@ -31,7 +31,7 @@ Cortex starts supported coding CLIs and can use a model server you provide. <!--
 
 ## Built for agents as much as for people
 
-The routes, OpenAPI document, host’s `/llms.txt` and MCP tools use one operations list. <!-- claim:C18 --> From a checkout, `node packages/host/src/cli.js mcp` and `node packages/host/src/cli.js call` expose the request-and-reply operations. <!-- claim:C14 --> When the package bin is on PATH, those commands are `cortex-host mcp` and `cortex-host call`. <!-- claim:C14 --> Live event feeds use HTTP. <!-- claim:C14 -->
+The routes, OpenAPI document, host’s `/llms.txt` and MCP tools use one operations list. <!-- claim:C18 --> A running host serves its guide at `/llms.txt` and its OpenAPI document at `/openapi.json` without a token. <!-- claim:C18 --> On the default address, those are `http://127.0.0.1:7717/llms.txt` and `http://127.0.0.1:7717/openapi.json`. <!-- claim:C18 --> From a checkout, `node packages/host/src/cli.js mcp` and `node packages/host/src/cli.js call` expose the request-and-reply operations. <!-- claim:C14 --> When the package bin is on PATH, those commands are `cortex-host mcp` and `cortex-host call`. <!-- claim:C14 --> Live event feeds use HTTP. <!-- claim:C14 -->
 
 1. `sessions.create` starts a session in a folder. <!-- claim:C20 -->
 2. `sessions.wait` can wait for a turn to finish or need approval. <!-- claim:C21 -->
@@ -47,8 +47,6 @@ curl -s "http://127.0.0.1:7717/v1/sessions/$ID/wait?timeout_s=120" \
 ```
 
 - [Site guide for agents](https://www.cortex.onl/llms.txt)
-- [Host guide](https://www.cortex.onl/cortex-host.llms.txt)
-- [OpenAPI document](https://www.cortex.onl/openapi.json)
 
 ## Where it runs
 

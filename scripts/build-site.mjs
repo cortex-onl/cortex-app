@@ -1,14 +1,16 @@
-// Puts the generated parts of the site in place: the browser client for the replay, the agent
-// guide and OpenAPI document made from the one operations list, the tokens and the screenshots.
+// Puts the generated parts of the site in place: the browser client for the replay, the short agent
+// guide, the tokens and the screenshots. It also writes the full host guide and OpenAPI document made from
+// the one operations list to docs/generated/, outside the site: a running host serves its own copies.
 //   node scripts/build-site.mjs
 // The landing page is hand-written. Deploy the site/ folder as it is.
-import { copyFileSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { llmsTxt, openapi, REPLAY_SUMMARY, siteLlmsTxt } from '../packages/host/src/docs.js';
 import { checkPublish } from './publish-guard.mjs';
 
 const at = (p) => fileURLToPath(new URL(`../${p}`, import.meta.url));
-for (const dir of ['site/demo', 'site/shots']) mkdirSync(at(dir), { recursive: true });
+for (const dir of ['site/demo', 'site/shots', 'docs/generated']) mkdirSync(at(dir), { recursive: true });
 
 for (const name of ['app.js', 'app.css', 'tokens.css', 'icon.svg']) copyFileSync(at(`packages/host/web/${name}`), at(`site/demo/${name}`));
 for (const name of ['tokens.css', 'icon.svg']) copyFileSync(at(`packages/host/web/${name}`), at(`site/${name}`));
@@ -39,10 +41,30 @@ writeFileSync(at('site/demo/index.html'), `<!doctype html>
 `);
 
 writeFileSync(at('site/llms.txt'), siteLlmsTxt());
-writeFileSync(at('site/cortex-host.llms.txt'), llmsTxt());
-writeFileSync(at('site/openapi.json'), `${JSON.stringify(openapi(), null, 1)}\n`);
-console.log('site: client, recording page, cortex-host.llms.txt and openapi.json are in place');
-console.log(`operations documented: ${Object.keys(JSON.parse(readFileSync(at('site/openapi.json'), 'utf8')).paths).length} paths`);
+writeFileSync(at('docs/generated/cortex-host.llms.txt'), llmsTxt());
+writeFileSync(at('docs/generated/openapi.json'), `${JSON.stringify(openapi(), null, 1)}\n`);
+console.log('site: client, recording page and short guide are in place; docs/generated/ holds the host guide and OpenAPI document');
+console.log(`operations documented: ${Object.keys(JSON.parse(readFileSync(at('docs/generated/openapi.json'), 'utf8')).paths).length} paths`);
+
+// Site round 14 (desk R31, 2026-12-08): cortex.onl no longer publishes copies of the host guide or OpenAPI document.
+// Fail if one is back under site/, or if a site file links to or names one. A running host's own routes stay
+// nameable: the replay's code and recording carry them as host paths, never as site links.
+const MOVED = [
+  [/cortex-host\.llms\.txt/, 'names the removed host guide copy'],
+  [/href="\/openapi\.json"|\]\(\/openapi\.json\)|cortex\.onl\/openapi\.json/, 'links to the removed OpenAPI copy'],
+];
+const leftovers = ['site/cortex-host.llms.txt', 'site/openapi.json'].filter((p) => existsSync(at(p)));
+const walk = (dir) => readdirSync(dir).flatMap((n) => statSync(join(dir, n)).isDirectory() ? walk(join(dir, n)) : [join(dir, n)]);
+const named = walk(at('site')).filter((f) => !/\.(png|jpe?g|gif|webp|ico)$/i.test(f)).flatMap((f) => {
+  const text = readFileSync(f, 'utf8');
+  return MOVED.filter(([re]) => re.test(text)).map(([, why]) => `${relative(at('.'), f)} ${why}`);
+});
+if (leftovers.length || named.length) {
+  console.error(`site: moved reference check failed: ${[...leftovers.map((p) => `${p} exists`), ...named].join('; ')}`);
+  process.exitCode = 1;
+} else {
+  console.log('site: no file under site/ links to or names the moved host guide or OpenAPI copies');
+}
 
 try {
   const { texts, images } = checkPublish(at('site'));
