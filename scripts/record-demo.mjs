@@ -4,7 +4,8 @@
 // machine's own name is replaced with "your-machine", and a title an older host cut mid-word is
 // cut the way the host cuts the same prompt today. Allow plays the recorded decision.
 // Deny is simulated and stops the playback. The Changes view before the edit is reconstructed.
-// The saved patch belongs to the edit session only.
+// The saved patch belongs to the edit session only. The replay sets its own pauses between events and
+// works out session status and counts from the events shown so far.
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { brief } from '../packages/host/src/hub.js';

@@ -4,7 +4,7 @@ import { VERSION } from './util.js';
 
 const fields = (op) => Object.entries(op.input || {});
 
-export const REPLAY_SUMMARY = 'Allow plays the recorded decision. Deny simulates a refusal and stops the playback. Before the recorded edit, the Changes view is reconstructed. After the edit, the saved patch is shown for that session only.';
+export const REPLAY_SUMMARY = 'Allow plays the recorded decision. Deny simulates a refusal and stops the playback. Before the recorded edit, the Changes view is reconstructed. After the edit, the saved patch is shown for that session only. The replay sets its own pauses between events. While it plays, session status and counts are worked out from the events shown so far.';
 
 const RUN_FROM_SOURCE = ['C33', 'Run the host from a source checkout with Node.js 22 or later.'];
 const ANDROID_SOURCE = ['C151', 'The repository includes native Android source and its pairing and event decoding tests.'];

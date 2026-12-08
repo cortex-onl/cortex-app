@@ -70,6 +70,6 @@ The site configuration sets a Content Security Policy with a same-origin default
 
 ## Where it stands
 
-The source is at [github.com/cortex-onl/cortex-app](https://github.com/cortex-onl/cortex-app), and its README shows how to run the host from a checkout. <!-- claim:C17 --> The code carries the MIT license. <!-- claim:C32 --> Cortex needs Node 22 or newer. <!-- claim:C33 -->
+The source is at [github.com/cortex-onl/cortex-app](https://github.com/cortex-onl/cortex-app), and its README shows how to run the host from a checkout. <!-- claim:C17 --> The code carries the MIT license. <!-- claim:C32 --> The host needs Node 22 or newer. <!-- claim:C33 -->
 
 [Managed Cortex deployment](https://frontiercortex.com)

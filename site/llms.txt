@@ -8,7 +8,7 @@ The source is at https://github.com/cortex-onl/cortex-app. For setup instruction
 
 Run the host from a source checkout with Node.js 22 or later. <!-- claim:C33 -->
 
-[Open the replay](/demo/). Allow plays the recorded decision. Deny simulates a refusal and stops the playback. Before the recorded edit, the Changes view is reconstructed. After the edit, the saved patch is shown for that session only. No agent runs or receives input from the replay.
+[Open the replay](/demo/). Allow plays the recorded decision. Deny simulates a refusal and stops the playback. Before the recorded edit, the Changes view is reconstructed. After the edit, the saved patch is shown for that session only. The replay sets its own pauses between events. While it plays, session status and counts are worked out from the events shown so far. No agent runs or receives input from the replay.
 
 A running host serves its guide at /llms.txt and its OpenAPI document at /openapi.json, both generated from its operations list. Neither needs a token. On the default address, those are http://127.0.0.1:7717/llms.txt and http://127.0.0.1:7717/openapi.json. Read the host’s guide for its operations, and point an OpenAPI client at your own host.
 
