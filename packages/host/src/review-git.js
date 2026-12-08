@@ -201,7 +201,10 @@ async function ownedObjects(dir, dot, stat) {
   try { if (!(await lstat(gitDir)).isDirectory()) return null; }
   catch { return null; }
   const back = (await readBounded(join(gitDir, 'gitdir'), 16_384))?.split('\n', 1)[0]?.replace(/\r$/, '').trim();
-  if (back) {
+  // Only a linked worktree's directory (one with commondir, checked against its registration in objectsOf) binds
+  // by back-reference; a standalone directory needs core.worktree (site round 18 codex F7).
+  const linked = Boolean((await readBounded(join(gitDir, 'commondir'), 16_384))?.trim());
+  if (back && linked) {
     try {
       if (await realpath(resolve(gitDir, back)) === await realpath(dot)) return bound(await objectsOf(gitDir, dot), root, gitDir, dot);
     } catch { /* The back-pointer is not usable, so try the other bindings. */ }

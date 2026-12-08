@@ -30,7 +30,16 @@ const gitSettings = [
 ];
 const rawAttributes = '* -text -crlf -eol -ident -filter -working-tree-encoding !diff\n';
 
-function shadowGit(directory, { cwd = directory, workTree, index = join(directory, 'index'), objects } = {}) {
+// The source repository's core.ignorecase, read from its config file alone (no includes, nothing run), so ignore
+// rules match there and here alike (site round 18 codex F9). Unset is Git's default, false.
+function sourceIgnoreCase(config) {
+  return new Promise((done) => {
+    execFile('git', ['config', '--no-includes', '--file', config, '--type=bool', '--get', 'core.ignorecase'],
+      { env: minimalEnv(), encoding: 'utf8', timeout: 15_000 }, (error, out) => done(!error && out.trim() === 'true'));
+  });
+}
+
+function shadowGit(directory, { cwd = directory, workTree, index = join(directory, 'index'), objects, settings = [] } = {}) {
   const env = {
     ...minimalEnv(), GIT_DIR: directory, GIT_INDEX_FILE: index,
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ATTR_NOSYSTEM: '1',
@@ -45,7 +54,7 @@ function shadowGit(directory, { cwd = directory, workTree, index = join(director
   }
   return (args, { input, accepts = [0] } = {}) => new Promise((done, reject) => {
     const options = { cwd, env, encoding: 'buffer', timeout: 15_000, maxBuffer: 32 * 1024 * 1024 };
-    const child = execFile('git', [...gitSettings, ...args], options, (error, output) => {
+    const child = execFile('git', [...gitSettings, ...settings, ...args], options, (error, output) => {
       if (error?.code === 'ENOENT' && error.syscall === 'spawn git') {
         statIfPresent(cwd).then((directory) => reject(directory ? error : new Skip('The Git command’s folder is missing.')), reject);
         return;
@@ -279,7 +288,8 @@ export class Checkpoints {
     if (this.assertWorkspace) this.assertWorkspace(session);
     checkWorkspace(session);
     const rootMode = Number((await statIfPresent(cwd)).mode & 0o7777n);
-    const { root, rules } = await repositoryExcludes(cwd);
+    const { root, rules, config } = await repositoryExcludes(cwd);
+    const ignoreCase = config ? ['-c', `core.ignorecase=${await sourceIgnoreCase(config)}`] : [];
     await writeFile(join(directory, 'info', 'exclude'), rules || '', { mode: 0o600 });
     const pending = join(directory, 'pending');
     await rm(pending, { recursive: true, force: true });
@@ -287,7 +297,7 @@ export class Checkpoints {
     try {
       const index = join(directory, 'index');
       const ignoreIndex = join(pending, 'ignore-index');
-      const ignoreGit = shadowGit(directory, { cwd, workTree: root, index: ignoreIndex });
+      const ignoreGit = shadowGit(directory, { cwd, workTree: root, index: ignoreIndex, settings: ignoreCase });
       const checkIgnored = async (names) => names.length ? paths(await ignoreGit(
         ['check-ignore', '--no-index', '-z', '--stdin'], { input: pathInput(names), accepts: [0, 1] })) : [];
       const found = paths(await ignoreGit(['ls-files', '--others', '--exclude-standard', '-z']));

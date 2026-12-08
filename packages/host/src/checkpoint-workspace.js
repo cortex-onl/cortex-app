@@ -118,7 +118,7 @@ export async function repositoryExcludes(cwd) {
       const info = join(commonDir, 'info');
       const infoStat = await statIfPresent(info);
       if (infoStat && !infoStat.isDirectory()) throw new Error('Invalid Git info directory.');
-      return { root, rules: await readRegular(join(info, 'exclude'), 1_048_576) };
+      return { root, rules: await readRegular(join(info, 'exclude'), 1_048_576), config: join(commonDir, 'config') };
     }
     if (dirname(root) === root) return { root: cwd, rules: null };
   }

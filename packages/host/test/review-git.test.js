@@ -203,6 +203,35 @@ test('a plain separate Git directory is refused until core.worktree names the wo
   assertOneEdit(await changes(work));
 });
 
+test('a separate Git directory that names this folder only in its gitdir file is refused', async (t) => {
+  // Only a registered linked worktree binds by back-reference; a standalone directory needs core.worktree
+  // (site round 18 codex F7).
+  const { gitDir, work } = await separateWork(rootDir(t), 'backref');
+  writeFileSync(join(gitDir, 'gitdir'), `${join(work, '.git')}\n`);
+  const result = await changes(work);
+  assert.equal(result.git, false, result.summary);
+  assert.match(result.summary, /separate Git directory that does not record this folder as its work tree/);
+  assert.equal(result.patch, '');
+  assert.equal(result.files.length, 0);
+});
+
+test('a file name that is not valid UTF-8 or holds a replacement character is not read and marks the patch incomplete', async (t) => {
+  // Git's names are decoded as UTF-8, so such a name can stand for another file (site round 18 codex F5).
+  const work = join(rootDir(t), 'names');
+  mkdirSync(work, { mode: 0o700 });
+  git(work, ['init', '-q', '-b', 'main']);
+  writeFileSync(join(work, 'p-\uFFFD.txt'), 'VALID-NAME-CONTENT\n');
+  try {
+    writeFileSync(Buffer.concat([Buffer.from(join(work, 'p-')), Buffer.from([0xff]), Buffer.from('.txt')]), 'INVALID-NAME-CONTENT\n');
+  } catch { /* APFS refuses a name that is not valid UTF-8; the replacement-character name still shows the rule. */ }
+  const result = await changes(work);
+  assert.equal(result.git, true, result.summary);
+  assert.equal(result.truncated, true, result.summary);
+  assert.match(result.summary, /not valid UTF-8 or contains? a replacement character/);
+  assert.deepEqual(result.files.map((file) => [file.path, file.change]), [['p-\uFFFD.txt', 'new']]);
+  assert.doesNotMatch(result.patch, /VALID-NAME-CONTENT|INVALID-NAME-CONTENT/);
+});
+
 test('a copied gitfile or a symlink to an unbound separate Git directory is refused', async (t) => {
   const root = rootDir(t);
   const gitDir = join(root, 'plain2.git');

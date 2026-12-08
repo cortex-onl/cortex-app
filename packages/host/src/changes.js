@@ -3,6 +3,7 @@ import { reviewGit } from './review-git.js';
 
 const WORD = { M: 'modified', A: 'added', D: 'deleted', T: 'modified' };
 export const NEW_FILE_LIMIT = 40;
+const REPLACEMENT = '\uFFFD';
 
 export async function changes(cwd, maxBytes = 200_000) {
   const result = await reviewGit(cwd, async ({ base, branch, git, others, firstCommit }) => {
@@ -17,6 +18,11 @@ export async function changes(cwd, maxBytes = 200_000) {
     let failedNew = 0;
     let nested = 0;
     for (const path of fresh.slice(0, NEW_FILE_LIMIT)) {
+      // A decoded name with U+FFFD may name another file, so its contents are not read (site round 18 codex F5).
+      if (path.includes(REPLACEMENT)) {
+        files.set(path, { path, change: 'new', added: null, removed: null });
+        continue;
+      }
       // Git lists an untracked nested repository as its folder ("name/") and never its files, so the patch cannot
       // show them: list the folder and mark the patch incomplete (site round 15 codex F4).
       if (path.endsWith('/')) {
@@ -109,6 +115,10 @@ function patchAnswer({ files, patch, maxBytes, branch, since, context, omitted, 
   // mark the patch incomplete (site round 16 codex F3). Patch body lines start with a space, + or -, so only Git's own
   // header line can start a line with these words.
   const binary = (patch.match(/^Binary files .+ differ$/gm) || []).length;
+  // Git's names are decoded as UTF-8, so a name that is not valid UTF-8 shows U+FFFD and can merge with another
+  // name: such rows and their patches cannot be trusted (site round 18 codex F5).
+  const unclear = list.filter((f) => f.path.includes(REPLACEMENT)).length;
+  if (unclear) reasons.push(`${unclear} file ${unclear === 1 ? 'name is' : 'names are'} not valid UTF-8 or ${unclear === 1 ? 'contains' : 'contain'} a replacement character, so ${unclear === 1 ? 'its row and patch' : 'their rows and patches'} may be merged or missing.`);
   if (binary) reasons.push(`${binary} binary ${binary === 1 ? 'file is' : 'files are'} listed without ${binary === 1 ? 'its' : 'their'} contents.`);
   if (omitted) reasons.push(`${omitted} new ${omitted === 1 ? 'file was' : 'files were'} left out of the patch (limit: ${NEW_FILE_LIMIT} new files).`);
   if (nested) reasons.push(`${nested} untracked nested Git ${nested === 1 ? 'repository is' : 'repositories are'} listed as ${nested === 1 ? 'a folder' : 'folders'}, without ${nested === 1 ? 'its' : 'their'} files.`);

@@ -1,6 +1,6 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -828,6 +828,24 @@ test('restore handles multiple workspace links to the same outside inode', async
   assert.equal(read(cwd, 'second'), 'second bytes');
   assert.equal(read(outside, 'outside'), 'outside bytes');
   assert.equal(statSync(join(outside, 'outside')).nlink, 1);
+});
+
+test('checkpoint ignore rules match names with the repository’s core.ignorecase', async () => {
+  // Site round 18 codex F9: the shadow repository matches ignore rules with the source repository's case rule.
+  for (const ignoreCase of [true, false]) {
+    const cwd = workspace();
+    execFileSync('git', ['init', '-q', cwd]);
+    execFileSync('git', ['-C', cwd, 'config', 'core.ignorecase', String(ignoreCase)]);
+    write(cwd, '.gitignore', 'fixture.txt\n');
+    write(cwd, 'Fixture.txt', 'case fixture\n');
+    const ignored = spawnSync('git', ['-C', cwd, 'check-ignore', '-q', 'Fixture.txt']).status === 0;
+    assert.equal(ignored, ignoreCase, `git check-ignore with core.ignorecase=${ignoreCase}`);
+    const path = await session(cwd);
+    await turn(path, [['visible.txt', 'after\n']]);
+    const listed = (await checkpoints(path)).checkpoints;
+    // .gitignore, plus Fixture.txt when Git keeps it; the end checkpoint adds visible.txt.
+    assert.deepEqual(listed.map((cp) => cp.files), ignoreCase ? [1, 2] : [2, 3], `core.ignorecase=${ignoreCase}`);
+  }
 });
 
 test('a checkpoint taken before a path was ignored still restores that path', async () => {
