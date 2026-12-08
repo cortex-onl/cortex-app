@@ -80,7 +80,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p('2. `sessions.create` with `agent`, `cwd` and `prompt`. Keep the returned `id`.');
   p('3. `sessions.wait` with that id. It returns for a finished or failed turn, a pending approval, an idle or closed session, or a timeout. Pass `next_after` as `after` in the next call.');
   p('4. If an approval is pending, tell the person what the agent wants to do (`pending_permissions[].input` and `pending_permissions[].cwd`) and send their answer with `permissions.decide`. Then wait again.');
-  p('5. Read `last_message` for the answer. Use `sessions.changes` to check the git patch before reporting any edits. Its summary explains when the patch is incomplete.');
+  p('5. `last_message` holds the last reply. A reply over 600 characters is cut to its first 600, followed by a note of how many were left out. Read the last `message.completed` event for the full answer. Use `sessions.changes` to check the git patch before reporting any edits. Its summary explains when the patch is incomplete.');
   p('6. Send a follow-up with `sessions.prompt`, or finish with `sessions.close`.');
   p();
   p('## Rules for agents');
@@ -136,7 +136,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p();
   p(OWNER_TOKEN);
   p();
-  p('By default, sessions are plain text files under `~/.cortex/host/sessions/<id>/`, including `session.json` and `events.jsonl`. `CORTEX_HOST_HOME` changes the host folder.');
+  p('By default, sessions are plain text files under `~/.cortex/host/sessions/<id>/`, including `session.json` and `events.jsonl`. The host also attempts a Git checkpoint of the session folder before each turn and after it completes or fails. Checkpoints are Git objects under `~/.cortex/host/checkpoints`. `CORTEX_HOST_HOME` changes the host folder.');
   p();
   p('The host has no telemetry, analytics or update check. The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. The browser and iPhone load Git status in the live Changes view of a Git checkout. When the GitHub CLI is installed, Git status runs `gh auth status`, which can make network requests. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected model server.');
   p();
@@ -158,6 +158,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
 }
 
 const EVENT_FRAMING = 'Each stored event has an id: line with its sequence number. SSE frames have an event: line with the event type and a data: line with a JSON event object, followed by a blank line. Live ephemeral events omit id: and have ephemeral: true in data. Lines beginning with a colon are stream comments.';
+const DELEGATED_FRAMING = 'On a delegated session, the stream also carries this host’s Git outcome warnings as frames without id: that have ephemeral: true and outcome_seq in data. Resume them with after_outcome; Last-Event-ID does not move that cursor.';
 const TERMINAL_FRAMING = 'Each output frame has an event: output line and a data: line with a JSON object, followed by a blank line. The object has encoding set to base64 and data containing the base64-encoded terminal bytes. The first replay frame can also include state with terminal control state and any partial UTF-8 prefix encoded as base64. Lines beginning with a colon are stream comments.';
 
 function defaultResponse(op) {
@@ -203,13 +204,13 @@ export function openapi({ live = false } = {}) {
       },
     } : (op.response || { type: 'object' }) };
     if (op.stream) {
-      content['text/event-stream'] = { schema: { type: 'string', description: terminalOutput ? TERMINAL_FRAMING : EVENT_FRAMING } };
+      content['text/event-stream'] = { schema: { type: 'string', description: terminalOutput ? TERMINAL_FRAMING : op.name === 'sessions.events' ? `${EVENT_FRAMING} ${DELEGATED_FRAMING}` : EVENT_FRAMING } };
     }
     if (op.stream && !op.streamOnly) {
       params.push({ name: 'Last-Event-ID', in: 'header', description: 'With SSE, resume after this stored event sequence. Takes precedence over after.', schema: { type: 'integer' } });
     }
     let described = 'OK';
-    if (op.name === 'sessions.events') described = `application/json returns events and next_after, and for a delegated session also outcomes and next_after_outcome. Accept text/event-stream for the live stream. ${EVENT_FRAMING}`;
+    if (op.name === 'sessions.events') described = `application/json returns events and next_after, and for a delegated session also outcomes and next_after_outcome. Accept text/event-stream for the live stream. ${EVENT_FRAMING} ${DELEGATED_FRAMING}`;
     if (terminalOutput) described = `Terminal output is sent as text/event-stream. ${TERMINAL_FRAMING}`;
     const auth = isPairingClaim(op)
       ? { security: [], description: 'Authenticate with the pairing code in the JSON body.' }

@@ -10,7 +10,7 @@ Cortex starts supported coding CLIs and can use a model server you provide. <!--
 ## What you do with it
 
 - **Approve.** Browser and iPhone approval cards render available command text and text diffs. <!-- claim:C6 -->
-- **Review.** In a Git checkout, see files changed since the last commit, or against an empty tree before the first commit, including new files, and a patch marked when incomplete. <!-- claim:C7 --> The working-tree comparison uses raw file contents and skips submodule diffs. <!-- claim:C7 -->
+- **Review.** In a Git checkout, see changes in the session folder since the last commit, or against an empty tree before the first commit, and a patch marked when incomplete. <!-- claim:C7 --> Untracked files are included unless the repository’s .gitignore files or .git/info/exclude ignore them. <!-- claim:C7 --> The working-tree comparison uses raw file contents and skips submodule diffs, and a cone sparse checkout compares skip-worktree entries by their staged contents. <!-- claim:C7 -->
 - **Race.** Give one task to several agents at once and compare. <!-- claim:C8 --> In the recorded run Claude Code and Codex were right and Ollama was wrong. <!-- claim:C9 -->
 
 ## What works today
@@ -18,7 +18,7 @@ Cortex starts supported coding CLIs and can use a model server you provide. <!--
 | Thing | State |
 |---|---|
 | Start, follow, stop and continue a session | Works <!-- claim:C35 --> |
-| Review changes in a Git checkout since its last commit, except submodule diffs, and see when the patch is incomplete | Works <!-- claim:C7 --> |
+| Review changes in a Git checkout since its last commit, with the exceptions under Review, and see when the patch is incomplete | Works <!-- claim:C7 --> |
 | Race several agents on one task | Works <!-- claim:C8 --> |
 | Claude Code and Codex | Recorded turns completed. <!-- claim:C11 --> |
 | OpenCode, Grok Build, Cursor Agent and Gemini CLI | ACP adapters included. <!-- claim:C12 --> |
@@ -63,7 +63,7 @@ curl -s "http://127.0.0.1:7717/v1/sessions/$ID/wait?timeout_s=120" \
 - Peer operations contact only the peer origins you add. <!-- claim:C191 --> The calling host stores the peer’s full device token in mode 0600 `peers.json`. <!-- claim:C187 --> Peer calls can send folder paths, prompts and approval notes, and delegated summaries can retain observed prompt and message snippets on the calling host. <!-- claim:C191 --> Plain HTTP does not encrypt that connection. <!-- claim:C191 -->
 - Agent programs handle their own login. <!-- claim:C27 --> The program may send work to its vendor under your account. <!-- claim:C27 -->
 - For a model server you add, `api_key_env` names an environment variable. <!-- claim:C28 --> Set it to a nonblank API key that is valid in an HTTP header, and the host sends it as a Bearer credential to that server’s configured endpoints. <!-- claim:C28 --> Model-server error text and output can be stored in session files. <!-- claim:C28 -->
-- By default, sessions are plain text files under `~/.cortex/host/sessions`. <!-- claim:C29 --> `CORTEX_HOST_HOME` changes the host folder. <!-- claim:C29 -->
+- By default, sessions are plain text files under `~/.cortex/host/sessions`. <!-- claim:C29 --> The host also attempts a Git checkpoint of the session folder before each turn and after it completes or fails. <!-- claim:C200 --> Checkpoints are Git objects under `~/.cortex/host/checkpoints`. <!-- claim:C201 --> `CORTEX_HOST_HOME` changes the host folder. <!-- claim:C29 -->
 - Commands from the built-in model loop run without a sandbox. <!-- claim:C30 --> They ask in `ask` and `edits` unless you allowed that command tool for the session. <!-- claim:C3 --> They go ahead in `full`. <!-- claim:C3 -->
 
 The site configuration sets a Content Security Policy with a same-origin default. <!-- claim:C31 --> When the browser allows storage, the site saves the chosen theme, and the replay saves a recording marker and the theme it shows. <!-- claim:C31 --> The replay answers the browser app’s fetch calls in the page and forwards none to the network. <!-- claim:C31 -->

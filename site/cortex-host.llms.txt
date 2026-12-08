@@ -32,7 +32,7 @@ The repository includes native Android source and its pairing and event decoding
 2. `sessions.create` with `agent`, `cwd` and `prompt`. Keep the returned `id`.
 3. `sessions.wait` with that id. It returns for a finished or failed turn, a pending approval, an idle or closed session, or a timeout. Pass `next_after` as `after` in the next call.
 4. If an approval is pending, tell the person what the agent wants to do (`pending_permissions[].input` and `pending_permissions[].cwd`) and send their answer with `permissions.decide`. Then wait again.
-5. Read `last_message` for the answer. Use `sessions.changes` to check the git patch before reporting any edits. Its summary explains when the patch is incomplete.
+5. `last_message` holds the last reply. A reply over 600 characters is cut to its first 600, followed by a note of how many were left out. Read the last `message.completed` event for the full answer. Use `sessions.changes` to check the git patch before reporting any edits. Its summary explains when the patch is incomplete.
 6. Send a follow-up with `sessions.prompt`, or finish with `sessions.close`.
 
 ## Rules for agents
@@ -157,7 +157,7 @@ Required scope: `read`.
 `GET /v1/sessions/{id}/changes` List changes in a Git checkout since its last commit, or against an empty tree before the first commit, or between two checkpoints, which can include edits from outside the turn. Without a turn, a folder outside Git returns no patch. Return a bounded patch and explain when it is incomplete. A working-tree comparison uses raw file contents and skips submodule diffs. A cone sparse checkout compares skip-worktree entries by their staged contents, not their working-tree files, and lists changes inside the session folder. Untracked files are included unless the repository’s .gitignore files or .git/info/exclude ignore them; an excludes file set in Git configuration is not read. A rename is shown as a deletion and an addition. Skip-worktree paths are not deletions. A .git file or link that names another repository is not a repository. A registered linked worktree still compares that worktree.
 Required scope: `read`.
 - `id` (string, required, in the path): The session id.
-- `max_bytes` (integer, optional, default 200000): Limit the patch to about this many characters. The patch also includes at most 40 new files. Incomplete patches set "truncated".
+- `max_bytes` (integer, optional, default 200000): Limit the patch to about this many characters. A working-tree patch includes at most 40 untracked files, and a checkpoint comparison at most 40 added files. Incomplete patches set "truncated".
 - `turn` (integer, optional): Compare the folder at this turn’s start and end checkpoints. Omit to review a Git checkout’s changes since its last commit, or against an empty tree before the first commit.
 
 ### git.status
@@ -468,7 +468,7 @@ Required scope: `admin`.
 
 ### peers.call
 
-`POST /v1/peers/{name}/call` Forward a non-streaming Cortex operation on a safe /v1 route advertised with recognized scope metadata by the peer. Peer, device, terminal, event, chained delegation and delegated-memory operations are excluded. Complete replies retain the peer status and body, and non-JSON bodies use application/octet-stream. A lost reply to a forwarded Git write, session create, spawn, close, restore or memory capture can leave its outcome unknown.
+`POST /v1/peers/{name}/call` Forward a non-streaming Cortex operation on a safe /v1 route advertised with recognized scope metadata by the peer. Peer, device, terminal, event, chained delegation and delegated-memory operations are excluded. Complete replies retain the peer status and body, and non-JSON bodies use application/octet-stream. A successful forwarded plans.run or plans.cancel returns only id and status to a caller without read scope. A lost reply to a forwarded Git write, session create, spawn, close, restore or memory capture can leave its outcome unknown.
 Required scope: `control`.
 - `name` (string, required, in the path): The configured peer name.
 - `op` (string, required): An eligible operation ID from the peer’s OpenAPI document.
@@ -495,7 +495,7 @@ Stored events have `seq`, `ts`, `type` and `data`. The session event stream can 
 
 The owner token file is mode 0600. The host stores only SHA-256 hashes of tokens it issues to paired devices in `devices.json`, also mode 0600.
 
-By default, sessions are plain text files under `~/.cortex/host/sessions/<id>/`, including `session.json` and `events.jsonl`. `CORTEX_HOST_HOME` changes the host folder.
+By default, sessions are plain text files under `~/.cortex/host/sessions/<id>/`, including `session.json` and `events.jsonl`. The host also attempts a Git checkpoint of the session folder before each turn and after it completes or fails. Checkpoints are Git objects under `~/.cortex/host/checkpoints`. `CORTEX_HOST_HOME` changes the host folder.
 
 The host has no telemetry, analytics or update check. The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. The browser and iPhone load Git status in the live Changes view of a Git checkout. When the GitHub CLI is installed, Git status runs `gh auth status`, which can make network requests. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected model server.
 

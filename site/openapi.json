@@ -815,7 +815,7 @@
     "x-cortex-scope": "read",
     "responses": {
      "200": {
-      "description": "application/json returns events and next_after, and for a delegated session also outcomes and next_after_outcome. Accept text/event-stream for the live stream. Each stored event has an id: line with its sequence number. SSE frames have an event: line with the event type and a data: line with a JSON event object, followed by a blank line. Live ephemeral events omit id: and have ephemeral: true in data. Lines beginning with a colon are stream comments.",
+      "description": "application/json returns events and next_after, and for a delegated session also outcomes and next_after_outcome. Accept text/event-stream for the live stream. Each stored event has an id: line with its sequence number. SSE frames have an event: line with the event type and a data: line with a JSON event object, followed by a blank line. Live ephemeral events omit id: and have ephemeral: true in data. Lines beginning with a colon are stream comments. On a delegated session, the stream also carries this host’s Git outcome warnings as frames without id: that have ephemeral: true and outcome_seq in data. Resume them with after_outcome; Last-Event-ID does not move that cursor.",
       "content": {
        "application/json": {
         "schema": {
@@ -853,7 +853,7 @@
        "text/event-stream": {
         "schema": {
          "type": "string",
-         "description": "Each stored event has an id: line with its sequence number. SSE frames have an event: line with the event type and a data: line with a JSON event object, followed by a blank line. Live ephemeral events omit id: and have ephemeral: true in data. Lines beginning with a colon are stream comments."
+         "description": "Each stored event has an id: line with its sequence number. SSE frames have an event: line with the event type and a data: line with a JSON event object, followed by a blank line. Live ephemeral events omit id: and have ephemeral: true in data. Lines beginning with a colon are stream comments. On a delegated session, the stream also carries this host’s Git outcome warnings as frames without id: that have ephemeral: true and outcome_seq in data. Resume them with after_outcome; Last-Event-ID does not move that cursor."
         }
        }
       }
@@ -895,7 +895,7 @@
       "name": "max_bytes",
       "in": "query",
       "required": false,
-      "description": "Limit the patch to about this many characters. The patch also includes at most 40 new files. Incomplete patches set \"truncated\".",
+      "description": "Limit the patch to about this many characters. A working-tree patch includes at most 40 untracked files, and a checkpoint comparison at most 40 added files. Incomplete patches set \"truncated\".",
       "schema": {
        "type": "integer",
        "default": 200000
@@ -3449,7 +3449,7 @@
   "/v1/peers/{name}/call": {
    "post": {
     "operationId": "peers.call",
-    "summary": "Forward a non-streaming Cortex operation on a safe /v1 route advertised with recognized scope metadata by the peer. Peer, device, terminal, event, chained delegation and delegated-memory operations are excluded. Complete replies retain the peer status and body, and non-JSON bodies use application/octet-stream. A lost reply to a forwarded Git write, session create, spawn, close, restore or memory capture can leave its outcome unknown.",
+    "summary": "Forward a non-streaming Cortex operation on a safe /v1 route advertised with recognized scope metadata by the peer. Peer, device, terminal, event, chained delegation and delegated-memory operations are excluded. Complete replies retain the peer status and body, and non-JSON bodies use application/octet-stream. A successful forwarded plans.run or plans.cancel returns only id and status to a caller without read scope. A lost reply to a forwarded Git write, session create, spawn, close, restore or memory capture can leave its outcome unknown.",
     "parameters": [
      {
       "name": "name",
