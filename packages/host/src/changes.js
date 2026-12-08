@@ -105,6 +105,11 @@ function patchAnswer({ files, patch, maxBytes, branch, since, context, omitted, 
   const removed = list.reduce((n, f) => n + (f.removed || 0), 0);
   const limit = Math.max(1000, Math.min(Number(maxBytes) || 200_000, 2_000_000));
   const reasons = [];
+  // Git prints "Binary files … differ" instead of a binary file's contents, so the patch cannot show them: say so and
+  // mark the patch incomplete (site round 16 codex F3). Patch body lines start with a space, + or -, so only Git's own
+  // header line can start a line with these words.
+  const binary = (patch.match(/^Binary files .+ differ$/gm) || []).length;
+  if (binary) reasons.push(`${binary} binary ${binary === 1 ? 'file is' : 'files are'} listed without ${binary === 1 ? 'its' : 'their'} contents.`);
   if (omitted) reasons.push(`${omitted} new ${omitted === 1 ? 'file was' : 'files were'} left out of the patch (limit: ${NEW_FILE_LIMIT} new files).`);
   if (nested) reasons.push(`${nested} untracked nested Git ${nested === 1 ? 'repository is' : 'repositories are'} listed as ${nested === 1 ? 'a folder' : 'folders'}, without ${nested === 1 ? 'its' : 'their'} files.`);
   if (incomplete) reasons.push('Git could not read all changes.');

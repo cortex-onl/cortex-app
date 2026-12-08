@@ -531,3 +531,61 @@ test('an untracked nested repository is listed as its folder and marks the patch
   assert.doesNotMatch(result.patch, /inside/);
   assert.match(result.patch, /\n\+plain\n/);
 });
+
+test('binary changes are listed without their contents and mark the patch incomplete', async (t) => {
+  // Site round 16 codex F3: Git prints only "Binary files … differ" for a binary file, so the patch lacks its contents.
+  const work = join(rootDir(t), 'bin');
+  mkdirSync(work, { mode: 0o700 });
+  git(work, ['init', '-q', '-b', 'main']);
+  writeFileSync(join(work, 'image.bin'), Buffer.from([0, 1, 2, 3, 0, 255]));
+  writeFileSync(join(work, 'notes.txt'), 'one\n');
+  git(work, ['add', 'image.bin', 'notes.txt']);
+  git(work, ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base']);
+  writeFileSync(join(work, 'image.bin'), Buffer.from([0, 9, 9, 9, 0, 255]));
+  writeFileSync(join(work, 'fresh.bin'), Buffer.from([0, 7, 0, 7]));
+  const result = await changes(work);
+  assert.equal(result.git, true, result.summary);
+  assert.deepEqual(result.files.map((file) => [file.path, file.change, file.added]), [['image.bin', 'modified', null], ['fresh.bin', 'new', null]]);
+  assert.equal(result.truncated, true, result.summary);
+  assert.match(result.summary, /2 binary files are listed without their contents\./);
+  assert.match(result.patch, /^Binary files /m);
+
+  writeFileSync(join(work, 'image.bin'), Buffer.from([0, 1, 2, 3, 0, 255]));
+  rmSync(join(work, 'fresh.bin'));
+  writeFileSync(join(work, 'notes.txt'), 'Binary files are not here, they differ\n');
+  const text = await changes(work);
+  assert.equal(text.truncated, false, text.summary);
+  assert.doesNotMatch(text.summary, /binary/);
+});
+
+test('a file removed from the index but kept on disk is listed as new, and the patch shows it deleted and added', async (t) => {
+  const work = join(rootDir(t), 'cached');
+  mkdirSync(work, { mode: 0o700 });
+  git(work, ['init', '-q', '-b', 'main']);
+  writeFileSync(join(work, 'keep.txt'), 'kept\n');
+  git(work, ['add', 'keep.txt']);
+  git(work, ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base']);
+  git(work, ['rm', '-q', '--cached', 'keep.txt']);
+  const result = await changes(work);
+  assert.equal(result.git, true, result.summary);
+  assert.deepEqual(result.files.map((file) => [file.path, file.change]), [['keep.txt', 'new']]);
+  assert.match(result.patch, /deleted file mode[\s\S]*\n-kept\n/);
+  assert.match(result.patch, /new file mode[\s\S]*\n\+kept\n/);
+});
+
+test('a clone made with git clone --shared is refused because its objects live outside it', async (t) => {
+  const root = rootDir(t);
+  const source = join(root, 'source');
+  mkdirSync(source, { mode: 0o700 });
+  git(source, ['init', '-q', '-b', 'main']);
+  writeFileSync(join(source, 'a.txt'), 'a\n');
+  git(source, ['add', 'a.txt']);
+  git(source, ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base']);
+  const clone = join(root, 'clone');
+  execFileSync('git', ['clone', '-q', '--shared', source, clone]);
+  writeFileSync(join(clone, 'a.txt'), 'changed\n');
+  const result = await changes(clone);
+  assert.equal(result.git, false);
+  assert.match(result.summary, /objects\/info\/alternates names an object directory outside the repository/);
+  assert.deepEqual(result.files, []);
+});

@@ -30,7 +30,9 @@ export const badReply = () => new ApiError(502, 'peer_bad_response', 'The peer d
   'Check the peer URL and update the peer host if necessary.');
 
 export function httpOrigin(value) {
-  const url = typeof value === 'string' && URL.parse(value);
+  // new URL, not URL.parse: Node 22.0 lacks URL.parse, and the site says Node.js 22 or later (site round 16 codex F5).
+  let url = null;
+  if (typeof value === 'string') try { url = new URL(value); } catch { url = null; }
   if (url && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && url.href === url.origin + '/') return url.origin;
   return null;
 }

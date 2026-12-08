@@ -828,3 +828,17 @@ test('restore handles multiple workspace links to the same outside inode', async
   assert.equal(read(outside, 'outside'), 'outside bytes');
   assert.equal(statSync(join(outside, 'outside')).nlink, 1);
 });
+
+test('a checkpoint taken before a path was ignored still restores that path', async () => {
+  // Site round 16 codex F8: ignore rules apply when a checkpoint is taken, not when an older one is restored.
+  const cwd = workspace();
+  execFileSync('git', ['init', '-q', cwd]);
+  write(cwd, 'notes.txt', 'captured before ignoring\n');
+  const path = await session(cwd);
+  await turn(path, [['visible.txt', 'after\n']]);
+  writeFileSync(join(cwd, '.git', 'info', 'exclude'), 'notes.txt\n');
+  rmSync(join(cwd, 'notes.txt'));
+  await restore(path, 1);
+  assert.equal(read(cwd, 'notes.txt'), 'captured before ignoring\n');
+  assert.equal(execFileSync('git', ['-C', cwd, 'check-ignore', 'notes.txt'], { encoding: 'utf8' }).trim(), 'notes.txt');
+});
