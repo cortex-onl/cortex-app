@@ -371,7 +371,7 @@ Required scope: `approve`.
 
 ### terminals.open
 
-`POST /v1/terminals` On macOS or Linux, open an interactive shell through a compatible system `script` program, in a session folder or an existing folder. Returns the terminal ID, folder, shell and process ID.
+`POST /v1/terminals` On macOS or Linux, open an interactive shell through a compatible system `script` program, in a session folder or an existing folder. On macOS, the open fails when `ps` takes longer than 1.5 seconds to list the processes. Returns the terminal ID, folder, shell and process ID.
 Required scope: `terminal`.
 - `session_id` (string, optional): Open in a session running on this host. Takes precedence over cwd.
 - `cwd` (string, optional): An existing folder on the host. Required when session_id is omitted.

@@ -2681,7 +2681,7 @@
   "/v1/terminals": {
    "post": {
     "operationId": "terminals.open",
-    "summary": "On macOS or Linux, open an interactive shell through a compatible system `script` program, in a session folder or an existing folder. Returns the terminal ID, folder, shell and process ID.",
+    "summary": "On macOS or Linux, open an interactive shell through a compatible system `script` program, in a session folder or an existing folder. On macOS, the open fails when `ps` takes longer than 1.5 seconds to list the processes. Returns the terminal ID, folder, shell and process ID.",
     "parameters": [],
     "security": [
      {
