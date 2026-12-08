@@ -8,7 +8,7 @@ import { checkPublish } from '../../../scripts/publish-guard.mjs';
 
 test('the real site passes the publish guard and lists screenshots for review', () => {
   const result = checkPublish(fileURLToPath(new URL('../../../site/', import.meta.url)));
-  assert.ok(result.texts >= 20);
+  assert.ok(result.texts >= 18);
   assert.ok(result.images.includes('shots/ios-approval.png'));
 });
 

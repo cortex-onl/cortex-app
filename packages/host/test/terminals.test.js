@@ -1403,10 +1403,11 @@ test('public terminal words qualify close and macOS recovery across the site', {
   const close = api.paths[`${root}/{id}`].delete.summary;
   assert.ok(guide.includes(close));
   // Site r12 cut round: the landing page, index.md and llms.txt dropped the terminal sentences, and the operation
-  // description dropped its retry promise. The README, claims and scorecard keep the qualified close.
+  // description dropped its retry promise. The README, claims and scorecard keep the qualified close. The generated
+  // reference copies (in docs/generated/ since CUT-G5) keep the macOS sentence only.
   for (const path of ['README.md', 'docs/CLAIMS.md', 'docs/SUPERIORITY.md', 'docs/generated/openapi.json', 'docs/generated/cortex-host.llms.txt']) {
     const source = readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
     assert.match(source, /on macOS, a background job can outlive (?:a|its) supervisor/i, path);
-    if (!path.startsWith('site/')) assert.match(source, /cleanup cannot be confirmed/i, path);
+    if (!path.startsWith('docs/generated/')) assert.match(source, /cleanup cannot be confirmed/i, path);
   }
 });
