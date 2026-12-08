@@ -619,6 +619,26 @@ test('a file removed from the index and then ignored is listed as deleted', asyn
   assert.doesNotMatch(result.patch, /new file mode/);
 });
 
+test('a file removed from the index and named only by a configured excludes file is still listed as new', async (t) => {
+  // Site round 18 Grok F3: Cortex runs Git with core.excludesFile=/dev/null, so only the repository's ignore files hide the kept copy.
+  const root = rootDir(t);
+  const work = join(root, 'cached-configured');
+  mkdirSync(work, { mode: 0o700 });
+  git(work, ['init', '-q', '-b', 'main']);
+  writeFileSync(join(work, 'keep.txt'), 'kept\n');
+  git(work, ['add', 'keep.txt']);
+  git(work, ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base']);
+  git(work, ['rm', '-q', '--cached', 'keep.txt']);
+  writeFileSync(join(root, 'configured-excludes'), 'keep.txt\n');
+  git(work, ['config', 'core.excludesFile', join(root, 'configured-excludes')]);
+  assert.equal(git(work, ['ls-files', '--others', '--exclude-standard']).trim(), '');
+  const result = await changes(realpathSync(work));
+  assert.equal(result.git, true, result.summary);
+  assert.deepEqual(result.files.map((file) => [file.path, file.change]), [['keep.txt', 'new']]);
+  assert.match(result.patch, /deleted file mode[\s\S]*\n-kept\n/);
+  assert.match(result.patch, /new file mode[\s\S]*\n\+kept\n/);
+});
+
 test('a file whose binary bytes come after the start Git checks is shown as text in the patch', async (t) => {
   // Site round 17 codex F12: Git looks for binary content only in a file's first 8,000 bytes.
   const work = join(rootDir(t), 'late-binary');
