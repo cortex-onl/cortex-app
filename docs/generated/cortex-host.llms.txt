@@ -70,7 +70,7 @@ Required scope: `read`.
 
 `GET /v1/agents` Known adapters and model lists. A CLI must pass detection to be available. A turn can still fail if it is signed out or the account cannot run it. Unavailable registry entries are omitted.
 Required scope: `read`.
-- `fresh` (boolean, optional): Detect again instead of using the result from the last 30 seconds.
+- `fresh` (boolean, optional): Wait for a scan instead of returning the last result at once. A scan already running is joined, so its answer can predate a change made while it runs.
 
 ### profiles.list
 

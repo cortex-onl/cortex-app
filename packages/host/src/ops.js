@@ -47,7 +47,7 @@ export { CODEX_PATCH };
 export const OPS = [
   { name: 'host.info', method: 'GET', scope: 'read', path: '/v1', summary: 'What this host is, which agents passed detection, and local sessions and approvals that need attention.', input: {} },
   { name: 'agents.list', method: 'GET', scope: 'read', path: '/v1/agents', summary: 'Known adapters and model lists. A CLI must pass detection to be available. A turn can still fail if it is signed out or the account cannot run it. Unavailable registry entries are omitted.',
-    input: { fresh: { type: 'boolean', description: 'Detect again instead of using the result from the last 30 seconds.' } } },
+    input: { fresh: { type: 'boolean', description: 'Wait for a scan instead of returning the last result at once. A scan already running is joined, so its answer can predate a change made while it runs.' } } },
   { name: 'profiles.list', method: 'GET', scope: 'read', path: '/v1/profiles', summary: 'List saved profile names, agents, folder paths and the configuration keys shown for each agent.', input: {} },
   { name: 'profiles.set', method: 'PUT', scope: 'admin', path: '/v1/profiles/{name}', summary: 'Save configuration folder overrides in a named profile. HOME changes everything the agent reads from its home directory. The agent can still use inherited settings for login and endpoints.',
     input: { name: profileName, agent: { type: 'string', required: true, description: 'The CLI agent id from agents.list.' },

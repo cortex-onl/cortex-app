@@ -59,7 +59,7 @@
       "name": "fresh",
       "in": "query",
       "required": false,
-      "description": "Detect again instead of using the result from the last 30 seconds.",
+      "description": "Wait for a scan instead of returning the last result at once. A scan already running is joined, so its answer can predate a change made while it runs.",
       "schema": {
        "type": "boolean"
       }
