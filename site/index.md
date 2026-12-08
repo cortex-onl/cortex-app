@@ -10,7 +10,7 @@ Cortex starts supported coding CLIs and can use a model server you provide. <!--
 ## What you do with it
 
 - **Approve.** Browser and iPhone approval cards render available command text and text diffs. <!-- claim:C6 -->
-- **Review.** In a Git checkout, see files changed since the last commit, or against an empty tree before the first commit, including new files, and a patch marked when incomplete. <!-- claim:C7 -->
+- **Review.** In a Git checkout, see files changed since the last commit, or against an empty tree before the first commit, including new files, and a patch marked when incomplete. <!-- claim:C7 --> The working-tree comparison uses raw file contents and skips submodule diffs. <!-- claim:C7 -->
 - **Race.** Give one task to several agents at once and compare. <!-- claim:C8 --> In the recorded run Claude Code and Codex were right and Ollama was wrong. <!-- claim:C9 -->
 
 ## What works today
@@ -18,7 +18,7 @@ Cortex starts supported coding CLIs and can use a model server you provide. <!--
 | Thing | State |
 |---|---|
 | Start, follow, stop and continue a session | Works <!-- claim:C35 --> |
-| Review changes in a Git checkout since its last commit and see when the patch is incomplete | Works <!-- claim:C7 --> |
+| Review changes in a Git checkout since its last commit, except submodule diffs, and see when the patch is incomplete | Works <!-- claim:C7 --> |
 | Race several agents on one task | Works <!-- claim:C8 --> |
 | Claude Code and Codex | Recorded turns completed. <!-- claim:C11 --> |
 | OpenCode, Grok Build, Cursor Agent and Gemini CLI | ACP adapters included. <!-- claim:C12 --> |
@@ -57,10 +57,10 @@ curl -s "http://127.0.0.1:7717/v1/sessions/$ID/wait?timeout_s=120" \
 
 ## What it does with your data
 
-- The claim call `POST /v1/pair` accepts a one-time code in the JSON body. <!-- claim:C25 --> All other `/v1` operations require a token. <!-- claim:C25 --> Configured browser origins can preflight without a token. <!-- claim:C25 --> The owner token file is mode 0600. <!-- claim:C25 --> The host stores only SHA-256 hashes of tokens it issues to paired devices. <!-- claim:C25 -->
+- The claim call `POST /v1/pair` accepts a one-time code in the JSON body. <!-- claim:C25 --> All other `/v1` operations require a token. <!-- claim:C25 --> Configured browser origins can preflight without a token. <!-- claim:C25 --> The owner token file is mode 0600. <!-- claim:C25 --> The host stores only SHA-256 hashes of tokens it issues to paired devices in `devices.json`, also mode 0600. <!-- claim:C25 -->
 - The host has no telemetry, analytics or update check. <!-- claim:C26 --> The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. <!-- claim:C26 --> When the GitHub CLI is installed, Git status runs `gh auth status`, which can make network requests. <!-- claim:C26 --> In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected server. <!-- claim:C26 -->
 - When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription. <!-- claim:C170 -->
-- Peer operations contact only the peer origins you add. <!-- claim:C191 --> Peer calls can send folder paths, prompts and approval notes, and delegated summaries can retain observed prompt and message snippets on the calling host. <!-- claim:C191 --> Plain HTTP does not encrypt that connection. <!-- claim:C191 -->
+- Peer operations contact only the peer origins you add. <!-- claim:C191 --> The calling host stores the peer’s full device token in mode 0600 `peers.json`. <!-- claim:C187 --> Peer calls can send folder paths, prompts and approval notes, and delegated summaries can retain observed prompt and message snippets on the calling host. <!-- claim:C191 --> Plain HTTP does not encrypt that connection. <!-- claim:C191 -->
 - Agent programs handle their own login. <!-- claim:C27 --> The program may send work to its vendor under your account. <!-- claim:C27 -->
 - For a model server you add, `api_key_env` names an environment variable. <!-- claim:C28 --> Set it to a nonblank API key that is valid in an HTTP header, and the host sends it as a Bearer credential to that server’s configured endpoints. <!-- claim:C28 --> Model-server error text and output can be stored in session files. <!-- claim:C28 -->
 - By default, sessions are plain text files under `~/.cortex/host/sessions`. <!-- claim:C29 --> `CORTEX_HOST_HOME` changes the host folder. <!-- claim:C29 -->

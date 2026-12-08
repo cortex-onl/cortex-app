@@ -286,7 +286,7 @@ test('Codex ask and edits stop a web search or MCP tool call that still starts',
       const s = await h.session(mode, `fixture network ${type}`);
       const end = await h.wait(s.id, 'turn_failed');
       assert.match(end.session.last_error.message, /web search or MCP tool call/);
-      assert.match(end.events.find((e) => e.type === 'permission.skipped').data.note, /stops the turn/);
+      assert.match(end.events.find((e) => e.type === 'permission.skipped').data.note, /tries to stop the turn/);
       assert.equal(h.trace().filter((m) => m.method === 'thread/start').at(-1).params.config.web_search, 'disabled');
     }
   }
@@ -305,7 +305,7 @@ test('Codex ask stops a web search first seen at completion without logging its 
     const s = await h.session('ask', `fixture completed network ${type}`);
     const end = await h.wait(s.id, 'turn_failed');
     assert.match(end.session.last_error.message, /web search or MCP tool call/);
-    assert.match(end.events.find((e) => e.type === 'permission.skipped').data.note, /stops the turn/);
+    assert.match(end.events.find((e) => e.type === 'permission.skipped').data.note, /tries to stop the turn/);
     assert.equal(end.events.some((e) => e.type === 'tool.started' || e.type === 'tool.completed'), false);
     assert.equal(JSON.stringify(end.events).includes('completed network result'), false);
   }
@@ -1222,7 +1222,8 @@ test('the iPhone mode help says what the browser says about each mode', () => {
   const ask = new RegExp('\\("ask", "[^"]+", "([^"]*)"\\)').exec(swift)[1];
   assert.match(ask, /one-time approval and rechecks their paths on Allow/);
   assert.match(ask, /ask Codex to turn web search off and to start no MCP servers/);
-  assert.match(ask, /stops the turn when it sees a web search or MCP tool item/);
+  assert.match(ask, /tries to stop the turn when it sees a web search or MCP tool item/);
+  assert.doesNotMatch(ask, /stops the turn/);
   assert.match(ask, /file change reported by Codex in either transport/);
   assert.match(ask, /any path component inside the session folder/);
   const edits = new RegExp('\\("edits", "[^"]+", "([^"]*)"\\)').exec(swift)[1];

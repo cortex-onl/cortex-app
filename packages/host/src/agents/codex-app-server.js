@@ -172,7 +172,7 @@ export class CodexAppServerRun {
     const linked = item.type === 'fileChange' && linkedFileTarget(this.session.cwd, item.changes);
     if (!network && !linked) return false;
     const message = network
-      ? 'Codex started a web search or MCP tool call in ask or edits. Cortex stops the turn.'
+      ? 'Codex started a web search or MCP tool call in ask or edits. Cortex tries to stop the turn.'
       : 'Codex started a file change on a hard link or symbolic link. Codex may have written through that link before Cortex saw the change.';
     if (item.id && turn.startedTools.has(item.id)) {
       this.io.emit('tool.completed', { id: item.id, status: 'failed', output: message });

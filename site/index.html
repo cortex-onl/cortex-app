@@ -56,7 +56,7 @@
   <article>
     <img src="/shots/ios-changes.png" width="402" height="874" loading="lazy" alt="The iPhone app showing one changed file and its patch">
     <h2 data-claim="C7">Review</h2>
-    <p data-claim="C7">In a Git checkout, see files changed since the last commit, or against an empty tree before the first commit, including new files, and a patch marked when incomplete.</p>
+    <p data-claim="C7">In a Git checkout, see files changed since the last commit, or against an empty tree before the first commit, including new files, and a patch marked when incomplete. The working-tree comparison uses raw file contents and skips submodule diffs.</p>
   </article>
   <article>
     <img src="/shots/ios-race.png" width="402" height="874" loading="lazy" alt="The iPhone app showing three agents answering the same question, one of them a local model that got it wrong">
@@ -73,7 +73,7 @@
     <thead><tr><th scope="col" data-claim="C35">Thing</th><th scope="col" data-claim="C35">State</th></tr></thead>
     <tbody>
       <tr><th scope="row" data-claim="C35">Start, follow, stop and continue a session</th><td data-claim="C35"><b class="yes">Works</b></td></tr>
-      <tr><th scope="row" data-claim="C7">Review changes in a Git checkout since its last commit and see when the patch is incomplete</th><td data-claim="C7"><b class="yes">Works</b></td></tr>
+      <tr><th scope="row" data-claim="C7">Review changes in a Git checkout since its last commit, except submodule diffs, and see when the patch is incomplete</th><td data-claim="C7"><b class="yes">Works</b></td></tr>
       <tr><th scope="row" data-claim="C8">Race several agents on one task</th><td data-claim="C8"><b class="yes">Works</b></td></tr>
       <tr><th scope="row" data-claim="C11">Claude Code and Codex</th><td data-claim="C11"><b class="yes">Works</b> Recorded turns completed</td></tr>
       <tr><th scope="row" data-claim="C12">OpenCode, Grok Build, Cursor Agent, Gemini CLI</th><td data-claim="C12"><b class="part">Included</b> ACP adapters</td></tr>
@@ -127,10 +127,10 @@ curl -s "http://127.0.0.1:7717/v1/sessions/$ID/wait?timeout_s=120" \
 <section id="data" data-claims="required">
   <h2 data-claim="C26">What it does with your data</h2>
   <ul class="facts">
-    <li data-claim="C25">The claim call <code>POST /v1/pair</code> accepts a one-time code in the JSON body. All other <code>/v1</code> operations require a token. Configured browser origins can preflight without a token. The owner token file is mode 0600. The host stores only SHA-256 hashes of tokens it issues to paired devices.</li>
+    <li data-claim="C25">The claim call <code>POST /v1/pair</code> accepts a one-time code in the JSON body. All other <code>/v1</code> operations require a token. Configured browser origins can preflight without a token. The owner token file is mode 0600. The host stores only SHA-256 hashes of tokens it issues to paired devices in <code>devices.json</code>, also mode 0600.</li>
     <li data-claim="C26">The host has no telemetry, analytics or update check. The host contacts configured model servers and the built-in Ollama and LM Studio addresses for model discovery and completions. When the GitHub CLI is installed, Git status runs <code>gh auth status</code>, which can make network requests. In the built-in model loop, prompts, tool definitions, tool results and the folder path go to the selected server.</li>
     <li data-claim="C170">When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription.</li>
-    <li data-claim="C191">Peer operations contact only the peer origins you add. Peer calls can send folder paths, prompts and approval notes, and delegated summaries can retain observed prompt and message snippets on the calling host. Plain HTTP does not encrypt that connection.</li>
+    <li data-claim="C191">Peer operations contact only the peer origins you add. <span data-claim="C187">The calling host stores the peer’s full device token in mode 0600 <code>peers.json</code>.</span> Peer calls can send folder paths, prompts and approval notes, and delegated summaries can retain observed prompt and message snippets on the calling host. Plain HTTP does not encrypt that connection.</li>
     <li data-claim="C27">Agent programs handle their own login. The program may send work to its vendor under your account.</li>
     <li data-claim="C28">For a model server you add, <code>api_key_env</code> names an environment variable. Set it to a nonblank API key that is valid in an HTTP header, and the host sends it as a Bearer credential to that server’s configured endpoints. Model-server error text and output can be stored in session files.</li>
     <li data-claim="C29">By default, sessions are plain text files under <code>~/.cortex/host/sessions</code>. <code>CORTEX_HOST_HOME</code> changes the host folder.</li>
