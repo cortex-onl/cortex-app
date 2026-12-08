@@ -527,16 +527,34 @@ test('a review before the first commit says it compares against an empty tree', 
   assert.doesNotMatch(result.summary, /since the last commit/);
 });
 
-test('the published cone sparse sentence describes the session folder', () => {
-  const summary = OPS.find((op) => op.name === 'sessions.changes').summary;
+test('the published Review sentences are upper bounds in every copy', async () => {
+  // Desk R70 (site round 19 checkpoint): the Review card, data section and decide reply state upper bounds the code holds,
+  // and the case sentences that drew findings in site rounds 16 to 19 are cut from every public copy.
   const root = fileURLToPath(new URL('../../..', import.meta.url));
-  const texts = [summary, ...['docs/CLAIMS.md', 'README.md'].map((rel) => readFileSync(join(root, rel), 'utf8'))];
-  for (const text of texts) {
-    assert.match(text, /compares skip-worktree entries by their staged contents, not their working-tree files, and lists changes inside the session folder/);
-    assert.match(text, /Untracked files are included unless the repository’s \.gitignore files or \.git\/info\/exclude ignore them; an excludes file set in Git configuration is not read\./);
-    assert.doesNotMatch(text, /keeps skip-worktree entries out of the review/);
-    assert.match(text, /A rename is shown as a deletion and an addition/);
-    assert.doesNotMatch(text, /lists the same paths as/);
+  const read = (rel) => readFileSync(join(root, rel), 'utf8');
+  const { llmsTxt } = await import('../src/docs.js');
+  const plain = (text) => text.replace(/<\/?code>/g, '`').replace(/ <!-- claim:C\d+ -->/g, '').replace(/<[^>]+>/g, '');
+  const claims = read('docs/CLAIMS.md').split('\n');
+  const cell = (id) => claims.find((line) => line.startsWith(`| ${id} |`)).split(' | ')[1];
+  const summary = OPS.find((op) => op.name === 'sessions.changes').summary;
+  const review = [summary, cell('C7'), ...['README.md', 'site/index.md', 'site/index.html'].map(read).map(plain)];
+  for (const text of review) {
+    assert.match(text, /The host runs Git with some settings of its own, so the list and the patch can differ from `?git status`? and `?git diff`?: some files are listed without their contents, some repository layouts are refused with a reason, and an unusual file name, index state or setting can change how a file is shown or leave it out\./);
+    assert.match(text, /[Ss]ays? when it stopped at its size limits/);
+  }
+  const copies = [...review, cell('C26'), cell('C200'), cell('C203'), llmsTxt()];
+  for (const text of copies) {
+    for (const old of [/cone sparse/, /skip-worktree/, /kept on disk/, /replacement character/, /info\/exclude ignore them/,
+      /marked when incomplete/, /A rename is shown/, /Completions go only/, /records that server/, /fresh=true/,
+      /unless a configured model server or ACP agent uses the ID/, /Restoring it brings/, /Restore protects/, /sends a Deny instead/]) {
+      assert.doesNotMatch(text, old);
+    }
+  }
+  for (const text of [read('README.md'), read('site/index.md'), plain(read('site/index.html')), cell('C200'), llmsTxt()]) {
+    assert.match(text, /Restore can overwrite, recreate or delete files in the session folder to match a checkpoint, and can overwrite or recreate an ignored file/);
+  }
+  for (const text of [read('site/index.md'), plain(read('site/index.html'))]) {
+    assert.match(text, /The reply gives the decision the agent received, which can be a Deny where the answer was Allow\./);
   }
 });
 
