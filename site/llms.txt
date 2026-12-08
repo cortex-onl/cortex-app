@@ -24,6 +24,6 @@ Pair a phone from Devices, or with the CLI. Each invitation expires and works on
 
 When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription.
 
-The owner token file is mode 0600. The host stores only SHA-256 hashes of tokens it issues to paired devices in `devices.json`, also mode 0600.
+The host stores only SHA-256 hashes of tokens it issues to paired devices in `devices.json`. Where the file system enforces POSIX file modes, the owner token file and `devices.json` are mode 0600. On Windows the host does not limit who can read these files; Windows permissions decide that.
 
 [Main page](/) · [Markdown](/index.md)

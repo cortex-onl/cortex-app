@@ -554,6 +554,18 @@ test('the published Review sentences are upper bounds in every copy', async () =
   for (const text of [read('README.md'), read('site/index.md'), plain(read('site/index.html')), cell('C200'), llmsTxt()]) {
     assert.match(text, /Restore can overwrite, recreate or delete files in the session folder to match a checkpoint, and can overwrite or recreate an ignored file/);
   }
+  // Site round 21 codex F2: mode 0600 holds only where the file system enforces POSIX file modes; on Windows the host does not limit access.
+  for (const text of [read('README.md'), read('site/index.md'), read('site/index.html'), llmsTxt()].map(plain)) {
+    assert.match(text, /The host stores only SHA-256 hashes of tokens it issues to paired devices in `devices\.json`\. Where the file system enforces POSIX file modes, the owner token file and `devices\.json` are mode 0600\. On Windows the host does not limit who can read these files; Windows permissions decide that\./);
+    assert.match(text, /The calling host stores the peer’s full device token in `peers\.json`, which is mode 0600 where the file system enforces POSIX file modes\. On Windows the host does not limit who can read that file; Windows permissions decide that\./);
+  }
+  assert.match(cell('C25'), /Where the file system enforces POSIX file modes, the owner and device files are mode 0600; on Windows the host does not limit who can read them$/);
+  assert.match(cell('C187'), /mode 0600 where the file system enforces POSIX file modes; on Windows the host does not limit who can read it\./);
+  for (const text of [read('README.md'), read('site/index.md'), read('site/index.html'), llmsTxt(), cell('C25'), cell('C187')].map(plain)) {
+    for (const old of [/The owner token file is mode 0600\./, /also mode 0600\./, /in mode 0600 `peers/, /verified mode-0600/, /The owner file is mode 0600/]) {
+      assert.doesNotMatch(text, old);
+    }
+  }
   // Site round 20 codex F7: requests can pass through a proxy Node is set to use; the peer sentence says so.
   for (const text of [read('README.md'), read('site/index.md'), plain(read('site/index.html')), cell('C26'), llmsTxt()]) {
     assert.match(text, /If Node is set to use a proxy from the environment \(`NODE_USE_ENV_PROXY`\), the host’s HTTP requests, to model servers, peers and the push service included, can go through that proxy, and the proxy can read any request sent over plain HTTP\./);

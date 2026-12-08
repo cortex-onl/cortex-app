@@ -136,6 +136,8 @@ test('Codex ask waits for one-time approval and applies the complete in-folder p
   assert.deepEqual(events.find((e) => e.type === 'agent.ready').data, { model: 'fixture-model' });
   assert.deepEqual(events.find((e) => e.type === 'tool.started').data.input.changes, [{ path: 'edited.txt', kind: 'add' }]);
   assert.deepEqual(events.find((e) => e.type === 'tool.completed').data, { id: 'patch', status: 'completed', output: '' });
+  // Site round 21 codex F1: a fresh request joins a scan already running, so let any such scan finish before counting probes.
+  await h.call('GET', '/v1/agents?fresh=true');
   const beforeRefresh = h.trace().filter((m) => m.probe === 'app-server').length;
   const { agents } = await h.call('GET', '/v1/agents?fresh=true');
   const codex = agents.find((a) => a.id === 'codex');
