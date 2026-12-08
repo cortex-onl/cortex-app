@@ -225,7 +225,8 @@ test('the SEA checkpoint module loads and selects the embedded restore entry', {
     ['--cortex-terminal-worker']);
 });
 
-test('the SEA bootstrap dispatches both workers and passes their arguments', () => {
+// The bootstrap runs inside the single executable, which a newer Node builds; it calls module.registerHooks.
+test('the SEA bootstrap dispatches both workers and passes their arguments', { skip: !registerHooks && 'this Node has no module.registerHooks' }, () => {
   // Replace only the SEA asset reader. Run the actual bootstrap with Node's SEA argv layout.
   const preload = `
     import { createRequire } from 'node:module';
