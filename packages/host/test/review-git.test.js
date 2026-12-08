@@ -495,9 +495,9 @@ test('every published copy says Git status can contact GitHub and when a folder 
   const { llmsTxt } = await import('../src/docs.js');
   const plain = (text) => text.replace(/<\/?code>/g, '`').replace(/ <!-- claim:C\d+ -->/g, '');
   // Site r12 codex F4: the gh sentence says only what runs. The cut landing page keeps it without the Git status sentence.
-  const gh = /When the GitHub CLI is installed, Git status runs `gh auth status`, which can make network requests\./;
+  const gh = /When the GitHub CLI is installed, Git status can run `gh auth status`, which can make network requests\./;
   for (const text of [...['README.md', 'docs/CLAIMS.md'].map(read), llmsTxt()].map(plain)) {
-    assert.match(text, /The browser and iPhone load Git status in the live Changes view of a Git checkout\. When the GitHub CLI is installed, Git status runs `gh auth status`, which can make network requests\./);
+    assert.match(text, /The browser and iPhone load Git status in the live Changes view of a Git checkout\. When the GitHub CLI is installed, Git status can run `gh auth status`, which can make network requests\./);
   }
   for (const text of [...['README.md', 'site/index.md', 'site/index.html', 'docs/CLAIMS.md'].map(read), llmsTxt()].map(plain)) {
     assert.match(text, gh);
@@ -546,15 +546,23 @@ test('the published Review sentences are upper bounds in every copy', async () =
   for (const text of copies) {
     for (const old of [/cone sparse/, /skip-worktree/, /kept on disk/, /replacement character/, /info\/exclude ignore them/,
       /marked when incomplete/, /A rename is shown/, /Completions go only/, /records that server/, /fresh=true/,
-      /unless a configured model server or ACP agent uses the ID/, /Restoring it brings/, /Restore protects/, /sends a Deny instead/]) {
+      /unless a configured model server or ACP agent uses the ID/, /Restoring it brings/, /Restore protects/, /sends a Deny instead/,
+      /model ID names/, /contact only the peer origins/, /decision the agent received/, /Git status runs `gh/]) {
       assert.doesNotMatch(text, old);
     }
   }
   for (const text of [read('README.md'), read('site/index.md'), plain(read('site/index.html')), cell('C200'), llmsTxt()]) {
     assert.match(text, /Restore can overwrite, recreate or delete files in the session folder to match a checkpoint, and can overwrite or recreate an ignored file/);
   }
+  // Site round 20 codex F7: requests can pass through a proxy Node is set to use; the peer sentence says so.
+  for (const text of [read('README.md'), read('site/index.md'), plain(read('site/index.html')), cell('C26'), llmsTxt()]) {
+    assert.match(text, /If Node is set to use a proxy from the environment \(`NODE_USE_ENV_PROXY`\), the host’s HTTP requests, to model servers, peers and the push service included, can go through that proxy, and the proxy can read any request sent over plain HTTP\./);
+  }
+  for (const text of [read('README.md'), read('site/index.md'), plain(read('site/index.html')), cell('C191'), llmsTxt()]) {
+    assert.match(text, /Peer operations send their requests to the peer origins you add, through a proxy if Node is set to use one\./);
+  }
   for (const text of [read('site/index.md'), plain(read('site/index.html'))]) {
-    assert.match(text, /The reply gives the decision the agent received, which can be a Deny where the answer was Allow\./);
+    assert.match(text, /The reply gives the decision the host recorded, which can be a Deny where the answer was Allow\./);
   }
 });
 

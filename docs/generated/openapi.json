@@ -950,7 +950,7 @@
   "/v1/sessions/{id}/git": {
    "get": {
     "operationId": "git.status",
-    "summary": "Read the branch, upstream, available ahead and behind counts, staged and unstaged files, and five recent commits. When the GitHub CLI is installed, Git status runs `gh auth status`, which can make network requests.",
+    "summary": "Read the branch, upstream, available ahead and behind counts, staged and unstaged files, and five recent commits. When the GitHub CLI is installed, Git status can run `gh auth status`, which can make network requests.",
     "parameters": [
      {
       "name": "id",
