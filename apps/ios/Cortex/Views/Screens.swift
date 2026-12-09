@@ -23,7 +23,7 @@ struct PairView: View {
                 Card {
                     Text("On the computer").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.Palette.ink)
                     CodeBlock(text: "node packages/host/src/cli.js pair")
-                    Text("When cortex-host is on PATH, the command is cortex-host pair. Scan the QR with the Camera app or paste the phone link below.").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
+                    Text("When cortex-host is on PATH, the command is cortex-host pair. For an invitation with read scope, scan the QR with the Camera app or paste the phone link below.").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
                 }
                 VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                     Text("Host link").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
@@ -1066,7 +1066,7 @@ private struct GitActions: View {
                     await refresh()
                     await loadStatus()
                 case .push:
-                    response = ["Pushed \(answer.branch ?? "branch") to \(answer.remote ?? "remote").", answer.message, answer.fix]
+                    response = ["Host reports a push of \(answer.branch ?? "branch") to \(answer.remote ?? "remote").", answer.message, answer.fix]
                         .compactMap { $0 }.joined(separator: " ")
                 case .pull:
                     url = answer.url

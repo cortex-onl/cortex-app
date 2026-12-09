@@ -20,7 +20,7 @@ The repository includes native Android source and its pairing and event decoding
 
 The host listens on 127.0.0.1 unless you set --listen. docs/REACH.md is the guide for a Tailscale or WireGuard address you already run. The host speaks plain HTTP. Do not bind a public address or forward a router port.
 
-Pair a phone from Devices, or with the CLI. Each invitation expires and works once. When pairing scopes are omitted, the host uses read and approve if the issuer holds both. The admin-only Devices screen preselects admin.
+To pair an iPhone, issue an invitation with read scope from Devices or with the CLI. Each invitation expires and works once. When pairing scopes are omitted, the host uses read and approve if the issuer holds both. The admin-only Devices screen preselects admin.
 
 When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription.
 

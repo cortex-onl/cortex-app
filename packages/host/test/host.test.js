@@ -650,7 +650,10 @@ test('the local tools cannot write through a link that leads outside, even to a 
     const s = await ok('POST', '/v1/sessions', { agent: 'fake', cwd: project, mode: 'full', prompt: `Write ${path}` });
     const w = await ok('GET', `/v1/sessions/${s.id}/wait?timeout_s=15`);
     assert.equal(w.reason, 'turn_completed', path);
-    assert.match(modelCalls[1].messages.find((m) => m.role === 'tool').content, /outside the project folder/, path);
+    const toolError = modelCalls[1].messages.find((m) => m.role === 'tool').content;
+    assert.equal(toolError, path === 'dangling-link'
+      ? 'Error: The host refused that path because its existing portion could not be resolved.'
+      : 'Error: That path is outside the project folder.', path);
   }
   assert.ok(!existsSync(join(root, 'not-there-yet.txt')), 'a dangling link was not followed');
   assert.equal(readFileSync(join(root, 'outside.txt'), 'utf8'), 'SECRET-OUTSIDE\n');

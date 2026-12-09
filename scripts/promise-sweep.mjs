@@ -1,8 +1,7 @@
-// List the sentences in every published copy that state what happens to a person's data, who can reach it, or what
-// a destructive action keeps or removes, with file, line, claim tag and whether the sentence carries a qualifier.
-// Review checks each listed sentence against the code; a promise this list misses is a defect of the list.
-// `node scripts/promise-sweep.mjs` rewrites docs/PROMISE-SWEEP.md. `--check` exits 1 if that file is stale or if an
-// unqualified sentence has neither a claim tag nor an entry in scripts/promise-sweep-notes.tsv.
+// List the sentences extracted from the published copies, with source locations and claim tags.
+// Classify the rows so reviewers can check both the topic rules and the bounds on unconditional statements.
+// `node scripts/promise-sweep.mjs` rewrites docs/PROMISE-SWEEP.md. `--check` exits 1 if it is stale or if an
+// unqualified on-topic sentence has neither a claim tag nor an entry in scripts/promise-sweep-notes.tsv.
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +12,7 @@ const output = 'docs/PROMISE-SWEEP.md';
 const notesFile = 'scripts/promise-sweep-notes.tsv';
 
 // Topics: where data goes or stays, who can read it, credentials, storage and logs, and what destructive actions
-// keep or remove. A sentence is listed when it names one of these.
+// keep or remove. Only the obligation to supply evidence depends on the topic.
 export const topic = new RegExp(String.raw`\b(?:privacy|private|personal|secrets?|tokens?|passwords?|credentials?|api keys?|private keys?|ssh keys?|keychain|encrypt\w*|plain text|logs?|logged|logging|transcripts?|stor(?:e|es|ed|age)|sav(?:e|es|ed)|keeps?|kept|delet\w*|remov\w*|discard\w*|overwrit\w*|restor\w*|checkpoints?|sends?|sent|upload\w*|share[sd]?|sharing|leaves?|stays?|locally|on (?:your|this|the) (?:own )?(?:machine|computer|device|phone)|loopback|127\.0\.0\.1|localhost|network|internet|telemetry|analytics|track(?:s|ed|ing)?|cookies?|third[- ]party|cloud|sign[- ]in|signed in|permissions?|0600|readable|expos\w*|leak\w*|safe|safely|sandbox\w*|isolat\w*|proxy|relay\w*|notifications?|approv\w*|refus\w*|ignored files)`, 'i');
 // A qualifier limits the sentence to a case or states a limit; an unqualified listed sentence is unconditional.
 export const qualifier = /\b(?:may|might|can|could|meant to|if|unless|except|where|when|whenever|while|until|only if|depending|some|up to|at most|tries to|attempts?|is meant|are meant)\b/i;
@@ -25,15 +24,20 @@ const operationTopic = /\b(?:dispatch(?:es|ed|ing)? (?:a |the )?turn|truncat\w*|
 const credentials = /\b(?:one[- ]time codes?|claim codes?|admin[- ]only|preselect\w*|Cortex accounts?|account access|grant(?:s|ed|ing)? (?:read|approve|control|admin|git|terminal|access|privileges)|device grants?|auth(?:entication|enticate[sd]?|oriz(?:ation|e[sd]?))?|identit(?:y|ies)|logins?|sign(?:ed)?[- ]out|key(?:s|ring|store)|api_key_env)\b/i;
 const destinations = /\b(?:origins?|sockets?|endpoints?|https?|web search|app server|exec transport|Ollama provider|MCP (?:servers?|tools?|calls?|sessions?)|fetch|localStorage|IndexedDB|service workers?|serviceWorker|browser storage|cookies?|app shell|Content Security Policy|same[- ]origin|(?:api|v1) (?:calls?|requests?|data)|CORTEX_HOST_(?:HOME|MOCK|URL|PORT)|Cortex OS|memory (?:operations?|proposals?)|running Ollama|host headers?|allow[-_ ]hosts?|exact URLs?|host home|host folder|another host|remote hosts?|tunnels?|host[- ]account|hostname|(?:IP|numeric|local) address(?:es)?|\.local names?|name without a dot|cortex-host url|host.{0,20}ready comment|push directory|Web Push|(?:new|configured|remote) (?:server|agent)(?: or (?:server|agent))?)\b/i;
 const effects = /\b(?:stopp?\w*|terminat\w*|clos(?:e[sd]?|ing|ure)|drop(?:s|ped|ping)?|preserv\w*|record\w*|limit\w*|bound(?:ed|s)?|ignor\w*|read(?:s|ing)?|writ(?:e[sn]?|ing|ten)|full mode|asking mode|shells?|alerts?|regular files?|(?:folder|directory) listings?|configuration folders?|profile folders?|working director(?:y|ies)|(?:host|process) environment|patch(?:es)?|trusted (?:Codex )?commands|without asking|peer callers?|delegated (?:sessions?|spawns?)|events (?:from|after|to return)|(?:many|of) events|event (?:cursors?|limits?)|follow(?: and answer)? (?:the same host|sessions?|requests?)|asks? about (?:edits|commands)|file I\/O|replay\w*|data|load(?:s|ed|ing)?|reachabl\w*|bind(?:s|ing)?|hash(?:es|ed|ing)?|redirect\w*|(?:hard|symbolic|sym)[ -]?links?|exfiltrat\w*|anonymous(?:ly)?|outbound|egress|scrub\w*|allowlist\w*)\b/i;
-const dependent = /^(?:it|its|they|their|this|that|these|those)\b|\b(?:them|that rule|those rules)\b/i;
-const topics = [topic, additionalTopic, operationTopic, credentials, destinations, effects];
+// Include the reviewers' absolute wording, decision, repository, credential and data-handling searches.
+const absolutes = /\b(?:only|never|always|cannot|nothing|every|without|stays?|prevents?|excludes?|does not|nowhere)\b/i;
+const decisions = /\b(?:wait(?:s|ed|ing)?|wait(?:s|ing)? (?:for|on) (?:you|your answer)|ahead|go(?:es)? ahead|allow|approve|deny|declin\w*|ask|asks before|not asked|supported decisions?|previews?|agent[- ]reported|warnings?|reports?)\b/i;
+const repository = /\b(?:push(?:es|ed|ing)?|pull requests?|branch(?:es)?|whole[- ]repository|diffs?|size notice|replac\w*|GitHub CLI|hooks?|(?:Git|executable) filters?|(?:next to|since) (?:its|the) last commit|no (?:text )?chang(?:e|es|ed files)|configured remote|remote default)\b/i;
+const handling = /\b(?:pair(?:s|ed|ing)?|PairingInvite\.parseOrigin|scopes?|invitations?|(?:phone|browser) links?|use one link|QR codes?|push[- ]services?|subscrib\w*|subscriptions?|push_|confirm(?:ed)? setup|registration|(?:on|to|from) disk|history|retained|persist\w*|outbound|inside|outside|cleartext\w*|encrypted|overwrite|discard|bind|PTY|(?:user.s|owner.s) own machine|ephemeral|tool (?:calls?|definitions?)|session.?s (?:folder|messages?)|configured peers?|idempotency|(?:how many were|files? (?:is|are)) left out|folder (?:the person did not mention|must exist there)|command probe|version probe|older events|screenshots? show|memory or instruction proposals|no matches)\b/i;
+const dependent = /^(?:(?:while|when|if|unless) )?(?:it|its|they|their|this|that|these|those)\b|\b(?:them|that rule|those rules)\b/i;
+const topics = [topic, additionalTopic, operationTopic, credentials, destinations, effects, absolutes, decisions, repository, handling];
 const onTopic = (text) => topics.some((pattern) => pattern.test(text));
 
-const sources = [
+export const sources = [
   ...dir('site', /\.(?:html|md|txt|js|css|svg)$/), 'README.md', 'packages/host/README.md', 'apps/android/NOTES.md',
   'docs/CLAIMS.md', 'docs/REACH.md', 'docs/SUPERIORITY.md',
   'docs/generated/cortex-host.llms.txt', 'docs/generated/openapi.json',
-  'packages/host/src/docs.js', 'packages/host/src/ops.js', 'packages/host/src/cli.js',
+  'packages/host/src/docs.js', 'packages/host/src/ops.js', 'packages/host/src/cli.js', 'packages/host/src/mcp.js',
   ...['acp', 'claude', 'codex', 'local', 'mock'].map((name) => `packages/host/src/agents/${name}.js`),
   ...dir('packages/host/web', /\.(?:js|html|webmanifest|css|svg)$/), ...dir('apps/ios/Cortex', /\.swift$/),
   ...dir('apps/android/app/src/main', /\.(?:kt|xml)$/),
@@ -44,7 +48,7 @@ function dir(path, pattern) {
   const walk = (p) => {
     let entries;
     try { entries = readdirSync(join(repo, p), { withFileTypes: true }); } catch { return; }
-    for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    for (const e of entries.sort((a, b) => (a.name > b.name) - (a.name < b.name))) {
       const child = `${p}/${e.name}`;
       if (e.isDirectory()) walk(child);
       else if (pattern.test(e.name)) out.push(child);
@@ -68,7 +72,7 @@ function sentences(text) {
     start = match.index + match[0].length;
   }
   result.push(text.slice(start).trim());
-  return result.filter((s) => /[a-z]{3}/i.test(s));
+  return result.filter((s) => /\p{L}{2}/u.test(s));
 }
 
 const plain = (text) => text
@@ -100,55 +104,67 @@ function templateText(literal) {
   return decodeStringLiteral('`' + parts.join('') + '`');
 }
 
-function* nativeTokens(file, source) {
-  // Consume each string before looking for comments. Interpolations stand for one display placeholder.
-  const tokens = /\/\/[^\r\n]*|\/\*|#*(?:"""|")/g;
+function* nativeTokens(file, source, start = 0, close = '') {
+  // Walk native interpolation expressions recursively. The outer literal keeps a placeholder, while
+  // strings and comments inside the expression retain their own locations.
+  const kotlin = file.endsWith('.kt');
+  const tokens = /\/\/[^\r\n]*|\/\*|'(?:\\.|[^'\\\r\n])'|#*(?:"""|")|[{}()]/g;
+  tokens.lastIndex = start;
+  let depth = 1;
   let match;
   while ((match = tokens.exec(source))) {
-    const start = match.index;
     const opening = match[0];
+    if (close && opening === (close === '}' ? '{' : '(')) depth++;
+    if (close && opening === close && --depth === 0) return tokens.lastIndex;
     if (opening.startsWith('//')) {
-      yield { kind: 'comment', start, end: tokens.lastIndex, text: opening };
+      yield { kind: 'comment', start: match.index, end: tokens.lastIndex, text: opening };
       continue;
     }
     if (opening === '/*') {
-      let depth = 1;
+      let commentDepth = 1;
       const delimiters = /\/\*|\*\//g;
       delimiters.lastIndex = tokens.lastIndex;
-      for (let next; depth && (next = delimiters.exec(source));) depth += next[0] === '/*' ? 1 : -1;
-      tokens.lastIndex = depth ? source.length : delimiters.lastIndex;
-      yield { kind: 'comment', start, end: tokens.lastIndex, text: source.slice(start, tokens.lastIndex) };
+      for (let next; commentDepth && (next = delimiters.exec(source));) commentDepth += next[0] === '/*' ? 1 : -1;
+      tokens.lastIndex = commentDepth ? source.length : delimiters.lastIndex;
+      yield { kind: 'comment', start: match.index, end: tokens.lastIndex, text: source.slice(match.index, tokens.lastIndex) };
       continue;
     }
-    const swift = file.endsWith('.swift');
-    const kotlin = file.endsWith('.kt');
-    const hashes = /^#*/.exec(opening)[0];
-    const quotes = opening.slice(hashes.length);
+    const quote = /^(#*)("""|")$/.exec(opening);
+    if (!quote) continue;
+    const [, hashes, quotes] = quote;
     const closing = quotes + hashes;
-    const interpolation = '\\' + hashes + '(';
+    const escape = '\\' + hashes;
+    const interpolation = kotlin ? '${' : escape + '(';
     let value = '';
     for (let i = tokens.lastIndex; i < source.length && (quotes.length === 3 || source[i] !== '\n'); i++) {
-      const char = source[i];
       if (source.startsWith(closing, i)) {
         tokens.lastIndex = i + closing.length;
-        yield { kind: 'string', start, value: kotlin ? value.replace(/\$\w+/g, '…') : value };
+        yield { kind: 'string', start: match.index, value };
         break;
       }
-      if (swift && source.startsWith(interpolation, i)) {
-        i = expressionEnd(source, i + interpolation.length, '(', ')') - 1;
+      if (source.startsWith(interpolation, i)) {
+        i = (yield* nativeTokens(file, source, i + interpolation.length, kotlin ? '}' : ')')) - 1;
         value += '…';
-      } else if (kotlin && source.startsWith('${', i)) {
-        i = expressionEnd(source, i + 2, '{', '}') - 1;
+        continue;
+      }
+      const variable = kotlin && source[i] === '$' && /^\$\w+/.exec(source.slice(i));
+      if (variable) {
         value += '…';
-      } else if (char === '\\' && !hashes && !(kotlin && quotes.length === 3)) {
-        value += decodeStringLiteral('"' + source.slice(i, i + 2) + '"');
-        i++;
+        i += variable[0].length - 1;
+      } else if (source.startsWith(escape, i) && !(kotlin && quotes.length === 3)) {
+        const rest = source.slice(i + escape.length);
+        const escaped = /^(?:u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|.)/.exec(rest)?.[0] ?? '';
+        value += decodeStringLiteral('"\\' + escaped + '"');
+        i += escape.length + escaped.length - 1;
       } else {
-        value += char;
+        value += source[i];
       }
     }
   }
+  return source.length;
 }
+
+const literalProse = (value) => /\s|[.!?]$/.test(value.trim()) || /^\p{L}{2,}…?$/u.test(value.trim());
 
 const htmlTokens = /<!--[\s\S]*?-->|<\/?[a-z][\w-]*(?:\s+(?:"[^"]*"|'[^']*'|[^'"<>])*)?\s*\/?>/gi;
 const blockTags = new Set('address article aside blockquote button caption dd div dl dt figcaption figure footer form h1 h2 h3 h4 h5 h6 header label li main nav noscript p pre section summary table tbody td th thead title tr ul ol'.split(' '));
@@ -244,15 +260,15 @@ function commentMatches(source, pattern) {
 }
 
 // Each unit is a listed sentence with its source location and any claim tags.
-function unitsOf(file, source) {
+export function unitsOf(file, source) {
   const units = [];
   const push = (line, text, tags = [], context = {}) => {
     for (const sentence of sentences(clean(text))) {
       const prose = plain(sentence);
       // A pronoun or demonstrative can carry the immediately preceding sentence's topic forward.
       // Keep that context across inline claim tags, but reset it at each paragraph or literal.
-      context.onTopic = onTopic(prose) || (context.onTopic && dependent.test(prose));
-      if (context.onTopic) units.push({ file, line, text: prose, tags });
+      context.onTopic = onTopic(prose) || Boolean(context.onTopic && dependent.test(prose));
+      units.push({ file, line, text: prose, tags, onTopic: context.onTopic });
     }
   };
   if (/\.(?:html|svg|xml)$/.test(file)) {
@@ -330,7 +346,7 @@ function unitsOf(file, source) {
       // Archived event payloads are a transcript. The recorded agent catalog also contains product copy.
       if (file === 'site/demo/recording.js' && !/"approvals":\s*$/.test(source.slice(Math.max(0, t.start - 24), t.start))) continue;
       const value = t.kind === 'string' ? decodeStringLiteral(t.text) : templateText(t.text);
-      if (!/\s|[.!?]$/.test(value)) continue;
+      if (!literalProse(value)) continue;
       const tail = source.slice(t.end).split('\n', 1)[0];
       const tags = [...tail.matchAll(/claim[:\s'"]+(C\d+)/g)].map((x) => x[1]);
       if (file === 'packages/host/src/cli.js' && value.startsWith('cortex-host …:')) {
@@ -351,7 +367,7 @@ function unitsOf(file, source) {
     const comments = [];
     for (const token of nativeTokens(file, source)) {
       if (token.kind === 'comment') comments.push(token);
-      else if (/\s|[.!?]$/.test(token.value)) push(lineAt(source, token.start), token.value);
+      else if (literalProse(token.value)) push(lineAt(source, token.start), token.value);
     }
     commentUnits(source, comments, push);
   }
@@ -366,10 +382,11 @@ export function sweep() {
     const key = u.text.replace(/\.$/, '');
     let row = byText.get(key);
     if (!row) {
-      row = { text: u.text, where: [], tags: new Set(), qualified: qualifier.test(u.text) };
+      row = { text: u.text, where: [], tags: new Set(), qualified: qualifier.test(u.text), onTopic: false };
       byText.set(key, row);
     }
     if (u.text.endsWith('.')) row.text = u.text;
+    row.onTopic ||= u.onTopic;
     const at = `${u.file}:${u.line}`;
     if (!row.where.includes(at)) row.where.push(at);
     for (const t of u.tags) row.tags.add(t);
@@ -394,22 +411,34 @@ export function readNotes() {
 
 export function render(listed, notes) {
   const cell = (s) => s.replace(/\|/g, '\\|');
-  const rows = listed.map((u) => `| ${u.where.join(' ')} | ${u.tags.join(' ') || '-'} | ${u.qualified ? 'qualified' : 'unqualified'} | ${cell(notes.get(noteKey(u)) ?? '')} | ${cell(u.text)} |`);
-  const open = listed.filter((u) => !u.qualified && !u.tags.length);
+  const table = (rows) => [
+    '| Where | Claim | Kind | Bound (untagged, unqualified) | Sentence |',
+    '|---|---|---|---|---|',
+    ...rows.map((u) => `| ${u.where.join(' ')} | ${u.tags.join(' ') || '-'} | ${u.qualified ? 'qualified' : 'unqualified'} | ${cell(notes.get(noteKey(u)) ?? '')} | ${cell(u.text)} |`),
+    '',
+  ];
+  const relevant = listed.filter((u) => u.onTopic);
+  const other = listed.filter((u) => !u.onTopic);
+  const open = relevant.filter((u) => !u.qualified && !u.tags.length);
   return [
     '# Promise sweep',
     '',
     'Generated by `node scripts/promise-sweep.mjs`; do not edit. It quotes sentences from the published copies and makes no statement of its own.',
-    'Each row is a distinct sentence (with every place it appears) that names where data goes or stays, who can read it, credentials, storage and logs, or what a destructive action keeps or removes.',
-    '"Qualified" means the sentence carries a qualifier from the script\'s list; review still checks it. An unqualified sentence carries a claim tag or a',
-    `note in \`${notesFile}\` naming the code that bounds it. Reviewers: report any such sentence in a published copy that is missing here.`,
+    'Each row is a distinct extracted sentence or label with all its locations. “Qualified” means the sentence carries a qualifier from the script’s list.',
+    `An unqualified on-topic sentence needs a claim tag or a note in \`${notesFile}\` naming the code that bounds it.`,
     '',
-    `Listed: ${listed.length}. Unqualified: ${listed.filter((u) => !u.qualified).length}. Unqualified without a claim tag: ${open.length}.`,
+    `Listed: ${listed.length}. On-topic: ${relevant.length}. Off-topic: ${other.length}. Unqualified: ${listed.filter((u) => !u.qualified).length}. On-topic unqualified without a claim tag: ${open.length}. Bound notes used: ${open.filter((u) => notes.get(noteKey(u))).length}.`,
     '',
-    '| Where | Claim | Kind | Bound (untagged, unqualified) | Sentence |',
-    '|---|---|---|---|---|',
-    ...rows,
+    '## On-topic',
     '',
+    'At least one occurrence matches the topic vocabulary or refers to the previous on-topic sentence in its prose unit.',
+    '',
+    ...table(relevant),
+    '## Off-topic',
+    '',
+    'For each row below, none of its occurrences matched the topic vocabulary or referred to the preceding on-topic sentence under the pronoun and demonstrative rule.',
+    '',
+    ...table(other),
   ].join('\n');
 }
 
@@ -417,7 +446,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const listed = sweep();
   const notes = readNotes();
   const text = render(listed, notes);
-  const missing = listed.filter((u) => !u.qualified && !u.tags.length && !notes.get(noteKey(u)));
+  const missing = listed.filter((u) => u.onTopic && !u.qualified && !u.tags.length && !notes.get(noteKey(u)));
   if (process.argv.includes('--check')) {
     let current = '';
     try { current = readFileSync(join(repo, output), 'utf8'); } catch { /* missing */ }
@@ -425,7 +454,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     if (current !== text) { console.error(`${output} is stale: run node scripts/promise-sweep.mjs`); failed = true; }
     for (const u of missing) { console.error(`no claim tag or bound note: ${u.where[0]}: ${u.text}`); failed = true; }
     if (failed) process.exit(1);
-    console.log(`promise sweep: ${listed.length} sentences listed, all unqualified ones tagged or bounded`);
+    console.log(`promise sweep: ${listed.length} sentences listed, all unqualified on-topic sentences tagged or bounded`);
   } else {
     writeFileSync(join(repo, output), text);
     console.log(`${relative(process.cwd(), join(repo, output)) || output}: ${listed.length} listed, ${missing.length} unqualified without a tag or note`);

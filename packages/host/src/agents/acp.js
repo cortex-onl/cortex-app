@@ -357,7 +357,7 @@ export function acpAdapter(def) {
     async detect(cfg = {}) {
       const found = await cliVersion(cfg.command || def.command);
       if (!found?.ok) return null;
-      // A registry entry is matched by command name alone, so another tool with that name must not pass for it.
+      // For an unconfigured registry entry, require a version-like result from the command probe.
       if (def.support === 'registry' && !cfg.command && !/\d+\.\d+/.test(found.version)) return null;
       return found;
     },

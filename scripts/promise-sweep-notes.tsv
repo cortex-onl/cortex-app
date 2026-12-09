@@ -1,6 +1,5 @@
 # Published sentence	Code reference and bound
 Bearer …	packages/host/web/app.js:82-86 authorization header constructed for authenticated requests
-nothing waits for you	packages/host/web/app.js:136 empty inbox label when the permissions array is empty
 continue past a checkpoint	packages/host/web/app.js:226-231 labels for the displayed request kind
 send terminal input	packages/host/web/app.js:226-231 labels for the displayed request kind
 reach the network	packages/host/web/app.js:226-231 labels for the displayed request kind
@@ -715,3 +714,235 @@ Memory proposals	packages/host/src/memory.js:129-169 heading for local session m
 Session memory proposals	packages/host/src/memory.js:129-169 scorecard label for local session memory proposal handling
 Peer, device, terminal, event, chained delegation and delegated-memory operations are excluded.	packages/host/src/peers.js:242-269,487-538 packages/host/src/ops.js:349-358 peer operation exclusions and local memory enforcement
 Needs both the Codex CLI and a running Ollama with at least one model; otherwise it is not offered.	packages/host/src/agents/codex.js:227-243 local provider detection needs a valid CLI and a nonempty Ollama model list
+To pair an iPhone, issue an invitation with read scope from Devices or with the CLI.	apps/ios/Cortex/HostClient.swift:188-205 requires read; packages/host/web/app.js:1203-1251 and packages/host/src/ops.js:189-192 issue scoped invitations.
+For an invitation with read scope, scan the QR with the iPhone Camera app or paste the phone link into Cortex.	apps/ios/Cortex/CortexApp.swift:12-17 handles the link; apps/ios/Cortex/HostClient.swift:188-205 requires read.
+
+# Round 24 bounds for newly indexed on-topic rows
+indexedDB	packages/host/web/app.js:48-76,1512-1529 detects browser storage and handles the token storage event.
+recording	site/demo/demo.js:4-8 sets the recording marker; packages/host/web/app.js:61-67 keeps it.
+closed	packages/host/web/app.js:134 maps the closed session state to its label; apps/ios/Cortex/Models.swift:160-168 uses the same state.
+Closed	packages/host/web/app.js:134 maps the closed session state to its label; apps/ios/Cortex/Models.swift:160-168 uses the same state.
+alert	packages/host/web/app.js:156 sets the toast ARIA role.
+diff	packages/host/web/app.js:166-216 displays supplied command/diff material and labels incomplete previews or agent-reported paths; packages/host/src/agents/acp.js:211-220 collects ACP locations.
+Preview context is incomplete.	packages/host/web/app.js:166-216 displays supplied command/diff material and labels incomplete previews or agent-reported paths; packages/host/src/agents/acp.js:211-220 collects ACP locations.
+Agent-reported targets: …	packages/host/web/app.js:166-216 displays supplied command/diff material and labels incomplete previews or agent-reported paths; packages/host/src/agents/acp.js:211-220 collects ACP locations.
+Agent-reported locations: …	packages/host/web/app.js:166-216 displays supplied command/diff material and labels incomplete previews or agent-reported paths; packages/host/src/agents/acp.js:211-220 collects ACP locations.
+persistent	packages/host/web/app.js:223-231 maps adapter decision and tool kinds to labels.
+fetch	packages/host/web/app.js:223-231 maps adapter decision and tool kinds to labels.
+deny	packages/host/web/app.js:233-241 labels the deny choice; packages/host/src/hub.js:616-657 validates and records it.
+Deny	packages/host/web/app.js:233-241 labels the deny choice; packages/host/src/hub.js:616-657 validates and records it.
+Declined by Cortex.	packages/host/web/app.js:315-324 renders the resolved permission decision and actor.
+Notification	packages/host/web/app.js:374-377 tests Notification support and permission and offers Alerts outside the replay.
+denied	packages/host/web/app.js:374-377 tests Notification support and permission and offers Alerts outside the replay.
+Alerts	packages/host/web/app.js:374-377 tests Notification support and permission and offers Alerts outside the replay.
+Push	packages/host/web/app.js:414-435,488-492 handles the Push action; packages/host/src/ops.js:297 dispatches it.
+… ahead, … behind …	packages/host/web/app.js:443-448 displays counts when provided; packages/host/src/gitops.js:325-349 computes status.
+Push and branch review cover the whole repository	packages/host/src/gitops.js:740-764 pushes the named branch ref and packages/host/src/gitops.js:858-881 compares across the repository branch; packages/host/src/gitops.js:331-342 limits status files to the session prefix.
+Host reports a push of … to … at ….	packages/host/src/gitops.js:762-789 reports the push after comparing the advertised ref, with the local receiver caveat in packages/host/src/ops.js:92-93; packages/host/web/app.js:488-492 and apps/ios/Cortex/Views/Screens.swift:1057-1070 display the response.
+Review branch	packages/host/web/app.js:503-529 renders the branch review, including empty and truncated results; packages/host/src/gitops.js:16,858-881 caps the list at 100.
+No branch commits.	packages/host/web/app.js:503-529 renders the branch review, including empty and truncated results; packages/host/src/gitops.js:16,858-881 caps the list at 100.
+Showing the latest 100 branch commits.	packages/host/web/app.js:503-529 renders the branch review, including empty and truncated results; packages/host/src/gitops.js:16,858-881 caps the list at 100.
+Base branch.	packages/host/web/app.js:503-529 renders the branch review, including empty and truncated results; packages/host/src/gitops.js:16,858-881 caps the list at 100.
+Send	packages/host/web/app.js:533-569 offers actions that submit a turn or request interruption; packages/host/web/app.js:606-608 omits them from replay.
+Stop	packages/host/web/app.js:533-569 offers actions that submit a turn or request interruption; packages/host/web/app.js:606-608 omits them from replay.
+btn quiet only-phone	packages/host/web/app.js:599-626 implements navigation and Close, including the explicit worktree removal confirmation.
+Close	packages/host/web/app.js:599-626 implements navigation and Close, including the explicit worktree removal confirmation.
+DELETE	packages/host/web/app.js:599-626 implements navigation and Close, including the explicit worktree removal confirmation.
+loading	packages/host/web/app.js:654-674 and apps/ios/Cortex/Views/Screens.swift:519-529 show loading and fallback options for the profile catalog.
+Use agent defaults without profiles	packages/host/web/app.js:654-674 and apps/ios/Cortex/Views/Screens.swift:519-529 show loading and fallback options for the profile catalog.
+pair	packages/host/web/app.js:750-752 uses pair as a navigation label; packages/host/src/devices.js:126-141 serves the claim.
+Approvals	packages/host/web/app.js:752,1314 uses these labels for approval controls and events; packages/host/src/ops.js:138-142 defines the approval operations.
+Delete	packages/host/web/app.js:885-892 labels the plan-step removal control.
+token	packages/host/web/app.js:1157-1164 reads the saved host token for host entry controls.
+Pair a device	packages/host/web/app.js:1207-1261 renders Devices controls, the scoped invitation form and list responses; packages/host/src/devices.js:82-111 limits grants to the issuer and creates links.
+read	packages/host/web/app.js:1207-1261 renders Devices controls, the scoped invitation form and list responses; packages/host/src/devices.js:82-111 limits grants to the issuer and creates links.
+approve	packages/host/web/app.js:1207-1261 renders Devices controls, the scoped invitation form and list responses; packages/host/src/devices.js:82-111 limits grants to the issuer and creates links.
+scope	packages/host/web/app.js:1207-1261 renders Devices controls, the scoped invitation form and list responses; packages/host/src/devices.js:82-111 limits grants to the issuer and creates links.
+Revoke	packages/host/web/app.js:1207-1261 renders Devices controls, the scoped invitation form and list responses; packages/host/src/devices.js:82-111 limits grants to the issuer and creates links.
+No paired devices yet.	packages/host/web/app.js:1207-1261 renders Devices controls, the scoped invitation form and list responses; packages/host/src/devices.js:82-111 limits grants to the issuer and creates links.
+Phone link	packages/host/web/app.js:1207-1261 renders Devices controls, the scoped invitation form and list responses; packages/host/src/devices.js:82-111 limits grants to the issuer and creates links.
+Scopes	packages/host/web/app.js:1207-1261 renders Devices controls, the scoped invitation form and list responses; packages/host/src/devices.js:82-111 limits grants to the issuer and creates links.
+approval	packages/host/web/app.js:752,1314 uses these labels for approval controls and events; packages/host/src/ops.js:138-142 defines the approval operations.
+storage	packages/host/web/app.js:48-76,1512-1529 detects browser storage and handles the token storage event.
+What the agent is asking to do, shown the way a person checks it: a command as a command, an edit as a diff.	packages/host/web/app.js:166-216 displays supplied command/diff material and labels incomplete previews or agent-reported paths; packages/host/src/agents/acp.js:211-220 collects ACP locations.
+What the folder looks like next to its last commit: the review step after the agent worked.	packages/host/web/app.js:570-590 loads the folder review; packages/host/src/changes.js:8-47 uses the last commit or an empty tree and bounds the patch.
+Other browsers wait for boot.	packages/host/web/app.js:1459-1467,1535-1544 gates early worker registration and skips it in the replay.
+permissions	site/demo/demo.js:83-109 handles recorded permission decisions and pending approvals in the replay.
+1.34:1 on --bg, DECORATIVE hairline only (SC 1.4.11 exempt)	site/demo/tokens.css:6-13,23-30 records the light and dark decorative hairline contrast.
+1.37:1 on --bg, DECORATIVE hairline only (SC 1.4.11 exempt)	site/demo/tokens.css:6-13,23-30 records the light and dark decorative hairline contrast.
+The browser app on a desktop: sessions listed on the left, and on the right Claude Code asking to edit greet.js with the change shown as a diff	scripts/build-site.mjs:17 publishes the existing image; the visible approval and diff are in site/shots/web-desktop-approval.png.
+Commit, push and open a pull request	packages/host/web/app.js:469-503 presents Commit, Push and pull request controls; packages/host/src/ops.js:296-299 dispatches the requests.
+Also exercise manual paste, replacing a pending link, activity recreation after process death, and dismissing a pending link before recreation.	apps/android/app/src/main/kotlin/onl/cortex/android/CortexModel.kt:61-70,83-113 handles pending links and apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:116-168 presents paste and dismissal; apps/android/NOTES.md:3,26 marks the build check pending.
+This note does not claim that the Android project was built.	apps/android/app/src/main/kotlin/onl/cortex/android/CortexModel.kt:61-70,83-113 handles pending links and apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:116-168 presents paste and dismissal; apps/android/NOTES.md:3,26 marks the build check pending.
+The site does not publish them; a running host serves its own at /llms.txt and /openapi.json.	scripts/build-site.mjs:48-68 checks for removed site copies; packages/host/src/server.js:216-224 serves the two live document routes.
+Streaming deltas are ephemeral	packages/host/src/hub.js:154-178 treats streamed message deltas as ephemeral and stores completion.
+The native iPhone app has no background push (C15, C16).	apps/ios/Cortex/AppModel.swift:457-470 follows the SSE stream and packages/host/src/push.js:286-324 sends to Web Push subscriptions.
+pair asks the running host for a one-time phone link, a browser link, and a QR for the phone link.	packages/host/src/cli.js:106-112 calls devices.pair and renders both links and QR; packages/host/src/devices.js:82-111 issues them.
+A source checkout does not put that name on PATH by itself.	package.json:6-8 exposes the source commands through npm; packages/host/package.json:6-9 declares the package bin for installation or linking.
+What this does not do	docs/REACH.md:5-17,45-49 describes existing-network reachability; packages/host/src/server.js:29-36 starts the host on the configured listen address.
+Cortex is ahead on 5 rows, level on 19 and behind on 8.	scripts/check-claims.mjs:157-159,409-418 validates the headings and scored-row tally.
+Image attachments, text-to-speech, split views, and large-history performance on old hardware.	docs/SUPERIORITY.md:7-11 lists these subjects under Not assessed.
+The check uses a stand-in CLI and does not exercise a real proposal queue.	packages/host/test/memory.test.js:25-45,73-87,154-163 uses a stand-in Cortex OS executable and verifies its output.
+Ahead today	scripts/check-claims.mjs:157-159,409-418 validates the headings and scored-row tally.
+The loop needs streaming chat completions with tools and streamed tool calls, plus model discovery for detection.	packages/host/src/agents/local.js:154-198 sends streaming chat requests and handles streamed tools; packages/host/src/agents/local.js:337-350 discovers models.
+The server's package.json lists 43 runtime dependencies, 22 of them from outside the T3 Code workspace.	docs/SUPERIORITY.md:24 records the dated T3 manifest comparison; scripts/check-claims.mjs:240-259 validates the source reference format.
+Outside agents drive it	docs/SUPERIORITY.md:31-32 records the cited T3 MCP comparison; packages/host/src/cli.js:103-105 and packages/host/src/mcp.js:8-19,22-45 expose the Cortex MCP operations.
+Level on outside-agent control.	docs/SUPERIORITY.md:31-32 records the cited T3 MCP comparison; packages/host/src/cli.js:103-105 and packages/host/src/mcp.js:8-19,22-45 expose the Cortex MCP operations.
+Outside agents use MCP.	docs/SUPERIORITY.md:31-32 records the cited T3 MCP comparison; packages/host/src/cli.js:103-105 and packages/host/src/mcp.js:8-19,22-45 expose the Cortex MCP operations.
+Outside agents reach T3 Code over MCP.	docs/SUPERIORITY.md:31-32 records the cited T3 MCP comparison; packages/host/src/cli.js:103-105 and packages/host/src/mcp.js:8-19,22-45 expose the Cortex MCP operations.
+node --test packages/host/test/pair.test.js	package.json:6-8 uses the Node test runner; packages/host/test/pair.test.js contains the pairing checks.
+The browser lists branch commits and shows a repository-wide diff against a base.	packages/host/web/app.js:506-529 displays the list and patch; packages/host/src/gitops.js:858-881 reads the repository-wide comparison.
+README: review the diff, then commit, push, and open a pull request.	packages/host/web/app.js:469-503 presents Commit, Push and pull request controls; packages/host/src/ops.js:296-299 dispatches the requests.
+List reports the opening dimensions.	packages/host/src/terminals.js:317-349 returns opening dimensions and stores defaults for a later terminal without resizing the PTY.
+T3 Code does not include an automatic multi-account switcher.	docs/SUPERIORITY.md:46 cites the dated T3 provider documentation for this comparison; scripts/check-claims.mjs:277-295 validates the reference form.
+Test "plan steps wait for a completed turn and the graph shows the sessions that ran" in packages/host/test/plans.test.js	packages/host/test/plans.test.js pins prerequisite scheduling and graph links; scripts/check-claims.mjs:302-334 validates the cited test name.
+Reach from outside the house	docs/REACH.md:5-17,45-49 describes existing-network reachability; packages/host/src/server.js:29-36 starts the host on the configured listen address.
+The guide is the part that does not wait.	docs/REACH.md:5-17,45-49 describes existing-network reachability; packages/host/src/server.js:29-36 starts the host on the configured listen address.
+Push to the native iPhone app	apps/ios/Cortex/AppModel.swift:457-470 follows the SSE stream and packages/host/src/push.js:286-324 sends to Web Push subscriptions.
+Use these exact level-two headings once and in order: Not assessed, Ahead today, Level, Behind today, and How to change a row.	scripts/check-claims.mjs:157-235 enforces scorecard heading, row, spacing and pipe grammar and reports source lines.
+Outside the headings and tables, use flush-left paragraphs and blank lines.	scripts/check-claims.mjs:157-235 enforces scorecard heading, row, spacing and pipe grammar and reports source lines.
+A line outside a table must not contain an unescaped |.	scripts/check-claims.mjs:157-235 enforces scorecard heading, row, spacing and pipe grammar and reports source lines.
+A | inside a single-backtick span, or a | with a backslash before it, does not count.	scripts/check-claims.mjs:157-235 enforces scorecard heading, row, spacing and pipe grammar and reports source lines.
+Put tables only under the first four headings.	scripts/check-claims.mjs:157-235 enforces scorecard heading, row, spacing and pipe grammar and reports source lines.
+Escape a pipe inside a cell with a single backslash.	scripts/check-claims.mjs:157-235 enforces scorecard heading, row, spacing and pipe grammar and reports source lines.
+Use a positive decimal row number without leading zeroes in the first cell, once per number across the file.	scripts/check-claims.mjs:157-235 enforces scorecard heading, row, spacing and pipe grammar and reports source lines.
+The checker reports the line of a grammar error.	scripts/check-claims.mjs:157-235 enforces scorecard heading, row, spacing and pipe grammar and reports source lines.
+In T3 Code cells and in every nonempty Check cell, use balanced single-backtick code spans for literals.	scripts/check-claims.mjs:240-260,274-296 validates literal and URL form locally.
+Omit backslash-escaped backticks and square brackets outside code spans.	scripts/check-claims.mjs:240-260,274-296 validates literal and URL form locally.
+Every URL in that cell must be a T3 Code blob link, wherever the row is scored.	scripts/check-claims.mjs:240-260,274-296 validates literal and URL form locally.
+The checker validates the form offline and does not verify that the ref or file exists.	scripts/check-claims.mjs:240-260,274-296 validates literal and URL form locally.
+For Ahead today and Level, name at least one test, repository path, or registered claim in the Check cell.	scripts/check-claims.mjs:299-349,420-429 verifies the referenced tests, paths and claims.
+Use double quotes outside code spans for exact test names.	scripts/check-claims.mjs:299-349,420-429 verifies the referenced tests, paths and claims.
+The checker indexes line-leading test(...) calls with a quoted name followed by a comma in regular *.test.js files directly under packages/host/test, with both the directory and files resolved inside the repository.	scripts/check-claims.mjs:104-152 indexes test files and declarations; scripts/javascript-source.mjs:65-119 lexes JavaScript and decodes quoted names.
+It skips comments and template literals and decodes JavaScript string escapes.	scripts/check-claims.mjs:104-152 indexes test files and declarations; scripts/javascript-source.mjs:65-119 lexes JavaScript and decodes quoted names.
+A period or semicolon followed by whitespace or the end of the cell ends a run of test names outside quotes and code.	scripts/check-claims.mjs:299-349,420-429 verifies the referenced tests, paths and claims.
+Every path must exist and resolve inside the repository.	scripts/check-claims.mjs:299-349,420-429 verifies the referenced tests, paths and claims.
+Cite a claim as claim C123 outside code spans, using an ID from the Claims we make table in docs/CLAIMS.md.	scripts/check-claims.mjs:299-349,420-429 verifies the referenced tests, paths and claims.
+It verifies the references in a Check cell for every row in every section.	scripts/check-claims.mjs:299-349,420-429 verifies the referenced tests, paths and claims.
+sessions.wait with that id.	packages/host/src/ops.js:76-81,281-282 submits a turn and dispatches sessions.wait; packages/host/src/hub.js:659-700 waits for a session state or deadline.
+Then wait again.	packages/host/src/ops.js:76-81,281-282 submits a turn and dispatches sessions.wait; packages/host/src/hub.js:659-700 waits for a session state or deadline.
+A reply over 600 characters is cut to its first 600, followed by a note of how many were left out.	packages/host/src/hub.js:177 uses clip with 600 for last_message; packages/host/src/util.js:66-72 appends the number of clipped characters.
+pair prints the one-time phone link, the browser link and a QR for the phone link.	packages/host/src/cli.js:106-112 calls devices.pair and renders both links and QR; packages/host/src/devices.js:82-111 issues them.
+Wait for a scan instead of returning the last result at once.	packages/host/src/agents/index.js:35-58 distinguishes a fresh scan from a cached response and joins an in-flight scan.
+New branch name for the worktree.	packages/host/src/ops.js:58-65 accepts the worktree name; packages/host/src/hub.js:260-274 creates the requested worktree.
+Create the session on this configured peer.	packages/host/src/ops.js:65-69,275-278 handles peer creation and the forwarded request key; packages/host/src/delegated.js:65-103 passes the key to the selected peer.
+Idempotency key for delegated creation.	packages/host/src/ops.js:65-69,275-278 handles peer creation and the forwarded request key; packages/host/src/delegated.js:65-103 passes the key to the selected peer.
+Host-to-host idempotency key.	packages/host/src/ops.js:65-69,275-278 handles peer creation and the forwarded request key; packages/host/src/delegated.js:65-103 passes the key to the selected peer.
+Only sessions in this state.	packages/host/src/hub.js:108-115 filters by the requested state.
+Returns at once; follow with sessions.wait.	packages/host/src/ops.js:76-81,281-282 submits a turn and dispatches sessions.wait; packages/host/src/hub.js:659-700 waits for a session state or deadline.
+sessions.wait	packages/host/src/ops.js:76-81,281-282 submits a turn and dispatches sessions.wait; packages/host/src/hub.js:659-700 waits for a session state or deadline.
+Omit to review a Git checkout’s changes since its last commit, or against an empty tree before the first commit.	packages/host/src/changes.js:8-47 selects the working tree comparison and handles an unborn HEAD; packages/host/src/hub.js:496-506 selects turn comparison separately.
+git.push	packages/host/src/gitops.js:740-764 defaults to the checked-out branch and pushes the named ref.
+Local branch name.	packages/host/src/gitops.js:740-764 defaults to the checked-out branch and pushes the named ref.
+Defaults to the current branch.	packages/host/src/gitops.js:740-764 defaults to the checked-out branch and pushes the named ref.
+Open a pull request with the host’s GitHub CLI.	packages/host/src/gitops.js:799-845 uses the host GitHub CLI and looks up defaultBranchRef when base is omitted.
+Defaults to the GitHub repository’s default branch.	packages/host/src/gitops.js:799-845 uses the host GitHub CLI and looks up defaultBranchRef when base is omitted.
+Base branch name.	packages/host/src/gitops.js:858-881 uses the caller’s base or the local remote-tracking default.
+push.key	packages/host/src/ops.js:162,320 delegates public key retrieval to packages/host/src/push.js:235-250.
+push.subscribe	packages/host/src/ops.js:163-168,321 declares and dispatches push enrollment; packages/host/src/push.js:252-286 validates and uses the supplied ID.
+Optional browser enrollment ID, push_ followed by 32 lowercase hexadecimal digits.	packages/host/src/ops.js:163-168,321 declares and dispatches push enrollment; packages/host/src/push.js:252-286 validates and uses the supplied ID.
+It becomes the subscription ID.	packages/host/src/ops.js:163-168,321 declares and dispatches push enrollment; packages/host/src/push.js:252-286 validates and uses the supplied ID.
+push.list	packages/host/src/ops.js:169-171,322-323 declares the subscription list and deletion operations and their ID field.
+push.unsubscribe	packages/host/src/ops.js:169-171,322-323 declares the subscription list and deletion operations and their ID field.
+The push subscription id.	packages/host/src/ops.js:169-171,322-323 declares the subscription list and deletion operations and their ID field.
+push.test	packages/host/src/ops.js:172,324 declares the push test operation and dispatches to delivery code.
+The live PTY is unchanged.	packages/host/src/terminals.js:317-349 returns opening dimensions and stores defaults for a later terminal without resizing the PTY.
+devices.pair	packages/host/src/ops.js:89-96,189-192 requires git for Git writes and admin for issuing scoped invitations; packages/host/src/server.js:238-250 enforces operation scope.
+Request git explicitly for commit, push and pull request operations.	packages/host/src/ops.js:89-96,189-192 requires git for Git writes and admin for issuing scoped invitations; packages/host/src/server.js:238-250 enforces operation scope.
+The configured peer name.	packages/host/src/ops.js:65-69,275-278 handles peer creation and the forwarded request key; packages/host/src/delegated.js:65-103 passes the key to the selected peer.
+http	packages/host/src/docs.js:230-236 declares the OpenAPI HTTP Bearer authentication scheme.
+bearer	packages/host/src/docs.js:230-236 declares the OpenAPI HTTP Bearer authentication scheme.
+keep	packages/host/src/ops.js:111 limits keep/remove to the worktree disposition field.
+remove	packages/host/src/ops.js:111 limits keep/remove to the worktree disposition field.
+auth	packages/host/src/ops.js:165-166 requires the auth subscription key alongside p256dh.
+push subscription	packages/host/src/ops.js:171 uses push subscription as the identifier field label.
+diff … …	packages/host/src/agents/acp.js:39-48 formats a display diff header using the supplied paths.
+authenticate	packages/host/src/agents/acp.js:104-128 sends the configured advertised authentication method.
+cortex-host does not provide …	packages/host/src/agents/acp.js:151-164 returns method-not-found for an unsupported agent request.
+The person declined this action.	packages/host/src/agents/claude.js:105-117 returns the denial message for a denied decision.
+shell	packages/host/src/agents/codex.js:78-90 interprets shell decision metadata.
+Create or replace a whole file in the project folder.	packages/host/src/agents/local.js:217-236,265-276 requests permission as required, resolves the path and writes the replacement.
+This change is too large to preview.	packages/host/src/agents/local.js:28-70 applies preview limits and gives a separate notice when a text diff is unavailable.
+A text diff is unavailable for this file.	packages/host/src/agents/local.js:28-70 applies preview limits and gives a separate notice when a text diff is unavailable.
+That path is outside the project folder.	packages/host/src/agents/local.js:92-107 refuses paths whose resolved target is outside the session folder.
+The person declined this action…	packages/host/src/agents/local.js:217-243 returns denial text for denied tools and appends an optional note.
+ignore	packages/host/src/agents/local.js:276-318 configures child stdio, bounds output and waits on close.
+data	packages/host/src/agents/local.js:276-318 configures child stdio, bounds output and waits on close.
+close	packages/host/src/agents/local.js:276-318 configures child stdio, bounds output and waits on close.
+Declined.	packages/host/src/agents/mock.js:16-25 reports a denied mock edit.
+serviceWorker	packages/host/web/push-settings.js:3-12 checks for service worker and other Web Push capabilities.
+removing	packages/host/web/push-settings.js:39-56,165-188 uses the removing state for subscription cleanup.
+This enrollment has no matching browser subscription or no eligible host subscription.	packages/host/web/push-settings.js:23-26,190-215 compares endpoints and checks the host response for a matching eligible entry.
+push	packages/host/web/sw.js:36-80 handles push and notification-click events.
+notificationclick	packages/host/web/sw.js:36-80 handles push and notification-click events.
+color-mix(in srgb, var(--warning) 75%, var(--ink))	packages/host/web/terminal-view.js:11-20 defines display colors using the warning color.
+Paste the phone link from Devices or scan its QR code again.	apps/ios/Cortex/AppModel.swift:106-116 offers this recovery after the invite cannot be parsed.
+unauthorized	apps/ios/Cortex/AppModel.swift:215-225 handles the returned unauthorized code.
+https	apps/ios/Cortex/HostClient.swift:18-28 accepts HTTPS and HTTP in its URL parser.
+Authorization	apps/ios/Cortex/HostClient.swift:214-225 puts a nonempty token in the Authorization header.
+diff --git a/	apps/ios/Cortex/Models.swift:274-320 decodes changes and detects Git diff headers; packages/host/src/changes.js:8-47 supplies review data.
+What is different in a session's folder since its last commit.	apps/ios/Cortex/Models.swift:274-320 decodes changes and detects Git diff headers; packages/host/src/changes.js:8-47 supplies review data.
+patch	apps/ios/Cortex/Views/Parts.swift:148-184 renders the approval patch and agent-reported targets and locations.
+Agent-reported targets:	apps/ios/Cortex/Views/Parts.swift:148-184 renders the approval patch and agent-reported targets and locations.
+Agent-reported locations:	apps/ios/Cortex/Views/Parts.swift:148-184 renders the approval patch and agent-reported targets and locations.
+node packages/host/src/cli.js pair	packages/host/src/cli.js:106-112 prints links and QR; apps/ios/Cortex/Views/Screens.swift:23-30 offers the phone link path and apps/ios/Cortex/HostClient.swift:188-205 requires read.
+For an invitation with read scope, scan the QR with the Camera app or paste the phone link below.	packages/host/src/cli.js:106-112 prints links and QR; apps/ios/Cortex/Views/Screens.swift:23-30 offers the phone link path and apps/ios/Cortex/HostClient.swift:188-205 requires read.
+Waiting for your answer on …	apps/ios/Cortex/Views/Screens.swift:211-221 shows the status for a session reported as waiting, with peer label when present.
+Waiting for your answer	apps/ios/Cortex/Views/Screens.swift:211-221 shows the status for a session reported as waiting, with peer label when present.
+Shows what is different in the folder since its last commit	apps/ios/Cortex/Views/Screens.swift:244-251 labels Changes; packages/host/src/changes.js:8-47 compares the folder with its Git base.
+branch	apps/ios/Cortex/Views/Screens.swift:1068-1070 uses branch as the fallback label if the response lacks a branch.
+Host reports a push of … to ….	packages/host/src/gitops.js:762-789 reports the push after comparing the advertised ref, with the local receiver caveat in packages/host/src/ops.js:92-93; packages/host/web/app.js:488-492 and apps/ios/Cortex/Views/Screens.swift:1057-1070 display the response.
+Pair again.	apps/android/app/src/main/kotlin/onl/cortex/android/CortexModel.kt:48-62 offers pairing again on a failed read.
+[Preview shortened]	apps/android/app/src/main/kotlin/onl/cortex/android/EventTimeline.kt:24-30 clips display preview text at its limit.
+scopes	apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:21-25 decodes the returned scopes.
+Use its final address to pair.	apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:69-83 refuses redirects and offers the pairing instruction.
+Pair with Cortex	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:94-108,116-166 renders pairing and confirmation controls.
+Pair this device?	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:94-108,116-166 renders pairing and confirmation controls.
+Pair	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:94-108,116-166 renders pairing and confirmation controls.
+pairing	apps/android/app/src/main/kotlin/onl/cortex/android/PairingStore.kt:15-28 holds the preference name and origin field.
+origin	apps/android/app/src/main/kotlin/onl/cortex/android/PairingStore.kt:15-28 holds the preference name and origin field.
+The host refused that path because its existing portion could not be resolved.	packages/host/src/agents/local.js:92-107 refuses the path if realpathSync fails before checking confinement.
+allow	packages/host/web/app.js:233-241 maps a pending request’s one-time allowance to the Allow control.
+Allow	packages/host/web/app.js:233-241 labels the one-time allowance and sends the selected decision.
+Allow for this session	packages/host/web/app.js:233-241 shows the choice where available; packages/host/src/hub.js:625-645 distinguishes adapter choices and host session allowance.
+Not asked: …. …	packages/host/web/app.js:321-325 displays the audit event; packages/host/src/agents/acp.js:230-246 emits it for reported completions outside authorization.
+Open pull request	packages/host/web/app.js:419-435,494-499 labels the form submission; packages/host/src/gitops.js:799-851 verifies the branch and invokes the GitHub CLI.
+No changed files to select.	packages/host/web/app.js:436-451 presents this empty state when the returned status supplies no paths to select.
+Pull request	packages/host/web/app.js:494-499 labels the form; packages/host/src/gitops.js:799-851 performs the operation.
+ask	packages/host/web/app.js:637-641 selects the mode offered in the new session form; packages/host/src/ops.js:64 uses ask as its default.
+Ask	packages/host/web/app.js:637-641 shows the ask mode option.
+No change listed	packages/host/web/app.js:762-783 displays this for a path absent from that racer’s returned file list.
+The comparison lists no changed files.	packages/host/web/app.js:762-786 checks the union of returned racer file lists; packages/host/src/merge.js:376-390 compares bounded snapshots.
+Use one link before ….	packages/host/web/app.js:1247-1256 uses the invitation expiry; packages/host/src/devices.js:121-141 expires the code and deletes it on claim.
+Browser link	packages/host/web/app.js:1251-1256 shows the URL returned by packages/host/src/devices.js:106-113.
+Press Allow to step through it.	site/demo/demo.js:42-65 plays events up to the next recorded decision or the end after Allow.
+User-agent: * Allow: / Disallow: /demo/	site/robots.txt:1-3 lists crawler directives.
+New sessions default to ask.	packages/host/src/ops.js:64 defaults sessions.create to ask; packages/host/src/hub.js:232-237 also defaults when it creates a session directly.
+Cortex rechecks the paths on Allow.	packages/host/src/hub.js:616-649 runs the approval check; packages/host/src/agents/codex-app-server.js:236-266 supplies the guard for supported Codex patch requests.
+Pull requests	packages/host/src/ops.js:94-98,298 specifies the GitHub pull request operation and invokes the handler.
+The docs describe no step that compares racers or picks files across them.	docs/SUPERIORITY.md:49 cites the dated T3 workflow material; scripts/check-claims.mjs:277-295 checks citation form.
+Do not point a session at a folder the person did not mention.	packages/host/src/docs.js:90-94 gives agent instructions; packages/host/src/ops.js:60 exposes the cwd field.
+Pull request title.	packages/host/src/ops.js:94-95 requires the title; packages/host/src/gitops.js:844 passes it to the GitHub CLI.
+Pull request description.	packages/host/src/ops.js:94-98 accepts the body; packages/host/src/gitops.js:844 passes it to the GitHub CLI.
+- Do not point a session at a folder the person did not mention.	packages/host/src/docs.js:90-94 gives agent instructions; packages/host/src/ops.js:60 exposes the cwd field.
+cortex-host run <agent> <prompt> start a session here and follow it [--cwd DIR] [--mode ask|edits|full] [--model M]	packages/host/src/cli.js:134-152 creates and follows the session using these options.
+For an unconfigured registry entry, require a version-like result from the command probe.	packages/host/src/agents/acp.js:357-362 checks the advertised version for registry entries when no command override is present.
+No text changes.	packages/host/src/agents/local.js:49-54 returns this text when the previous and replacement strings compare equal.
+Asks before its pretend edit.	packages/host/src/agents/mock.js:13-25 requests a simulated edit decision; packages/host/src/agents/mock.js:33-35 uses this adapter description.
+The host has not confirmed setup.	packages/host/web/push-settings.js:23-26,203-210 displays this status for an enabling subscription with no eligible match in the host listing.
+Review to allow	packages/host/web/sw.js:23-31 defines the alert label; packages/host/web/sw.js:77-80 opens the recorded target session on notification click.
+No supported decision is available on Android.	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:208-222 shows this message when the filtered set of supported decisions is empty.
+An MCP server over stdio whose tools are the host's operations.	packages/host/src/mcp.js:8-24 builds request-and-reply tools from OPS and serves them on stdio by default.
+a notification	packages/host/src/mcp.js:24-27 ignores an MCP message without a request ID.
+waiting	packages/host/web/app.js:133 maps the session state to its visual status; packages/host/src/hub.js:599-613 records pending decisions.
+Waiting	packages/host/web/app.js:935 labels the plan step state; packages/host/src/plans.js:1-35 defines its step states.
+Remote default	packages/host/web/app.js:506-517 leaves the base unset for this placeholder; packages/host/src/gitops.js:858-866 reads the local remote-tracking HEAD.
+PairingInvite.parseOrigin is the gate.	apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:24-49 parses the invite origin and checks whether the requested scheme is allowed.
+The README and user docs describe no feature that turns a session into memory or instruction proposals.	docs/SUPERIORITY.md:15 records the scope of that T3 documentation comparison; scripts/check-claims.mjs:277-295 verifies the source reference form.
+That is silence, not evidence of a gap.	docs/SUPERIORITY.md:11-15 leaves the T3 comparison unscored; scripts/check-claims.mjs:157-159,409-418 counts it separately.
+The folder must exist there.	packages/host/src/delegated.js:65-103 forwards the folder; packages/host/src/hub.js:242-258 verifies the session folder on the receiving host.
+Configured remote name.	packages/host/src/gitops.js:740-752 resolves the supplied remote or the branch default before preparing the push.
+No matches.	packages/host/src/agents/local.js:252-267 returns this for an empty result of the built-in filesystem search.
+Older events	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:228-240 labels the bounded history navigation and display.
+No older events on this page.	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:228-240 shows this for the empty older-events page.
+Waiting for events…	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:236-242 shows this for an empty recent-events view.

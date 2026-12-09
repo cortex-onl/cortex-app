@@ -577,12 +577,13 @@ test('the claims check indexes a test name that contains U+2028 or U+2029', (t) 
 });
 
 const sweepCheck = (cwd) => spawnSync(process.execPath, ['scripts/promise-sweep.mjs', '--check'], { cwd, encoding: 'utf8' });
+const generateSweep = (cwd) => spawnSync(process.execPath, ['scripts/promise-sweep.mjs'], { cwd, encoding: 'utf8' });
 
 test('the promise sweep list is current and every unqualified data sentence has a claim tag or a bound note', () => {
   // Site round 22 checkpoint: each round found one more unconditional privacy sentence the last sweep had not listed.
   const result = sweepCheck(repo);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /all unqualified ones tagged or bounded/);
+  assert.match(result.stdout, /all unqualified on-topic sentences tagged or bounded/);
 });
 
 test('the promise sweep refuses a new unqualified data sentence that has no tag or bound note', (t) => {
@@ -591,15 +592,39 @@ test('the promise sweep refuses a new unqualified data sentence that has no tag 
   const temp = join(parent, 'repo');
   cpSync(repo, temp, { recursive: true, filter: (path) => !['.git', 'node_modules'].includes(basename(path)) });
   const file = join(temp, 'site/index.md');
-  writeFileSync(file, `${readFileSync(file, 'utf8')}\nThe fixture token never leaves this machine.\n`);
+  appendFileSync(file, '\nThe fixture paints a blue button.\n');
+  const offTopic = sweepCheck(temp);
+  assert.equal(offTopic.status, 1, offTopic.stdout);
+  assert.match(offTopic.stderr, /PROMISE-SWEEP\.md is stale/);
+  assert.doesNotMatch(offTopic.stderr, /no claim tag or bound note/);
+  assert.equal(generateSweep(temp).status, 0);
+  assert.equal(sweepCheck(temp).status, 0);
+
+  appendFileSync(file, '\nThe fixture token never leaves this machine.\n');
   const result = sweepCheck(temp);
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /PROMISE-SWEEP\.md is stale/);
   assert.match(result.stderr, /no claim tag or bound note: site\/index\.md:\d+: The fixture token never leaves this machine\./);
+  const generated = generateSweep(temp);
+  assert.equal(generated.status, 0, generated.stderr);
+  const current = sweepCheck(temp);
+  assert.equal(current.status, 1, current.stdout);
+  assert.doesNotMatch(current.stderr, /is stale/);
+  assert.match(current.stderr, /no claim tag or bound note: site\/index\.md:\d+: The fixture token never leaves this machine\./);
 });
 
+function assertSweepRows(list, findings) {
+  const rows = list.split('\n');
+  for (const [sentence, ...files] of findings) {
+    const row = rows.find((line) => line.endsWith(` | ${sentence} |`));
+    assert.ok(row, sentence);
+    const locations = row.split(' | ')[0].slice(2).split(' ');
+    for (const file of files) assert.ok(locations.some((location) => location.startsWith(file + ':')), `${file}: ${sentence}`);
+  }
+}
+
 test('the promise sweep lists the round 23 findings in their published copies', () => {
-  const list = readFileSync(join(repo, 'docs/PROMISE-SWEEP.md'), 'utf8').split('\n');
+  const list = readFileSync(join(repo, 'docs/PROMISE-SWEEP.md'), 'utf8');
   const findings = [
     ['Cortex requests that the agent stop.', 'site/demo/app.js', 'packages/host/web/app.js', 'apps/ios/Cortex/Views/Screens.swift'],
     ['In a Git checkout, see the session folder’s changes since the last commit, or against an empty tree before the first commit, as a bounded patch.', 'site/index.html', 'site/index.md', 'README.md'],
@@ -633,12 +658,25 @@ test('the promise sweep lists the round 23 findings in their published copies', 
     ["The installed app and its worker share one record in the origin's IndexedDB.", 'packages/host/web/push-state.js'],
     ['The token lives in the keychain.', 'apps/ios/Cortex/HostClient.swift'],
   ];
-  for (const [sentence, ...files] of findings) {
-    const row = list.find((line) => line.endsWith(` | ${sentence} |`));
-    assert.ok(row, sentence);
-    const locations = row.split(' | ')[0].slice(2).split(' ');
-    for (const file of files) assert.ok(locations.some((location) => location.startsWith(file + ':')), `${file}: ${sentence}`);
-  }
+  assertSweepRows(list, findings);
+});
+
+test('the promise sweep lists the round 24 findings and their published replacements as on-topic', () => {
+  const list = readFileSync(join(repo, 'docs/PROMISE-SWEEP.md'), 'utf8');
+  const [onTopic] = list.split('\n## Off-topic\n');
+  assertSweepRows(onTopic, [
+    ['Edits go ahead.', 'README.md'],
+    ['Push and branch review cover the whole repository', 'site/demo/app.js', 'packages/host/web/app.js'],
+    ['The warning relies on the agent’s reports.', 'README.md', 'packages/host/src/docs.js', 'docs/generated/cortex-host.llms.txt'],
+    ['The host does not contact push services until a device is subscribed.', 'README.md'],
+    ['A larger diff is replaced by a size notice.', 'README.md', 'packages/host/src/docs.js', 'docs/generated/cortex-host.llms.txt', 'docs/CLAIMS.md'],
+    ['While it plays, session status and counts are worked out from the events shown so far.',
+      'site/demo/index.html', 'site/llms.txt', 'README.md', 'packages/host/src/docs.js'],
+    ['To pair an iPhone, issue an invitation with read scope from Devices or with the CLI.',
+      'site/index.html', 'site/index.md', 'site/llms.txt', 'packages/host/src/docs.js', 'docs/generated/cortex-host.llms.txt'],
+  ]);
+  assertSweepRows(list, [['… mode', 'packages/host/web/app.js', 'site/demo/app.js', 'apps/ios/Cortex/Models.swift']]);
+  assert.doesNotMatch(list, /\bwaits? for you\b|Pair a phone from Devices, or with the CLI\./i);
 });
 
 test('the promise sweep follows nearby data references and reads comments without mistaking a URL for one', (t) => {
@@ -653,16 +691,49 @@ test('the promise sweep follows nearby data references and reads comments withou
     ['site/fixture.html', '<!-- The HTML fixture reads a credential. --><p>They do so elsewhere.</p>'],
     ['site/fixture.md', 'The fixture sends the data. <!-- claim:C25 -->\nThat one goes there.\n\nIt goes elsewhere.'],
   ]) writeFileSync(join(temp, file), source);
-  const result = spawnSync(process.execPath, ['scripts/promise-sweep.mjs'], { cwd: temp, encoding: 'utf8' });
+  const result = generateSweep(temp);
   assert.equal(result.status, 0, result.stderr);
   const list = readFileSync(join(temp, 'docs/PROMISE-SWEEP.md'), 'utf8');
+  const [onTopic, offTopic] = list.split('\n## Off-topic\n');
   for (const sentence of ['The browser records the fixture.', 'It goes there.', 'The Swift fixture ignores the result.',
     'That one stays.', 'The Kotlin fixture closes the stream.', 'That one goes away.',
     'The HTML fixture reads a credential.', 'That one goes there.']) {
-    assert.ok(list.includes(` | ${sentence} |`), sentence);
+    assert.ok(onTopic.includes(` | ${sentence} |`), sentence);
   }
-  assert.match(list, /site\/fixture\.js:3 .* It goes there\./);
-  for (const nonSentence of ['fixture.invalid/never', 'They do so separately.', 'They do so elsewhere.', 'It goes elsewhere.']) {
-    assert.ok(!list.includes(nonSentence), nonSentence);
+  assert.match(onTopic, /site\/fixture\.js:3 .* It goes there\./);
+  for (const sentence of ['They do so separately.', 'They do so elsewhere.', 'It goes elsewhere.']) {
+    assert.ok(offTopic.includes(` | ${sentence} |`), sentence);
+    assert.ok(!onTopic.includes(` | ${sentence} |`), sentence);
   }
+  assert.doesNotMatch(list, /fixture\.invalid\/never/);
+});
+
+test('the promise sweep reads label fragments in JS, Swift and Kotlin interpolation branches', (t) => {
+  const parent = mkdtempSync(join(tmpdir(), 'cortex-sweep-'));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const temp = join(parent, 'repo');
+  cpSync(repo, temp, { recursive: true, filter: (path) => !['.git', 'node_modules'].includes(basename(path)) });
+  const files = [
+    'site/fixture.js', 'apps/ios/Cortex/SweepFixture.swift', 'apps/android/app/src/main/SweepFixture.kt',
+  ];
+  const labels = ['nothing waits for you', 'commands wait for you', 'edits and commands wait for you', 'Go'];
+  const [full, edits, ask, short] = labels.map((label) => JSON.stringify(label));
+  const branches = `mode == "full" ? ${full} : mode == "edits" ? ${edits} : ok ? ${ask} : ${short}`;
+  const kotlinBranches = `if (mode == "full") ${full} else if (mode == "edits") ${edits} else if (ok) ${ask} else ${short}`;
+  const fixtures = [
+    'const label = `Label: ${\n  ' + branches + '\n}`;',
+    'let label = """\nLabel: \\(\n  ' + branches + '\n)\n"""',
+    'val label = """Label: ${\n  ' + kotlinBranches + '\n}"""',
+  ];
+  files.forEach((file, index) => writeFileSync(join(temp, file), fixtures[index]));
+  const oldPairing = 'Pair a phone from Devices, or with the CLI.';
+  writeFileSync(join(temp, 'site/fixture.md'), oldPairing);
+  const generated = generateSweep(temp);
+  assert.equal(generated.status, 0, generated.stderr);
+  const list = readFileSync(join(temp, 'docs/PROMISE-SWEEP.md'), 'utf8');
+  const [onTopic, offTopic] = list.split('\n## Off-topic\n');
+  assertSweepRows(onTopic, labels.slice(0, 3).map((label) => [label, ...files]));
+  assertSweepRows(onTopic, [[oldPairing, 'site/fixture.md']]);
+  assertSweepRows(offTopic, [['Go', ...files], ['Label: …', ...files]]);
+  assert.match(onTopic, /site\/fixture\.js:2 .* commands wait for you \|/);
 });

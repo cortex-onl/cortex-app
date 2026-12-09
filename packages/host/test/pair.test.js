@@ -953,6 +953,20 @@ test('public pairing guidance describes HTTPS and the authority of a scoped devi
   assert.match(cliSource, /device token with control can start agents.*Approve can allow requested agent actions/);
 });
 
+test('published iPhone pairing instructions require read scope', () => {
+  const instructions = 'To pair an iPhone, issue an invitation with read scope from Devices or with the CLI.';
+  const source = (path) => readFileSync(new URL('../../../' + path, import.meta.url), 'utf8');
+  for (const file of ['site/index.html', 'site/index.md', 'site/llms.txt',
+    'packages/host/src/docs.js', 'docs/generated/cortex-host.llms.txt']) {
+    assert.ok(source(file).includes(instructions), file);
+    assert.doesNotMatch(source(file), /Pair a phone from Devices, or with the CLI\./, file);
+  }
+  assert.match(source('README.md'), /An iPhone invitation must include `read`\./);
+  assert.match(source('docs/REACH.md'), /For an invitation with read scope, scan the QR with the iPhone Camera app/);
+  assert.match(source('apps/ios/Cortex/Views/Screens.swift'), /For an invitation with read scope, scan the QR with the Camera app/);
+  assert.match(source('apps/ios/Cortex/HostClient.swift'), /guard scopes\.contains\("read"\) else/);
+});
+
 test('Codex approval copy identifies the app server, fallback and full mode', async (t) => {
   const host = await setup(t);
   const guide = await host.ok('GET', '/llms.txt');

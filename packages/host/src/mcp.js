@@ -30,7 +30,7 @@ export function serveMcp(input = process.stdin, output = process.stdout) {
         return reply({
           protocolVersion: msg.params?.protocolVersion || '2025-06-18', capabilities: { tools: {} },
           serverInfo: { name: 'cortex-host', version: VERSION },
-          instructions: 'Run coding agents on this machine. Typical loop: cortex_agents_list, cortex_sessions_create, cortex_sessions_wait, then cortex_permissions_decide only when the person told you how to answer. Start sessions in mode "ask" unless the person asked otherwise.',
+          instructions: 'Run supported coding agents through the host. Typical loop: cortex_agents_list, cortex_sessions_create, cortex_sessions_wait, then cortex_permissions_decide only when the person told you how to answer. Start sessions in mode "ask" unless the person asked otherwise.',
         });
       case 'ping': return reply({});
       case 'tools/list': return reply({ tools: TOOLS.map((t) => t.tool) });

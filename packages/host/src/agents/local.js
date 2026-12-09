@@ -76,7 +76,7 @@ class LocalRun {
     const saved = io.store.readJson(session.id, 'local-history.json', null);
     this.messages = saved || [{
       role: 'system',
-      content: `You are a coding agent working in the folder ${session.cwd} on the user's own machine. Use the tools to read files, change files and run commands. Paths are relative to that folder. Read before you edit. Keep answers short. When the task is done, say what you did and what you verified.`,
+      content: `You are a coding agent working in the folder ${session.cwd}. Use the tools to read files, change files and run commands. Paths are relative to that folder. Read before you edit. Keep answers short. When the task is done, say what you did and what you verified.`,
     }];
     this.children = new Set();
     // The model server address saved before the first completion request. If the
@@ -101,7 +101,7 @@ class LocalRun {
       probe = up;
     }
     let real;
-    try { real = realpathSync(probe); } catch { throw new Error('That path is a link that leads nowhere, so it is outside the project folder.'); }
+    try { real = realpathSync(probe); } catch { throw new Error('The host refused that path because its existing portion could not be resolved.'); }
     const rel = relative(root, join(real, ...rest));
     if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error('That path is outside the project folder.');
     return abs;

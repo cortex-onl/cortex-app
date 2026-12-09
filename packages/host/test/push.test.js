@@ -783,7 +783,7 @@ test('settings clean up the known host ID when an interrupted enrollment loses i
   await f.current().unsubscribe();
   const reloaded = await settingsView(f);
   assert.equal(reloaded.toggle.checked, false);
-  assert.match(reloaded.status.textContent, /subscription is gone/);
+  assert.match(reloaded.status.textContent, /This enrollment has no matching browser subscription or no eligible host subscription\./);
   assert.equal(f.subscriptions.size, 0);
   assert.equal(f.calls.filter(({ method }) => method === 'POST').length, 1);
 });
@@ -845,7 +845,7 @@ test('settings detect an expired host subscription and require an explicit re-en
   f.subscriptions.clear(); // Host removal or a push-service 410.
   const reloaded = await settingsView(f);
   assert.equal(reloaded.toggle.checked, false);
-  assert.match(reloaded.status.textContent, /no longer|gone/);
+  assert.match(reloaded.status.textContent, /This enrollment has no matching browser subscription or no eligible host subscription\./);
   assert.equal(f.current(), undefined);
   assert.deepEqual([...f.subscriptions], []);
   await reloaded.toggle.attrs.onchange();

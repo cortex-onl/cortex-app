@@ -166,14 +166,7 @@ struct Session: Codable, Identifiable, Hashable {
         default: return lastTurn == "failed" ? "Stopped with an error" : "Ready"
         }
     }
-    var modeWord: String {
-        if agent == "codex" || agent == "codex-local" { return "\(mode) mode" }
-        switch mode {
-        case "full": return "nothing waits for you"
-        case "edits": return "commands wait for you"
-        default: return "edits and commands wait for you"
-        }
-    }
+    var modeWord: String { "\(mode) mode" }
     var summaryLine: String {
         var parts = [agentLabel]
         if let model, !model.isEmpty { parts.append(model) }

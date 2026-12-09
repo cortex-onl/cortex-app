@@ -897,7 +897,7 @@ test('the browser Git panel sends selected paths and shows push, draft and revie
   assert.ok(find(commit, (node) => node.text.startsWith('Committed ')));
   assert.equal(git(repo, 'diff', '--name-only'), 'unstaged.txt');
   await button('Push').handlers.click();
-  assert.ok(find(panel, (node) => node.text.startsWith('Pushed feature to origin')));
+  assert.ok(find(panel, (node) => node.text.startsWith('Host reports a push of feature to origin at ')));
   assert.ok(find(pull, (node) => node.tag === 'input' && node.attrs.get('type') === 'checkbox').checked);
   find(pull, (node) => node.attrs.get('type') === 'text').value = 'Browser draft';
   find(pull, (node) => node.tag === 'textarea').value = 'Browser description';

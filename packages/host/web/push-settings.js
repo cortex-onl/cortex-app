@@ -209,7 +209,7 @@ export function pushSettings({ h, api, token, worker, isCurrent = () => true }) 
         problem = 'The host has not confirmed setup. Retry or turn off notifications.';
       } else if (!browserMatches || !onHost) {
         await turnOff();
-        problem = 'The browser or host subscription is gone. Turn notifications on to subscribe again.';
+        problem = 'This enrollment has no matching browser subscription or no eligible host subscription. Turn notifications on to subscribe again.';
       } else {
         if (saved.phase === 'enabling') await save({ id: saved.id, endpoint: subscription.endpoint, token });
         else if (!saved.endpoint && subscription.endpoint) await save({ ...saved, endpoint: subscription.endpoint });

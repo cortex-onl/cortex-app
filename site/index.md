@@ -53,7 +53,7 @@ For this example, set `TOKEN` to the owner token (with `CORTEX_HOST_TOKEN` unset
 ## Where it runs
 
 - The host listens on 127.0.0.1 unless you set `--listen`. <!-- claim:C24 --> `docs/REACH.md` is the guide for a Tailscale or WireGuard address you already run. <!-- claim:C24 --> The host speaks plain HTTP. <!-- claim:C24 --> Do not bind a public address or forward a router port. <!-- claim:C24 -->
-- Pair a phone from Devices, or with the CLI. <!-- claim:C181 --> Each invitation expires and works once. <!-- claim:C181 --> When pairing scopes are omitted, the host uses read and approve if the issuer holds both. <!-- claim:C181 --> The admin-only Devices screen preselects admin. <!-- claim:C181 -->
+- To pair an iPhone, issue an invitation with read scope from Devices or with the CLI. <!-- claim:C181 --> Each invitation expires and works once. <!-- claim:C181 --> When pairing scopes are omitted, the host uses read and approve if the issuer holds both. <!-- claim:C181 --> The admin-only Devices screen preselects admin. <!-- claim:C181 -->
 
 ## What it does with your data
 

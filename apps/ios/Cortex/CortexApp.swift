@@ -23,7 +23,7 @@ struct CortexApp: App {
                     }
                 }
                 .onChange(of: scenePhase) { _, phase in
-                    // iOS suspends the stream in the background. Coming back, reconnect and catch up.
+                    // Reconnect when the app becomes active.
                     if phase == .active { model.connect() }
                 }
         }

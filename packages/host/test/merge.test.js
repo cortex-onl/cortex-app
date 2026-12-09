@@ -837,6 +837,7 @@ test('the browser selects racer files, reviews the built patch and shows the app
   await (await button('Compare')).handlers.click();
   const a = await find((node) => node.attrs['aria-label']?.startsWith('Select a.txt from'));
   const b = await find((node) => node.attrs['aria-label']?.startsWith('Select b.txt from'));
+  await find((node) => node.tag === '#text' && node.value === 'No change listed');
   a.checked = true; a.handlers.change();
   b.checked = true; b.handlers.change();
   const form = await find((node) => node.tag === 'form' && node.className === 'race-compare');

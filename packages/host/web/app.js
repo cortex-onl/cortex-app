@@ -132,8 +132,7 @@ const ago = (iso) => { const s = Math.max(0, (Date.now() - new Date(iso)) / 1000
 const folder = (p) => (p || '').split('/').filter(Boolean).pop() || '/';
 const dotClass = (s) => (s.state === 'running' ? 'running' : s.state === 'waiting' ? 'waiting' : s.last_turn === 'failed' ? 'failed' : s.last_turn === 'completed' ? 'ok' : '');
 const stateWord = (s) => (s.state === 'running' ? 'Working' : s.state === 'waiting' ? `Needs you${s.peer ? ` on ${s.peer}` : ''}` : s.state === 'closed' ? 'Closed' : s.last_turn === 'failed' ? 'Stopped with an error' : 'Ready');
-const modeWord = (s) => s.agent === 'codex' || s.agent === 'codex-local' ? `${s.mode} mode`
-  : s.mode === 'full' ? 'nothing waits for you' : s.mode === 'edits' ? 'commands wait for you' : 'edits and commands wait for you';
+const modeWord = (s) => `${s.mode} mode`;
 const usageWord = (u) => { const n = (u?.input_tokens || 0) + (u?.output_tokens || 0); return n ? ` · ${n >= 1000 ? `${(n / 1000).toFixed(1)}k` : n} tokens${u.cost_usd ? ` · $${u.cost_usd.toFixed(2)}` : ''}` : ''; };
 /** Markdown, lightly: fenced code, inline code, bold, links. Everything else is shown as written. */
 function md(text) {
@@ -488,7 +487,7 @@ function gitPanel(path, initial, refreshChanges, showBranchReview) {
   } }, h('h2', null, 'Commit'), selection, h('label', null, 'Commit message', message), commit, commitResult);
   push.addEventListener('click', () => act(pushResult, '/push', {}, ({ branch, remote, sha, message: warning, fix }) => {
     loadStatus();
-    return [h('p', null, `Pushed ${branch} to ${remote} at ${sha.slice(0, 12)}.`),
+    return [h('p', null, `Host reports a push of ${branch} to ${remote} at ${sha.slice(0, 12)}.`),
       ...(warning ? [h('p', { class: 'note warn' }, [warning, fix].filter(Boolean).join(' '))] : [])];
   }));
   const pullForm = h('form', { class: 'form', onsubmit: (event) => {
@@ -775,7 +774,7 @@ function raceComparison(race, comparison, onMerge) {
   const rows = paths.map((path) => h('section', { class: 'race-file' }, h('h3', null, h('code', null, path)),
     h('div', { class: 'race' }, columns.map((racer) => {
       const file = racer.paths.get(path);
-      if (!file) return h('div', { class: 'card' }, h('b', null, racer.label), h('p', null, 'No change'));
+      if (!file) return h('div', { class: 'card' }, h('b', null, racer.label), h('p', null, 'No change listed'));
       const input = h('input', { type: 'checkbox', disabled: racer.truncated,
         'aria-label': `Select ${path} from ${racer.label}`,
         onchange: () => { submit.disabled = !inputs.some(({ input }) => input.checked); } });
@@ -784,7 +783,7 @@ function raceComparison(race, comparison, onMerge) {
         h('p', { class: 'note' }, file.added == null ? file.change : `${file.change} · +${file.added} −${file.removed}`),
         file.patch && diffView(file.patch, true));
     }))));
-  if (!paths.length) return h('p', { class: 'note' }, 'No racer changed any files.');
+  if (!paths.length) return h('p', { class: 'note' }, 'The comparison lists no changed files.');
   return h('form', { class: 'race-compare', onsubmit: async (event) => {
     event.preventDefault();
     const files = new Map();

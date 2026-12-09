@@ -5,6 +5,30 @@ import { runInNewContext } from 'node:vm';
 
 const source = (path) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
 
+test('the browser, replay and iPhone session subtitles show only the mode name for every agent', () => {
+  const ios = source('apps/ios/Cortex/Models.swift');
+  const swift = ios.match(/var modeWord: String \{([^}]+)\}/s);
+  assert.ok(swift);
+  const swiftTemplate = swift[1].trim();
+  assert.equal(swiftTemplate, String.raw`"\(mode) mode"`);
+  assert.match(source('apps/ios/Cortex/Views/Screens.swift'), /session\.modeWord/);
+
+  for (const file of ['packages/host/web/app.js', 'site/demo/app.js']) {
+    const app = source(file);
+    const formatter = app.match(/^const modeWord = .+?;/ms);
+    assert.ok(formatter, file);
+    assert.match(app, /\bmodeWord\(s\)/, file);
+    const modeWord = runInNewContext(formatter[0] + '\nmodeWord');
+    for (const agent of ['claude', 'codex', 'codex-local', 'ollama', 'acp']) {
+      for (const mode of ['ask', 'edits', 'full']) {
+        const label = modeWord({ agent, mode });
+        assert.equal(label, swiftTemplate.slice(1, -1).replace(String.raw`\(mode)`, mode), file);
+        assert.doesNotMatch(label, /\bwaits? for you\b/i, file);
+      }
+    }
+  }
+});
+
 test('the replay keeps its marker when a link contains a token fragment', () => {
   const startup = source('packages/host/web/app.js').split('async function api(')[0];
   for (const demo of [true, false]) {
