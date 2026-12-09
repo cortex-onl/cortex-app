@@ -51,7 +51,7 @@ struct PairView: View {
                     if let text = UIPasteboard.general.string { link = text }
                 }
                 .buttonStyle(HouseButton())
-                Text("A pairing code can be used once. Cortex keeps the token it receives in this phone’s Keychain.")
+                Text("A pairing code can be used once. A successful pairing saves the device token in this phone’s Keychain.")
                     .font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
             }
             .padding(Theme.Space.md)
@@ -256,7 +256,7 @@ struct SessionView: View {
                 Button("Close") { confirmClose = true }.frame(minHeight: Theme.HitTarget.touch)
             }
         }
-        .confirmationDialog("Close this session? The agent process stops. The log stays on the host.", isPresented: $confirmClose, titleVisibility: .visible) {
+        .confirmationDialog("Close this session? Cortex requests that the agent stop.", isPresented: $confirmClose, titleVisibility: .visible) {
             if let session, session.worktree != nil, session.worktreeRemoved != true {
                 Button("Close and keep worktree") { close() }
                 Button("Close and remove worktree", role: .destructive) { close(remove: true) }
@@ -269,7 +269,7 @@ struct SessionView: View {
             Button("Discard and remove worktree", role: .destructive) { close(remove: true, force: true) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This also removes ignored files and populated submodule folders.")
+            Text("This can also remove ignored files and populated submodule folders.")
         }
         .confirmationDialog("Restore files to before this turn?", isPresented: $confirmRestore, titleVisibility: .visible, presenting: restoreConfirmation.pending) { _ in
             Button("Restore files", role: .destructive) {
@@ -477,9 +477,9 @@ struct NewSessionView: View {
     @FocusState private var taskFocused: Bool
 
     private let modes: [(id: String, label: String, help: String)] = [
-        ("ask", "Ask", "The local tool loop asks about edits and commands. The Codex app server starts read-only. Cortex shows complete in-folder patches for one-time approval and rechecks their paths on Allow. Cortex shows supported command approvals. Trusted Codex commands can run without asking. Ask and edits ask Codex to turn web search off and to start no MCP servers. Cortex tries to stop the turn when it sees a web search or MCP tool item. It also tries to stop the turn when a file change reported by Codex in either transport names a hard link or symbolic link in any path component inside the session folder."),
-        ("edits", "Edits", "The host allows local edit requests. The Codex app server can write in the sandboxed workspace. Cortex declines explicit patch requests and shows supported command approvals. Trusted commands can run without asking. The app server records a completed edit only when the session folder still has the device and inode saved when the session was created, every parent is a real directory, an added or updated path (for a move, its new path) is a regular file with one link, and a deleted path (for a move, its old path) is gone or still a regular file with one link. The exec JSON fallback records reported edits after the folder and link checks. Ask and edits ask Codex to turn web search off and to start no MCP servers. Cortex tries to stop the turn when it sees a web search or MCP tool item. It also tries to stop the turn when a file change reported by Codex in either transport names a hard link or symbolic link in any path component inside the session folder."),
-        ("full", "Full", "The host skips approval prompts. Codex runs unrestricted and keeps its web search and MCP server defaults."),
+        ("ask", "Ask", "The local tool loop asks about edits and commands. Cortex requests read-only access from the Codex app server. Cortex offers one-time approval for supported patches with a complete preview and verified in-folder targets, and rechecks the paths on Allow. Cortex shows supported command approvals. Trusted Codex commands can run without asking. Ask and edits ask Codex to turn web search off and to start no MCP servers. Cortex tries to stop the turn when it sees a web search or MCP tool item. It also tries to stop the turn when a file change reported by Codex in either transport names a hard link or symbolic link in any path component inside the session folder."),
+        ("edits", "Edits", "The host allows local edit requests. Cortex requests workspace-write access from the Codex app server. Cortex declines explicit patch requests and shows supported command approvals. Trusted commands can run without asking. The app server records a completed edit only when the session folder still has the device and inode saved when the session was created, every parent is a real directory, an added or updated path (for a move, its new path) is a regular file with one link, and a deleted path (for a move, its old path) is gone or still a regular file with one link. The exec JSON fallback records reported edits after the folder and link checks. Ask and edits ask Codex to turn web search off and to start no MCP servers. Cortex tries to stop the turn when it sees a web search or MCP tool item. It also tries to stop the turn when a file change reported by Codex in either transport names a hard link or symbolic link in any path component inside the session folder."),
+        ("full", "Full", "The host skips approval prompts. Cortex keeps the Codex web search and MCP server defaults."),
     ]
     private var listed: [Agent] { model.agents.filter { $0.runs != "test" || $0.available } }
     private var picked: Agent? { chosen.first.flatMap { id in model.agents.first { $0.id == id } } }
@@ -557,7 +557,7 @@ struct NewSessionView: View {
                 }
                 .pickerStyle(.segmented)
                 Text(modes.first { $0.id == mode }?.help ?? "").font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
-                Text("The Codex exec JSON fallback uses the sandbox for the selected mode without Cortex approval prompts.")
+                Text("Cortex requests the selected sandbox for the Codex exec JSON fallback, which runs without Cortex approval prompts.")
                     .font(.footnote).foregroundStyle(Theme.Palette.inkMuted)
             }
             .padding(Theme.Space.md)

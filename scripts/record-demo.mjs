@@ -1,8 +1,8 @@
 // Saves one real session from a running host as the recording the site replays.
 //   CORTEX_HOST_URL=http://127.0.0.1:7717 CORTEX_HOST_TOKEN=... node scripts/record-demo.mjs <edit-session-id> <race-id>
-// Every value is what the host answered, with three exceptions: the token is not saved, the
-// machine's own name is replaced with "your-machine", and a title an older host cut mid-word is
-// cut the way the host cuts the same prompt today. Allow plays the recorded decision.
+// The capture omits the token and agent approval help, replaces the machine name with "your-machine",
+// and cuts a title an older host cut mid-word the way the host cuts the same prompt today.
+// Allow plays the recorded decision.
 // Deny is simulated and stops the playback. The Changes view before the edit is reconstructed.
 // The saved patch belongs to the edit session only. The replay sets its own pauses between events and
 // works out session status and counts from the events shown so far.
@@ -34,7 +34,7 @@ const recording = {
   recorded_at: new Date().toISOString().slice(0, 10),
   edit: editId,
   info: { ...(await get('/v1')), machine: 'your-machine' },
-  agents: (await get('/v1/agents')).agents,
+  agents: (await get('/v1/agents')).agents.map(({ approvals, ...agent }) => agent),
   sessions, events, race: { ...race, sessions: race.sessions.map(retitle) },
   changes: await get(`/v1/sessions/${editId}/changes`),
 };

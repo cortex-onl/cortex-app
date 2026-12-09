@@ -1326,7 +1326,7 @@ test('approvals inside a racer are pushed and a race merge request is not', asyn
   });
   const sentences = [
     'Racer approvals go through the ordinary best-effort Web Push queue to eligible subscriptions, which can be absent, full, or fail.',
-    'Race-merge requests are not sent by Web Push and are approved in the browser or the iPhone app.',
+    'Race-merge requests are not sent by Web Push.',
     'The iPhone Race view shows their approval card.',
   ];
   const retired = 'Approvals inside a racer are pushed; the request to merge a race\u2019s winner is not, and waits in the browser.';

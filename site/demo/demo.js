@@ -19,7 +19,7 @@
 
   const wire = (ev) => `id: ${ev.seq}\nevent: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`;
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-  const refuse = () => json({ error: { code: 'recording', message: 'This is a recording, so nothing can be started or sent here.', fix: 'Run Cortex on your own machine to do that.' } }, 409);
+  const refuse = () => json({ error: { code: 'recording', message: 'This recording cannot start an agent or send it input.', fix: 'Run Cortex on your own machine to do that.' } }, 409);
   const pending = () => (refusal ? [] : all.filter((e) => e.type === 'permission.requested' && e.seq === shown && !answered.has(e.data.id)).map((e) => e.data));
   const visible = (id) => id === R.edit
     ? [...all.filter((e) => e.seq <= (refusal?.at ?? shown)), ...(refusal?.events || [])]
@@ -46,7 +46,7 @@
   }
   function decide(id, decision) {
     const asked = pending().find((p) => p.id === id);
-    if (!asked) return json({ error: { code: 'not_pending', message: 'That approval was already answered.', fix: 'Nothing to do.' } }, 409);
+    if (!asked) return json({ error: { code: 'not_pending', message: 'That approval is not pending.', fix: 'Nothing to do.' } }, 409);
     if (decision !== 'allow' && decision !== 'deny') {
       return json({ error: { code: 'recording', message: 'This recording only played Allow. Deny is simulated.', fix: 'Choose Allow or Deny.' } }, 409);
     }

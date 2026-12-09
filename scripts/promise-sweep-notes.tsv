@@ -1,0 +1,395 @@
+# Published sentence	Code reference and bound
+Bearer …	packages/host/web/app.js:82-86 authorization header constructed for authenticated requests
+nothing waits for you	packages/host/web/app.js:136 empty inbox label when the permissions array is empty
+continue past a checkpoint	packages/host/web/app.js:226-231 labels for the displayed request kind
+send terminal input	packages/host/web/app.js:226-231 labels for the displayed request kind
+reach the network	packages/host/web/app.js:226-231 labels for the displayed request kind
+Approval: …	packages/host/web/app.js:226-231 labels for the displayed request kind
+Allow persistently	packages/host/web/app.js:236-241 packages/host/src/agents/acp.js:262-277 label for the adapter’s offered persistent choice
+Changes between checkpoints	packages/host/web/app.js:279-291 packages/host/src/checkpoints.js:472-488 checkpoint review and restore controls
+Restore files to their state before turn …?	packages/host/web/app.js:279-291 packages/host/src/checkpoints.js:472-488 checkpoint review and restore controls
+Restore to before this turn	packages/host/web/app.js:279-291 packages/host/src/checkpoints.js:472-488 checkpoint review and restore controls
+Denied.	packages/host/web/app.js:318-324 packages/host/src/hub.js:578-595,630-645 displays the decision in the recorded permission event
+Persistent approval recorded.	packages/host/web/app.js:318-324 packages/host/src/hub.js:578-595,630-645 displays the decision in the recorded permission event
+Allowed for this session.	packages/host/web/app.js:318-324 packages/host/src/hub.js:578-595,630-645 displays the decision in the recorded permission event
+Allowed.	packages/host/web/app.js:318-324 packages/host/src/hub.js:578-595,630-645 displays the decision in the recorded permission event
+Allowed without asking: … (…).	packages/host/web/app.js:318-324 packages/host/src/hub.js:578-595,630-645 displays the decision in the recorded permission event
+A restore was interrupted.	packages/host/src/checkpoints.js:400-430,466-475 packages/host/web/app.js:338-342 interrupted restore status and recovery instruction
+Check the restore journal on the host.	packages/host/src/checkpoints.js:400-430,466-475 packages/host/web/app.js:338-342 interrupted restore status and recovery instruction
+Recover using checkpoint … on the host.	packages/host/src/checkpoints.js:400-430,466-475 packages/host/web/app.js:338-342 interrupted restore status and recovery instruction
+Restored checkpoint … (…).	packages/host/src/checkpoints.js:476-488,524-535 packages/host/web/app.js:343-345 result names the restored point and its undo snapshot
+Undo checkpoint number ….	packages/host/src/checkpoints.js:476-488,524-535 packages/host/web/app.js:343-345 result names the restored point and its undo snapshot
+Start an agent in a folder on this machine.	packages/host/web/app.js:385 packages/host/src/hub.js:198-207 instruction linking to local session creation
+Review approval	packages/host/web/app.js:391-402 label and refusal when the identified approval is absent from the inbox
+This approval is no longer waiting.	packages/host/web/app.js:391-402 label and refusal when the identified approval is absent from the inbox
+Remove the worktree folder?	packages/host/web/app.js:615-626 packages/host/src/hub.js:499-513 worktree removal and forced-removal confirmation questions
+Discard the local files and changes in this worktree, including ignored files and submodules?	packages/host/web/app.js:615-626 packages/host/src/hub.js:499-513 worktree removal and forced-removal confirmation questions
+Configured model server	packages/host/src/agents/local.js:328-337 label for an available configured model adapter
+Uses the agent’s own login	packages/host/src/agents/claude.js:36-45 packages/host/src/agents/codex.js:33-40 packages/host/src/agents/acp.js:92-102 vendor process inherits login configuration and handles sign-in
+Cortex requests read-only access from the Codex app server.	packages/host/src/agents/codex-app-server.js:9-24,74-79,110-125 packages/host/src/agents/codex.js:30-38 sends the selected mode to Codex and leaves full-mode search and MCP settings to Codex configuration
+Cortex offers one-time approval for supported patches with a complete preview and verified in-folder targets, and rechecks the paths on Allow.	packages/host/src/agents/codex-app-server.js:203-267 packages/host/src/agents/codex-approval.js:130-178 offers the supported review choices and rechecks approved patch targets
+Cortex shows supported command approvals.	packages/host/src/agents/codex-app-server.js:203-267 packages/host/src/agents/codex-approval.js:130-178 offers the supported review choices and rechecks approved patch targets
+The host allows local edit requests.	packages/host/src/hub.js:589-595 packages/host/src/agents/local.js:217-236 edits mode auto-allows built-in file edit requests
+Cortex declines explicit patch requests and shows supported command approvals.	packages/host/src/agents/codex-app-server.js:203-267 packages/host/src/agents/codex-approval.js:130-178 offers the supported review choices and rechecks approved patch targets
+The host skips approval prompts.	packages/host/src/hub.js:589-595 packages/host/src/agents/acp.js:270-277 packages/host/src/agents/codex-app-server.js:212-221 full-mode requests do not enter the interactive Cortex approval wait
+Cortex keeps the Codex web search and MCP server defaults.	packages/host/src/agents/codex-app-server.js:9-24,74-79,110-125 packages/host/src/agents/codex.js:30-38 sends the selected mode to Codex and leaves full-mode search and MCP settings to Codex configuration
+Approval mode	packages/host/web/app.js:634-648,680-688,749-754 form labels and model detection status
+Looking for agents on this machine…	packages/host/web/app.js:634-648,680-688,749-754 form labels and model detection status
+Remove	packages/host/web/app.js:634-648,680-688,749-754 form labels and model detection status
+Send the same task to several agents and compare the answers	packages/host/web/app.js:749-752 packages/host/src/hub.js:735-811 instruction for the race option
+Folder on this machine	packages/host/web/app.js:634-648,680-688,749-754 form labels and model detection status
+Cortex requests the selected mode’s sandbox for the Codex exec JSON fallback.	packages/host/src/agents/codex.js:30-40 exec sends the configured sandbox argument without a Cortex decision callback
+Answer the pending approval before building again.	packages/host/web/app.js:822-827 packages/host/src/hub.js:648-670 instruction shown during a pending merge approval
+Delete profile	packages/host/web/app.js:884-918 packages/host/src/profiles.js:239-295 profile editor labels
+Profiles store configuration folder paths and reject known credential shapes.	packages/host/src/profiles.js:43-67,239-270 folder overrides and the supported credential-shape checks
+Allowed keys ·	packages/host/web/app.js:884-918 packages/host/src/profiles.js:239-295 profile editor labels
+Save profile	packages/host/web/app.js:884-918 packages/host/src/profiles.js:239-295 profile editor labels
+Needs approval	packages/host/web/app.js:932-940 pending step status label
+Save plan	packages/host/web/app.js:1060-1083,1096-1112 plan editor controls
+Remove step	packages/host/web/app.js:1060-1083,1096-1112 plan editor controls
+Enter a browser pairing link from the host.	packages/host/web/app.js:1155-1167,1196-1208 pairing link input and invalid-link instruction
+Reachable · … local pending approvals	packages/host/web/app.js:1182-1191 status from the selected host response or refusal
+Pairing refused	packages/host/web/app.js:1182-1191 status from the selected host response or refusal
+Approvals unavailable	packages/host/web/app.js:1182-1191 status from the selected host response or refusal
+Browser pairing link	packages/host/web/app.js:1155-1167,1196-1208 pairing link input and invalid-link instruction
+Revoked …	packages/host/web/app.js:1227-1255 packages/host/src/devices.js:180-188 device status, scopes and invitation QR labels
+No scopes	packages/host/web/app.js:1227-1255 packages/host/src/devices.js:180-188 device status, scopes and invitation QR labels
+Phone pairing QR	packages/host/web/app.js:1227-1255 packages/host/src/devices.js:180-188 device status, scopes and invitation QR labels
+Revoking this device invalidates its device token.	packages/host/src/devices.js:56-71,191-212 packages/host/src/server.js:46-53 the revoked device identity is no longer accepted
+Switch token	packages/host/web/app.js:1270-1279 switch-token control
+This page replays a saved session.	site/demo/demo.js:4-15,84-117 the replay serves the recorded events in the page
+Vendor programs use their own login on this machine.	packages/host/src/agents/claude.js:36-45 packages/host/src/agents/codex.js:33-40 packages/host/src/agents/acp.js:92-102 vendor process inherits login configuration and handles sign-in
+Host token	packages/host/web/app.js:1345-1367,1423 packages/host/src/cli.js:105 token input and notification recovery instructions
+Pairing saved.	packages/host/web/app.js:18,44-55,1351-1355 error path reads back the same submitted token before showing saved status
+Open notification settings to reconnect notifications.	packages/host/web/app.js:1345-1367,1423 packages/host/src/cli.js:105 token input and notification recovery instructions
+Paste the host token.	packages/host/web/app.js:1345-1367,1423 packages/host/src/cli.js:105 token input and notification recovery instructions
+Retry notification cleanup	packages/host/web/app.js:1345-1367,1423 packages/host/src/cli.js:105 token input and notification recovery instructions
+That token was not accepted.	packages/host/web/app.js:1423 packages/host/src/server.js:79-83 describes the API’s 401 refusal
+Ask for a new pairing link or paste the owner token from cortex-host token.	packages/host/web/app.js:1345-1367,1423 packages/host/src/cli.js:105 token input and notification recovery instructions
+The host token changed in another window.	packages/host/web/app.js:1486-1497 notification disarm triggered by a browser storage event
+This recording cannot start an agent or send it input.	site/demo/demo.js:22,83-97 the replay intercepts fetch and refuses unsupported requests
+Run Cortex on your own machine to do that.	site/demo/demo.js:22,83-97 the replay intercepts fetch and refuses unsupported requests
+That approval is not pending.	site/demo/demo.js:47-56 the replay’s decision guard and its instructions
+Nothing to do.	site/demo/demo.js:47-56 the replay’s decision guard and its instructions
+Deny is simulated.	site/demo/demo.js:47-56 the replay’s decision guard and its instructions
+Choose Allow or Deny.	site/demo/demo.js:47-56 the replay’s decision guard and its instructions
+The recorded session allowed this, so the recording stops here.	site/demo/demo.js:56-65,84-95 Deny inserts a synthetic refusal and never submits to an agent
+Nothing was sent to an agent.	site/demo/demo.js:56-65,84-95 Deny inserts a synthetic refusal and never submits to an agent
+This replay does not send that request.	site/demo/demo.js:22,83-97 the replay intercepts fetch and refuses unsupported requests
+Stay on the recorded pages.	site/demo/demo.js:22,83-97 the replay intercepts fetch and refuses unsupported requests
+Cortex | Run coding agents on your own machine	packages/host/src/server.js:34-60 packages/host/src/hub.js:345-369,393-400 page title for the host process running configured adapters
+Answer requested approvals from an iPhone or a browser tab.	packages/host/web/app.js:223-266 apps/ios/Cortex/Views/Parts.swift:145-243 instruction for the two approval interfaces
+A phone showing an agent asking to edit greet.js, with the change as a red and green diff and the buttons Allow, Deny and Allow for this session	site/index.html:46,52 scripts/shots.mjs:80-106 screenshot alt text, image provenance cannot be checked from the image-free packet
+The iPhone app showing an approval request as a diff	site/index.html:46,52 scripts/shots.mjs:80-106 screenshot alt text, image provenance cannot be checked from the image-free packet
+Neither needs a token.	packages/host/src/server.js:208-223 the two GET documentation routes return before token authentication
+Approve an edit from a phone	README.md:7 packages/host/web/app.js:223-266 screenshot caption and feature label
+Set up Cortex on this machine for me.	README.md:41-54 packages/host/src/cli.js:82-104 instruction in the paste-to-agent example
+Start the host and leave it running: node packages/host/src/cli.js serve.	README.md:41-54 packages/host/src/cli.js:82-104 instruction in the paste-to-agent example
+The default address is 127.0.0.1:7717.	packages/host/src/client.js:9-11 packages/host/src/server.js:34 the default address before environment or option overrides
+That address carries the host token.	packages/host/src/cli.js:115 packages/host/src/client.js:12-15 the sample starts a host and runs url which includes the selected token fragment
+Show it to me and to nobody else.	README.md:41-54 packages/host/src/cli.js:82-104 instruction in the paste-to-agent example
+Read http://127.0.0.1:7717/llms.txt for the operations the host exposes.	README.md:41-54 packages/host/src/cli.js:82-104 instruction in the paste-to-agent example
+Rules: do not install anything, do not sign in to any vendor for me, do not change the listen address, and do not approve any agent action on my behalf.	README.md:41-54 packages/host/src/cli.js:82-104 instruction in the paste-to-agent example
+Checkpoints and restore	packages/host/src/ops.js:103-109 checkpoint and restore section heading
+Approval modes	packages/host/src/hub.js:14,578-595 heading for the three session modes
+Notifications	packages/host/web/push-settings.js:105-138 heading for approval notifications
+Pairing a phone	packages/host/src/cli.js:105-115 packages/host/src/devices.js:90-107 phone pairing section heading
+What the host does with your data	packages/host/src/store.js:32-60 packages/host/src/server.js:236-258 heading for storage and access documentation
+The offline commands require the project's existing Gradle dependencies in the local Gradle cache.	apps/android/NOTES.md:3,8-9 apps/android/app/build.gradle:1-14 offline build prerequisite for resolving Gradle dependencies
+On Android, open a current phone pairing link through a camera or scanner that opens custom schemes.	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:143-177,197-225 manual Android pairing and approval checks
+On a deny-only approval with relative input, verify the displayed working directory and the Deny action.	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:143-177,197-225 manual Android pairing and approval checks
+Opt into notifications and grant permission on a browser with Web Push and Web Locks support, then verify an approval notification reaches the installed app.	packages/host/web/push-settings.js:3-18,154-176 instruction to check delivery on a browser that supports Web Push
+Cleartext on a local address	apps/android/app/src/main/res/xml/network_security_config.xml:2-4 apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:38-48 platform cleartext setting plus application origin gate
+The platform network security configuration and the Kotlin origin rule divide the work.	apps/android/app/src/main/res/xml/network_security_config.xml:2-4 apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:38-48 platform cleartext setting plus application origin gate
+res/xml/network_security_config.xml therefore sets cleartextTrafficPermitted="true" on the base config.	apps/android/app/src/main/res/xml/network_security_config.xml:2-4 base config sets cleartextTrafficPermitted
+It accepts http only for a local address: loopback (127/8 and ::1), 10/8, 172.16/12, 192.168/16, link-local 169.254/16 and fe80::/10, unique local fc00::/7, the shared range 100.64/10, a .local name, or a name without a dot.	apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:38-55,80-150 origin and address classification, with syntax and port preconditions
+PairingStore.load runs it before a saved origin is used.	apps/android/app/src/main/kotlin/onl/cortex/android/PairingStore.kt:19-28 apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:38-55 revalidates the origin loaded from preferences
+Any other http origin is refused with a message that names HTTPS.	apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:59-77 apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:62-66 describes the address-format refusal and HTTPS remedy
+` follows each claim sentence.	scripts/check-claims.mjs:41-64 docs/CLAIMS.md:5 annotation syntax example in the checker guide
+The full host guide retains comments for the source and packaging recipes, installer rules and Android entries (C33, C160, C161, C150 and C151).	packages/host/src/docs.js:10-22,48-52,70-78 generator preserves claim comments for named entries and removes other source annotations from the short output
+The short guide retains comments for its source-checkout and Android sentences (C33 and C151).	packages/host/src/docs.js:10-22,48-52,70-78 generator preserves claim comments for named entries and removes other source annotations from the short output
+Its other annotations stay in the source.	packages/host/src/docs.js:10-22,48-52,70-78 generator preserves claim comments for named entries and removes other source annotations from the short output
+The replay page and screenshots describe the saved recording separately from live host behavior.	scripts/record-demo.mjs:22-42 site/demo/demo.js:4-15 caption distinguishes the separate recorded mode
+Stored events carry seq, ts, type and data.	packages/host/src/hub.js:126-145 packages/host/src/store.js:56-59 the emitted stored event shape
+The built-in model loop runs shell commands without a sandbox (C30).	packages/host/src/agents/local.js:276-287 executes the command with the local shell without a sandbox argument
+CLI detection does not verify sign-in or account access (C19).	packages/host/src/agents/proc.js:6-22 packages/host/src/agents/index.js:61-79 version-based detection does not test a signed-in turn
+The replay’s Deny branch is simulated (C5).	site/demo/demo.js:47-66 simulated Deny branch
+Reach the host on a private network	packages/host/src/server.js:34-70,208-215 packages/host/src/cli.js:105-115 heading or instruction for reaching a configured host
+This page is how to reach it from a phone on a Tailscale or WireGuard network you already run.	packages/host/src/server.js:34-70,208-215 packages/host/src/cli.js:105-115 heading or instruction for reaching a configured host
+Cortex does not open a tunnel and does not forward a port for you.	packages/host/src/server.js:34,207-215 the host opens an HTTP listener and this recipe configures the listener address and Host checks
+Do not bind it to a public address, do not pass 0.0.0.0, and do not forward a router port to it.	packages/host/src/server.js:34-70,208-215 packages/host/src/cli.js:105-115 heading or instruction for reaching a configured host
+ADDR is the private-network IPv4 address of this machine, such as its Tailscale address.	packages/host/src/server.js:34-70,208-215 packages/host/src/cli.js:105-115 heading or instruction for reaching a configured host
+NAME is the Host name the phone will send.	packages/host/src/server.js:34-70,208-215 packages/host/src/cli.js:105-115 heading or instruction for reaching a configured host
+The listen address is already accepted as a Host name.	packages/host/src/server.js:62-68,208-215 listener address and selected port are included in the allowed Host set
+url prints the browser address with a token fragment.	packages/host/src/cli.js:115 packages/host/src/client.js:9-15 url interpolates the selected token into the fragment
+Set CORTEX_HOST_URL to the private-network URL before you print a link for the phone.	packages/host/src/server.js:34-70,208-215 packages/host/src/cli.js:105-115 heading or instruction for reaching a configured host
+It is not a pairing code.	packages/host/src/cli.js:105-115 packages/host/src/client.js:9-17 url prints the selected token in the fragment, separate from the pair command
+The CLI sends CORTEX_HOST_URL as the address it calls.	packages/host/src/client.js:9-11,30-41 CORTEX_HOST_URL takes precedence over the loopback port default
+This does not encrypt HTTP.	packages/host/src/server.js:34,207-215 the host opens an HTTP listener and this recipe configures the listener address and Host checks
+On a network you do not control, terminate TLS in front of the host and set public_origin to that exact https origin so pairing links keep https.	packages/host/src/server.js:34-70,208-215 packages/host/src/cli.js:105-115 heading or instruction for reaching a configured host
+The host still checks Host names and requires a token for authenticated operations.	packages/host/src/server.js:208-215,236-258 Host validation precedes the authenticated operation check
+This does not add a managed relay.	packages/host/src/server.js:34,207-215 the host opens an HTTP listener and this recipe configures the listener address and Host checks
+Tests "memory capture runs only on request and uses the exact proposal-only argv", "memory refuses a missing executable without writing a transcript", "memory refuses a host home outside the account home and a symlinked output directory", "memory refuses a substituted event log symlink", "memory refuses a transcript destination below an unsafe writable ancestor", "memory refuses running and approval-waiting turns without writing or spawning" and "memory operations enforce the read and control scopes for paired devices" in packages/host/test/memory.test.js	scripts/check-claims.mjs:108-143,369-386 named fixture references rather than additional runtime claims
+Safe default	packages/host/src/hub.js:14,218-232,578-595 scorecard label for default ask mode
+The initial default for new threads is Full access.	docs/SUPERIORITY.md:19-61 offsite scorecard comparison or source citation, see Escalations
+Read 2026-11-30: https://github.com/pingdotgg/t3code/blob/main/docs/user/permission-modes.md	docs/SUPERIORITY.md:19-61 offsite scorecard comparison or source citation, see Escalations
+Telemetry	packages/host/src/server.js:55-66 packages/host/src/agents/local.js:154-163,335-355 packages/host/src/peers.js:467-505 packages/host/src/push.js:204-215 host network entry points implement requests for the documented capabilities
+No analytics, no update check.	packages/host/src/server.js:55-66 packages/host/src/agents/local.js:154-163,335-355 packages/host/src/peers.js:467-505 packages/host/src/push.js:204-215 host network entry points implement requests for the documented capabilities
+Read 2026-11-30: https://github.com/pingdotgg/t3code/blob/main/docs/user/telemetry.md	docs/SUPERIORITY.md:19-61 offsite scorecard comparison or source citation, see Escalations
+rg -n -F "fetch(" packages/host/src shows model server discovery and completions, the CLI and MCP client talking to the host, opt-in Web Push delivery and requests to configured peers.	packages/host/src/server.js:55-66 packages/host/src/agents/local.js:154-163,335-355 packages/host/src/peers.js:467-505 packages/host/src/push.js:204-215 host network entry points implement requests for the documented capabilities
+The host used 67 MB and 82 MB of memory on our test machine with 15 and 6 stored sessions.	docs/SUPERIORITY.md:24 historical measurement without the original runtime capture, see Escalations
+The host stores session metadata and the event log as plain text in session.json and events.jsonl.	packages/host/src/store.js:37-59 JSON metadata and newline-delimited event output
+The log keeps a bounded replay window.	docs/SUPERIORITY.md:19-61 offsite scorecard comparison or source citation, see Escalations
+rg -n -F "join(dir, 'session.json')" packages/host/src/store.js shows the metadata write.	packages/host/src/store.js:37-59 JSON metadata and newline-delimited event output
+Outside agents drive Cortex over HTTP, MCP or cortex-host call, within their paired-device scopes.	packages/host/src/server.js:236-258 packages/host/src/devices.js:218-226 packages/host/src/mcp.js:67-97 paired credential scopes gate the HTTP operation underneath CLI and MCP
+Host field validation names the field in its refusal.	packages/host/src/util.js:77-89 input validation builds a field error with the offending field name
+Tests "every refusal names the field and says how to fix it" and "every bad_field refusal in the host names its field" in packages/host/test/host.test.js, and "peer discovery stays at the configured origin and accepts only safe advertised routes" in packages/host/test/peers.test.js	scripts/check-claims.mjs:108-143,369-386 named fixture references rather than additional runtime claims
+Same prompt, multiple models: select several models in a new thread's model picker, and sending starts a separate thread and worktree for each model (web and desktop, Git projects).	docs/SUPERIORITY.md:19-61 offsite scorecard comparison or source citation, see Escalations
+Frontier agents through the vendor's own program and the person's own login	packages/host/src/agents/claude.js:35-47 packages/host/src/hub.js:345-369 heading and description for the host launching vendor programs in the configured account environment
+Cortex starts the installed CLI with the person's login.	packages/host/src/agents/claude.js:35-47 packages/host/src/hub.js:345-369 heading and description for the host launching vendor programs in the configured account environment
+FAQ: T3 Code costs nothing and you pay your own agent providers.	docs/SUPERIORITY.md:36 pricing statement, see Escalations
+Test "the token file is private and every /v1 call needs it"	scripts/check-claims.mjs:108-143,369-386 named fixture references rather than additional runtime claims
+rg -n "MIT License" LICENSE	scripts/check-claims.mjs:270-289 LICENSE:1 proof command cites the licensing file, see Escalations
+The open iPhone app handles approval events and renders approval cards.	apps/ios/Cortex/AppModel.swift:165-207,306-321 apps/ios/Cortex/Views/Parts.swift:145-243 foreground event listener and approval card source
+README: approve the next step from your phone.	docs/SUPERIORITY.md:19-61 offsite scorecard comparison or source citation, see Escalations
+rg -n -F 'struct ApprovalCard' apps/ios/Cortex/Views/Parts.swift and rg -n -F 'case "permission.requested":' apps/ios/Cortex/AppModel.swift	apps/ios/Cortex/AppModel.swift:165-207,306-321 apps/ios/Cortex/Views/Parts.swift:145-243 foreground event listener and approval card source
+Read 2026-11-30: https://github.com/pingdotgg/t3code/blob/main/docs/user/mobile-notifications.md	docs/SUPERIORITY.md:19-61 offsite scorecard comparison or source citation, see Escalations
+Tests "approval push sends one encrypted POST per device with only the approval identifiers" and "the worker shows fixed notification text and sends only explicit allow or deny to the host"	scripts/check-claims.mjs:108-143,369-386 named fixture references rather than additional runtime claims
+Pairing	packages/host/src/devices.js:90-107,121-142 apps/ios/Cortex/HostClient.swift:192-198 invitation links, default scopes, and the iPhone read-scope check or related instruction
+QR pairing at a reachable address with scoped device tokens.	packages/host/src/devices.js:90-107,121-142 apps/ios/Cortex/HostClient.swift:192-198 invitation links, default scopes, and the iPhone read-scope check or related instruction
+Use HTTPS over a network.	packages/host/src/devices.js:90-107,121-142 apps/ios/Cortex/HostClient.swift:192-198 invitation links, default scopes, and the iPhone read-scope check or related instruction
+An iPhone invitation needs read.	packages/host/src/devices.js:90-107,121-142 apps/ios/Cortex/HostClient.swift:192-198 invitation links, default scopes, and the iPhone read-scope check or related instruction
+CLI t3 pair and optional approval for new T3 Connect devices.	docs/SUPERIORITY.md:19-61 offsite scorecard comparison or source citation, see Escalations
+Retained start and end checkpoints, bounded folder comparisons between them, and restore for checkpoints with safe file and directory modes.	packages/host/src/checkpoints.js:405-439,464-509 packages/host/src/changes.js:53-83 retained points, bounded comparison, and restore preconditions
+Checkpoints use hidden Git refs.	docs/SUPERIORITY.md:19-61 offsite scorecard comparison or source citation, see Escalations
+"Revert files too" restores workspace files to the checkpoint before a message for a worktree thread.	docs/SUPERIORITY.md:19-61 offsite scorecard comparison or source citation, see Escalations
+Tests "two turns restore files without changing the project repository state", "restore and undo preserve private file and directory modes", and "per-turn changes compare only that turn and retain patch limits" in packages/host/test/checkpoints.test.js	scripts/check-claims.mjs:108-143,369-386 named fixture references rather than additional runtime claims
+Close reports success after confirming managed PTY cleanup.	packages/host/src/terminals.js:339-365 close waits for managed process cleanup confirmation
+Resize leaves the live PTY unchanged.	packages/host/src/terminals.js:333-337 resize changes the defaults without acting on the existing PTY
+Removal waits for agent shutdown and refuses Git locks or unforced local state.	packages/host/src/hub.js:498-513 packages/host/src/worktrees.js:528-574 worktree removal guards and awaited adapter shutdown
+Codex approvals	packages/host/src/agents/codex-app-server.js:9-24,203-267 scorecard heading for Codex policy
+Cortex requests read-only access in ask and workspace-write access in edits from the Codex app server.	packages/host/src/agents/codex-app-server.js:9-24,74-79,110-125 packages/host/src/agents/codex.js:30-38 sends the selected mode to Codex and leaves full-mode search and MCP settings to Codex configuration
+Supervised mode requests approval for commands and file changes.	docs/SUPERIORITY.md:19-61 offsite scorecard comparison or source citation, see Escalations
+FAQ: a separate work or personal account is supported for Codex and Claude.	docs/SUPERIORITY.md:19-61 offsite scorecard comparison or source citation, see Escalations
+Tests "Claude and both Codex transports launch with the selected folder and keep unrelated configured env", "credential shapes inside a profile name or folder are refused and ordinary paths still save", and "a spawned child accepts a profile and a same-agent child inherits the parent profile" in packages/host/test/profiles.test.js	scripts/check-claims.mjs:108-143,369-386 named fixture references rather than additional runtime claims
+Cortex delegates sessions to a named peer with a scoped device token.	packages/host/src/delegated.js:87-106 packages/host/src/peers.js:467-505 named peer resolution and request with paired token
+Host-wide approval inboxes and notifications stay on the host that owns the session.	packages/host/src/hub.js:109-121 packages/host/src/server.js:158 packages/host/src/push.js:312-324 inbox, host feed and push are constructed from the owning host’s events
+Cortex builds a Git branch from one racer’s bounded worktree snapshot, or from files picked across racers, then asks for approval of its pinned patch and the checkout before applying it.	packages/host/src/merge.js:202-267,300-388 packages/host/src/hub.js:648-685 packages/host/src/ops.js:328-347 prepares the branch and passes its pinned patch to the race approval
+In the App Store.	docs/SUPERIORITY.md:19-61 offsite scorecard comparison or source citation, see Escalations
+README links the store listing.	docs/SUPERIORITY.md:19-61 offsite scorecard comparison or source citation, see Escalations
+What closes it: an App icon, export-compliance answer, App Store record, TestFlight, and review.	docs/SUPERIORITY.md:55 release checklist, see Escalations
+Native Kotlin/Compose source uses HTTPS, or HTTP to an address written as local (a loopback, private, link-local or shared-range IP, a .local name or a name without a dot), with a warning that the connection is not encrypted.	apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:38-57,80-150 apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:62-80 validated origin forms and HTTP warning
+Pairing and event decoding tests are included.	apps/android/app/src/androidTest/kotlin/onl/cortex/android/CortexTestRunner.kt:1-60 the native test source is present
+The shell installer accepts a local executable, HTTPS, or plain HTTP with an independently supplied SHA-256.	scripts/install.sh:15-33,69-98 installer selects local transfer or URL and enforces the HTTP checksum input
+docs/REACH.md explains how to bind the host to an address on a Tailscale or WireGuard network you already run and pair a phone there.	docs/REACH.md:9-19,33-41 packages/host/src/server.js:62-68 reach guide documents the listener and pairing examples
+What closes it: a relay, which waits on the owner's decision.	docs/SUPERIORITY.md:58 packages/host/src/server.js:34-66 gap-closing criterion in a scorecard row
+A stand-in Codex app server exercises one-time approval of a complete eligible patch in ask.	packages/host/test/codex-app-server.test.js:856-882 stand-in approval regression case
+A stand-in ACP agent exercises a usable diff approval and the audit event for an agent-reported edit completed without authorization.	packages/host/test/acp.test.js:73-128,180-213 stand-in preview and audit signal cases
+T3 Code publishes a public repository, desktop downloads, and store listings.	docs/SUPERIORITY.md:19-61 offsite scorecard comparison or source citation, see Escalations
+The checker refuses HTML (a less-than sign followed by a letter, an exclamation mark, or a slash), fences, Setext underlines, indentation, blockquotes, lists, thematic breaks, and link definitions.	scripts/check-claims.mjs:173-185 scorecard syntax validation
+Keep URLs outside code spans.	scripts/check-claims.mjs:69-76,247-262,270-289 scorecard link and local path proof rules or writing instructions
+Keep segments nonempty and omit dot and parent segments.	scripts/check-claims.mjs:69-76,247-262,270-289 scorecard link and local path proof rules or writing instructions
+End the path with a name that has an alphanumeric extension or an all-capitals name such as LICENSE.	scripts/check-claims.mjs:69-76,247-262,270-289 scorecard link and local path proof rules or writing instructions
+The checker refuses an all-zero ref.	scripts/check-claims.mjs:69-76,247-262,270-289 scorecard link and local path proof rules or writing instructions
+The token LICENSE also counts.	scripts/check-claims.mjs:69-76,247-262,270-289 scorecard link and local path proof rules or writing instructions
+The checker resolves symlinks and parent segments in filesystem order and refuses home shorthand.	scripts/check-claims.mjs:69-76,247-262,270-289 scorecard link and local path proof rules or writing instructions
+For devices.claim, omit the Authorization header and send the one-time pairing code in a JSON body.	packages/host/src/server.js:238-264 pairing request uses a body code and authorization parsing rejects an empty token
+All other /v1 operations require a token in the Authorization header.	packages/host/src/server.js:236-258 normal authenticated routes strip a Bearer prefix and require a valid credential
+The Bearer  prefix is accepted.	packages/host/src/server.js:236-258 normal authenticated routes strip a Bearer prefix and require a valid credential
+A header that is only Bearer is empty and is refused.	packages/host/src/server.js:238-264 pairing request uses a body code and authorization parsing rejects an empty token
+Device tokens grant the scopes returned at claim.	packages/host/src/devices.js:56-69,121-142 scoped device record and returned device credential have the same scopes
+An empty or whitespace token file is replaced, and the warning omits the new token.	packages/host/src/owner-token.js:28-54 empty existing file gets a replacement and a fixed warning with no token value
+Device pairing defaults to read and approve.	packages/host/src/ops.js:189-194 packages/host/src/devices.js:90-105 read and approve are the invitation default scopes
+Keep the returned id.	packages/host/src/docs.js:79-94 packages/host/src/hub.js:373-400,619-645 agent instructions for keeping the identifier, prompting and asking the person
+It returns for a finished or failed turn, a pending approval, an idle or closed session, or a timeout.	packages/host/src/hub.js:702-733 wait enumerates attention, idle or closed and timeout reasons
+Send a follow-up with sessions.prompt, or finish with sessions.close.	packages/host/src/docs.js:79-94 packages/host/src/hub.js:373-400,619-645 agent instructions for keeping the identifier, prompting and asking the person
+The person decides approvals.	packages/host/src/docs.js:79-94 packages/host/src/hub.js:373-400,619-645 agent instructions for keeping the identifier, prompting and asking the person
+Tell the person which model server or vendor CLI you will use.	packages/host/src/docs.js:79-94 packages/host/src/hub.js:373-400,619-645 agent instructions for keeping the identifier, prompting and asking the person
+Check the configured model server address before treating it as local.	packages/host/src/server.js:34-70,208-215 packages/host/src/cli.js:105-115 heading or instruction for reaching a configured host
+Reach a host on a private network	packages/host/src/docs.js:98-108 packages/host/src/server.js:62-68 heading for the private-network reach recipe
+The examples below use an IPv4 address on a Tailscale or WireGuard network you already run.	packages/host/src/server.js:34-70,208-215 packages/host/src/cli.js:105-115 heading or instruction for reaching a configured host
+NAME is the Host name the phone will send, such as the address itself or a MagicDNS name.	packages/host/src/server.js:34-70,208-215 packages/host/src/cli.js:105-115 heading or instruction for reaching a configured host
+Client commands use CORTEX_HOST_URL, or loopback with CORTEX_HOST_PORT or port 7717.	packages/host/src/client.js:9-11,30-41 CORTEX_HOST_URL takes precedence over the loopback port default
+Do not pass a public address, 0.0.0.0, or a router port forward.	packages/host/src/server.js:34-70,208-215 packages/host/src/cli.js:105-115 heading or instruction for reaching a configured host
+What this host is, which agents passed detection, and local sessions and approvals that need attention.	packages/host/src/ops.js:265-274 packages/host/src/hub.js:108-121 host info combines adapter detection and its local attention counts
+Required scope: read.	packages/host/src/docs.js:110-117 packages/host/src/server.js:247-250 generated required-scope annotation is read from OPS
+List saved profile names, agents, folder paths and the configuration keys shown for each agent.	packages/host/src/profiles.js:228-236 catalog exposes stored available entries and supported per-agent keys
+Save configuration folder overrides in a named profile.	packages/host/src/profiles.js:239-270 named folder overrides are validated and saved
+Required scope: admin.	packages/host/src/docs.js:110-117 packages/host/src/server.js:247-250 generated required-scope annotation is read from OPS
+profiles.delete	packages/host/src/profiles.js:279-301 delete checks for active sessions using the profile before saving
+Delete a profile after all sessions using it have closed.	packages/host/src/profiles.js:279-301 delete checks for active sessions using the profile before saving
+Required scope: control.	packages/host/src/docs.js:110-117 packages/host/src/server.js:247-250 generated required-scope annotation is read from OPS
+Absolute path of a workspace separate from saved profile folders.	packages/host/src/hub.js:218-257,735-748 packages/host/src/profiles.js:346-361 validates absolute workspace and overlap with saved profile folders
+Leave out to create an idle session.	packages/host/src/ops.js:61-73,278-287 packages/host/src/hub.js:198-206 direct creation instructions and reserved peer argument
+Edits allows file edits.	packages/host/src/hub.js:589-595 packages/host/src/agents/local.js:217-236 edits mode auto-allows built-in file edit requests
+Direct clients should not send it.	packages/host/src/ops.js:61-73,278-287 packages/host/src/hub.js:198-206 direct creation instructions and reserved peer argument
+Only sessions in this state. waiting means an approval is pending.	packages/host/src/hub.js:108-121,171-192 list state filter and permission-request transition
+Send a message to an idle session.	packages/host/src/hub.js:373-400 prompt verifies idle state before starting the turn
+Read the session log after the event cursor.	packages/host/src/hub.js:159-163 packages/host/src/store.js:73-82 session log replay filters by sequence
+Compare the folder at this turn’s start and end checkpoints.	packages/host/src/ops.js:289-294 packages/host/src/checkpoints.js:433-447 turn input selects start and end checkpoint comparison
+Required scope: git.	packages/host/src/docs.js:110-117 packages/host/src/server.js:247-250 generated required-scope annotation is read from OPS
+Push one branch ref to one configured destination with sending hooks disabled.	packages/host/src/gitops.js:740-765 push selects a single ref and destination and passes no-verify and no-follow-tags
+Read the repository branch’s commits and repository-wide bounded patch against a locally available base.	packages/host/src/gitops.js:851-913 packages/host/src/changes.js:58-83 branch comparison chooses a locally resolved base and bounds the resulting patch
+Defaults to the local remote-tracking HEAD.	packages/host/src/gitops.js:851-913 packages/host/src/changes.js:58-83 branch comparison chooses a locally resolved base and bounds the resulting patch
+sessions.checkpoints	packages/host/src/checkpoints.js:350-393 lists retained refs or an explicit checkpoint-unavailable result
+List the retained checkpoints for this session and whether checkpoint storage is available.	packages/host/src/checkpoints.js:350-393 lists retained refs or an explicit checkpoint-unavailable result
+Remove this session’s checkpoints and undo history from the host’s checkpoint storage.	packages/host/src/checkpoints.js:447-459 checkpoint purge removes the session checkpoint directory
+sessions.restore	packages/host/src/checkpoints.js:464-492,524-535 restore selects a checkpoint, snapshots before writing, and returns the saved_as undo point
+Restore checkpointed files in the original session folder after saving a current checkpoint.	packages/host/src/checkpoints.js:464-492,524-535 restore selects a checkpoint, snapshots before writing, and returns the saved_as undo point
+Return the saved checkpoint number as saved_as.	packages/host/src/checkpoints.js:464-492,524-535 restore selects a checkpoint, snapshots before writing, and returns the saved_as undo point
+The checkpoint’s turn number or a saved_as number from a previous restore.	packages/host/src/checkpoints.js:464-492,524-535 restore selects a checkpoint, snapshots before writing, and returns the saved_as undo point
+The checkpoint at the start or end of the specified turn.	packages/host/src/checkpoints.js:464-492,524-535 restore selects a checkpoint, snapshots before writing, and returns the saved_as undo point
+Use start for saved_as.	packages/host/src/checkpoints.js:464-492,524-535 restore selects a checkpoint, snapshots before writing, and returns the saved_as undo point
+Request interruption of the current turn and cancel its pending approvals.	packages/host/src/hub.js:433-443,688-699 interrupt requests the stop and cancels pending permissions
+Closing a local session keeps its log.	packages/host/src/hub.js:471-531 packages/host/src/store.js:56-59 awaits managed adapter shutdown and appends the local close event to the existing log
+Allow removal with uncommitted changes, ignored files or populated submodule folders.	packages/host/src/worktrees.js:528-574 packages/host/src/hub.js:498-513 force permits the named worktree states after identity and removal checks
+The child approval mode.	packages/host/src/ops.js:113-123,303-309 child session mode input label
+Save a plan with steps and an acyclic list of prerequisites for each step.	packages/host/src/plans.js:22-66,154-164 plan validates dependency graph without cycles and saves the file
+Start a saved plan once.	packages/host/src/plans.js:173-195 starts a ready plan once and withholds step details without read scope
+Without read scope, return only the plan id and status.	packages/host/src/plans.js:173-195 starts a ready plan once and withholds step details without read scope
+List saved plans and their step states, newest first.	packages/host/src/plans.js:178-182 lists saved plans in descending creation order
+Cancel a plan, request interruption of its active steps and keep completed steps.	packages/host/src/plans.js:197-221 cancellation asks to interrupt active sessions and preserves completed steps
+permissions.list	packages/host/src/hub.js:115-122 packages/host/src/ops.js:312-317 owner-host pending state and operation labels
+Approval requests waiting on this host.	packages/host/src/hub.js:115-122 packages/host/src/ops.js:312-317 owner-host pending state and operation labels
+permissions.decide	packages/host/src/hub.js:619-645 packages/host/src/ops.js:139-141 operation or field label for the permission reply
+Answer an approval request.	packages/host/src/hub.js:619-645 packages/host/src/ops.js:139-141 operation or field label for the permission reply
+Required scope: approve.	packages/host/src/docs.js:110-117 packages/host/src/server.js:247-250 generated required-scope annotation is read from OPS
+The approval request id.	packages/host/src/hub.js:619-645 packages/host/src/ops.js:139-141 operation or field label for the permission reply
+For Codex and ACP, allow_session uses the agent’s offered session or persistent choice.	packages/host/src/hub.js:623-644 packages/host/src/agents/acp.js:262-278 packages/host/src/agents/codex-app-server.js:216-258 requested decision is mapped to an offered choice, subject to validation
+Allow requests one-time approval.	packages/host/src/hub.js:623-644 packages/host/src/agents/acp.js:262-278 packages/host/src/agents/codex-app-server.js:216-258 requested decision is mapped to an offered choice, subject to validation
+A denial note for Claude Code or the built-in model loop.	packages/host/src/hub.js:636-644 packages/host/src/agents/claude.js:110-118 packages/host/src/agents/local.js:217-234 optional denial note can be used by those two adapters
+Require this approval to belong to the given session ID.	packages/host/src/hub.js:619-625 optional session id participates in permission lookup validation
+Absolute path of a project folder separate from saved profile folders.	packages/host/src/hub.js:218-257,735-748 packages/host/src/profiles.js:346-361 validates absolute workspace and overlap with saved profile folders
+The approval mode for every racer.	packages/host/src/hub.js:735-756,778-790 race passes one selected mode to the racers
+Request approval showing the checkout and pinned patch before merging the built race branch.	packages/host/src/hub.js:648-685 packages/host/src/ops.js:328-347 merge waits for a decision with the checkout and patch, and checks cleanliness
+Every application requires approval and a conservatively clean checkout.	packages/host/src/hub.js:648-685 packages/host/src/ops.js:328-347 merge waits for a decision with the checkout and patch, and checks cleanliness
+Register a device for approval notifications within the host and credential limits.	packages/host/src/push.js:138-188 checks ownership and subscription caps during enrollment
+List subscription IDs, endpoint origins and device names for this token.	packages/host/src/push.js:192-194,253-264,331-334 list filters by credential and exposes the limited subscription fields
+Eligible subscriptions visible to this token are included.	packages/host/src/push.js:192-194,253-264,331-334 list filters by credential and exposes the limited subscription fields
+This token's own ineligible subscriptions are included with eligible set to false.	packages/host/src/push.js:192-194,253-264,331-334 list filters by credential and exposes the limited subscription fields
+Another credential's ineligible subscriptions are omitted.	packages/host/src/push.js:192-194,253-264,331-334 list filters by credential and exposes the limited subscription fields
+Remove a device from push notifications.	packages/host/src/push.js:196-201,331-334 owner or matching credential removes that push subscription
+The sent count records HTTP 2xx responses from the service.	packages/host/src/push.js:202-222,287-306 the sent counter counts successful push-service HTTP responses
+Required scope: terminal.	packages/host/src/docs.js:110-117 packages/host/src/server.js:247-250 generated required-scope annotation is read from OPS
+Create an expiring, single-use pairing code, phone and browser links, and a QR for the phone link.	packages/host/src/ops.js:189-194 packages/host/src/devices.js:80-107 invitation generation and request field labels
+Scopes to grant.	packages/host/src/ops.js:189-194 packages/host/src/devices.js:80-107 invitation generation and request field labels
+How many seconds the pairing code is valid.	packages/host/src/ops.js:189-194 packages/host/src/devices.js:80-107 invitation generation and request field labels
+Exchange a pairing code for its device token and scopes once.	packages/host/src/devices.js:121-142 packages/host/src/server.js:250-264 claim consumes invitation and returns a scoped device token
+Authentication: pairing code in the JSON body.	packages/host/src/devices.js:121-142 packages/host/src/server.js:250-264 claim consumes invitation and returns a scoped device token
+The single-use pairing code.	packages/host/src/devices.js:121-142 packages/host/src/server.js:250-264 claim consumes invitation and returns a scoped device token
+List paired devices and their scopes and activity.	packages/host/src/devices.js:180-188 device list includes scoped public metadata and last activity
+devices.revoke	packages/host/src/devices.js:191-212 packages/host/src/server.js:46-53 packages/host/src/push.js:286-295 revocation removes authorization and cancels streams or pending work for that identity
+Revoke a device token, disconnect its active event streams on this host and stop starting push deliveries for it.	packages/host/src/devices.js:191-212 packages/host/src/server.js:46-53 packages/host/src/push.js:286-295 revocation removes authorization and cancels streams or pending work for that identity
+Register or update a Cortex peer using its device token.	packages/host/src/peers.js:418-433 packages/host/src/server.js:261-263 validates and stores the supplied peer token from the request body
+The peer device token.	packages/host/src/peers.js:418-433 packages/host/src/server.js:261-263 validates and stores the supplied peer token from the request body
+Send it in the JSON body.	packages/host/src/peers.js:418-433 packages/host/src/server.js:261-263 validates and stores the supplied peer token from the request body
+peers.remove	packages/host/src/peers.js:446-454 removes the configured peer entry from the registry
+Remove a configured peer.	packages/host/src/peers.js:446-454 removes the configured peer entry from the registry
+Forward a non-streaming Cortex operation on a safe /v1 route advertised with recognized scope metadata by the peer.	packages/host/src/peers.js:467-507 uses eligible advertised operation metadata plus local scope and route checks
+A successful forwarded plans.run or plans.cancel returns only id and status to a caller without read scope.	packages/host/src/peers.js:534-545 successful forwarded plan action is redacted without caller read scope
+An HTTP-only live stream (text/event-stream) of new stored events from sessions owned by this host and from its races.	packages/host/src/server.js:131-158,266-269 packages/host/src/hub.js:818-826 host-wide SSE publishes new stored events from this host’s hub
+Stored events have seq, ts, type and data.	packages/host/src/hub.js:126-145 packages/host/src/store.js:56-59 the emitted stored event shape
+Those deltas are kept out of the stored log.	packages/host/src/hub.js:126-143 ephemeral message and thought events bypass the session append
+Race events are stored under races/<id>/events.jsonl in the host folder and appear on the host event feed.	packages/host/src/store.js:66-70 packages/host/src/hub.js:818-826 race log path and emission to the host event feed
+By default, session metadata and event logs use plain text files under ~/.cortex/host/sessions/<id>/.	packages/host/src/host-home.js:6-12 packages/host/src/store.js:33-59 default home with JSON metadata and newline-delimited events
+Plain HTTP does not encrypt this connection.	packages/host/src/peers.js:32-45,491-505 peer origins allow HTTP and no TLS is added to its request
+Use HTTPS or an encrypted private network for a nonloopback peer.	packages/host/src/docs.js:143 packages/host/src/ops.js:191,200-205 private reach and scope selection instructions
+Pair with the narrowest required scopes.	packages/host/src/docs.js:143 packages/host/src/ops.js:191,200-205 private reach and scope selection instructions
+The host does not write the request header directly into session history.	packages/host/src/agents/local.js:154-163,133-135 the authorization header is sent separately from the stored messages
+The built-in shell runs without a sandbox.	packages/host/src/agents/local.js:276-287 executes the command with the local shell without a sandbox argument
+Host Error object or the JSON body relayed from the peer.	packages/host/src/peers.js:17-28,522-546 packages/host/src/server.js:270-277 relayed responses retain peer status and bytes when the relay returns the original response
+With SSE, resume after this stored event sequence.	packages/host/src/server.js:131-152 packages/host/src/util.js:8-18 SSE cursor resumes stored events with their sequence id
+Each stored event has an id: line with its sequence number.	packages/host/src/server.js:131-152 packages/host/src/util.js:8-18 SSE cursor resumes stored events with their sequence id
+Stored events after the requested sequence.	packages/host/src/hub.js:159-163 packages/host/src/store.js:73-82 session log replay filters by sequence
+Terminal output is sent as text/event-stream.	packages/host/src/server.js:180-193,266-269 terminal response selects the separate text/event-stream transport
+Authenticate with the pairing code in the JSON body.	packages/host/src/server.js:238-264 pairing request uses a body code and authorization parsing rejects an empty token
+- For devices.claim, omit the Authorization header and send the one-time pairing code in a JSON body.	packages/host/src/server.js:238-264 pairing request uses a body code and authorization parsing rejects an empty token
+- Device pairing defaults to read and approve.	packages/host/src/ops.js:189-194 packages/host/src/devices.js:90-105 read and approve are the invitation default scopes
+- The person decides approvals.	packages/host/src/docs.js:79-94 packages/host/src/hub.js:373-400,619-645 agent instructions for keeping the identifier, prompting and asking the person
+- Tell the person which model server or vendor CLI you will use.	packages/host/src/docs.js:79-94 packages/host/src/hub.js:373-400,619-645 agent instructions for keeping the identifier, prompting and asking the person
+node packages/host/src/cli.js serve --listen ADDR --port 7717 --allow-host NAME	packages/host/src/docs.js:102-106,125-129 packages/host/src/cli.js:105-116 example invocation and HTTP authentication instructions
+CORTEX_HOST_URL=http://ADDR:7717 node packages/host/src/cli.js pair --scopes read,approve --name "Phone"	packages/host/src/docs.js:102-106,125-129 packages/host/src/cli.js:105-116 example invocation and HTTP authentication instructions
+Required scope: ….	packages/host/src/docs.js:110-117 packages/host/src/server.js:247-250 generated required-scope annotation is read from OPS
+curl -s …/v1/sessions -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \	packages/host/src/docs.js:102-106,125-129 packages/host/src/cli.js:105-116 example invocation and HTTP authentication instructions
+-d '{"agent":"claude","cwd":"/path/to/project","prompt":"Explain what this project does in three sentences."}'	packages/host/src/docs.js:102-106,125-129 packages/host/src/cli.js:105-116 example invocation and HTTP authentication instructions
+curl -s "…/v1/sessions/$ID/wait?timeout_s=120" -H "Authorization: Bearer $TOKEN"	packages/host/src/docs.js:102-106,125-129 packages/host/src/cli.js:105-116 example invocation and HTTP authentication instructions
+Terminal output is sent as text/event-stream. …	packages/host/src/server.js:180-193,266-269 terminal response selects the separate text/event-stream transport
+Send a whole number between 1 and 1000.	packages/host/src/ops.js:39,173-180,223-232 field refusal instructions
+Cortex requests read-only access in ask, workspace-write access in edits and full access in full from the Codex app server. … Cortex shows the patch.	packages/host/src/agents/codex-app-server.js:9-24,203-259 packages/host/src/agents/codex.js:29-40 adapter policy and patch preview text
+approval request	packages/host/src/hub.js:619-645 packages/host/src/ops.js:139-141 operation or field label for the permission reply
+Send data as a JSON string.	packages/host/src/ops.js:39,173-180,223-232 field refusal instructions
+Send "model", or install one first (for Ollama: ollama pull <model>), then call agents.list with fresh=true.	packages/host/src/ops.js:39,173-180,223-232 field refusal instructions
+The session transcript belongs to a different host.	packages/host/src/ops.js:350-357 refusal describes the delegated transcript check
+cortex-host …: run coding agents on this machine.	packages/host/src/cli.js:82-101 packages/host/src/hub.js:345-369,393-400 describes the host process running supported adapters
+cortex-host serve [--port 7717] [--listen 127.0.0.1] [--allow-host <name>]	packages/host/src/cli.js:82-104 listener flag usage
+cortex-host url print the browser address with a token fragment (CORTEX_HOST_URL, or 127.0.0.1 and CORTEX_HOST_PORT)	packages/host/src/cli.js:115 packages/host/src/client.js:9-15 CLI usage for the selected URL and token fragment
+cortex-host pair [--scopes read,approve] [--name LABEL] create pairing links and a terminal QR	packages/host/src/cli.js:106-114 packages/host/src/devices.js:90-107 CLI pairing usage
+cortex-host token print the host token	packages/host/src/cli.js:105 packages/host/src/client.js:12-15 prints the credential selected by the CLI
+cortex-host approve <id> | deny <id> [--note TEXT]	packages/host/src/cli.js:50-60,156-162 approval reply usage or label
+cortex-host approve	packages/host/src/cli.js:50-60,156-162 approval reply usage or label
+cortex-host deny	packages/host/src/cli.js:50-60,156-162 approval reply usage or label
+Approval request	packages/host/src/cli.js:50-60,156-162 approval reply usage or label
+open: http://…:…/#token=…	packages/host/src/cli.js:82-90 startup label for the loopback owner-token URL
+Supported approval requests use the session’s Cortex approval policy.	site/demo/recording.js:68 packages/host/src/agents/acp.js:250-280 captured ACP catalog text agrees with the host’s usable permission-request path
+Cortex requests read-only access in ask.	packages/host/src/agents/codex-app-server.js:9-24,74-79,110-125 packages/host/src/agents/codex.js:30-38 sends the selected mode to Codex and leaves full-mode search and MCP settings to Codex configuration
+Full keeps Codex's web search and MCP server defaults. … Cortex shows the patch.	packages/host/src/agents/codex-app-server.js:9-24,203-259 packages/host/src/agents/codex.js:29-40 adapter policy and patch preview text
+Full runs without Cortex approval prompts.'	packages/host/src/agents/codex-app-server.js:9-24,203-259 packages/host/src/agents/codex.js:29-40 adapter policy and patch preview text
+Follow sessions and answer approvals on your Cortex host.	packages/host/web/app.js:92-109,391-402 packages/host/web/manifest.webmanifest:2-4 web-app description for its session and approval features
+Web Push needs a secure browser context.	packages/host/web/push-settings.js:3-13 describes the secure-context capability check
+Install Cortex as a web app and open it there to turn on notifications.	packages/host/web/push-settings.js:3-13 secure context and supported installed-mode checks
+The previous notification credential is unavailable.	packages/host/web/push-settings.js:53-78 describes failure of credential, host deletion or browser unsubscription checks
+The host did not confirm notification removal.	packages/host/web/push-settings.js:53-78 describes failure of credential, host deletion or browser unsubscription checks
+The browser did not remove its notification subscription.	packages/host/web/push-settings.js:53-78 describes failure of credential, host deletion or browser unsubscription checks
+Allow from notifications without reviewing the action	packages/host/web/push-settings.js:105-138 opt-in labels, update state and browser permission status
+Retry notification setup	packages/host/web/push-settings.js:105-138 opt-in labels, update state and browser permission status
+Turn off notifications	packages/host/web/push-settings.js:105-138 opt-in labels, update state and browser permission status
+Retry notification settings	packages/host/web/push-settings.js:105-138 opt-in labels, update state and browser permission status
+Updating notifications…	packages/host/web/push-settings.js:105-138 opt-in labels, update state and browser permission status
+Notifications are blocked.	packages/host/web/push-settings.js:105-138 opt-in labels, update state and browser permission status
+Check this app’s notification permissions.	packages/host/web/push-settings.js:105-138 opt-in labels, update state and browser permission status
+Retry or turn off notifications.	packages/host/web/push-settings.js:190-214 recovery instructions for stale or missing registration
+Turn notifications on to subscribe again.	packages/host/web/push-settings.js:190-214 recovery instructions for stale or missing registration
+Close other Cortex tabs to reconnect notifications.	packages/host/web/push-state.js:6-15 instruction shown when a Web Lock cannot be obtained
+Cortex test notification	packages/host/web/sw.js:19-39 notification titles selected by validated payload type
+Approval waiting	packages/host/web/sw.js:19-39 notification titles selected by validated payload type
+Press Shift+Tab to leave terminal keyboard input.	packages/host/web/terminal-view.js:55,245-252 keyboard navigation instruction
+The host refused the event feed.	apps/ios/Cortex/AppModel.swift:183-191 describes HTTP refusal of the event stream
+Unlock the phone and check that Keychain is available.	apps/ios/Cortex/HostClient.swift:106-116 instruction after unsuccessful Keychain write
+The iPhone app requires the read scope.	apps/ios/Cortex/HostClient.swift:192-198 claim reply must include the read scope to become an iPhone pairing
+Ask the host to make a new invitation with read enabled.	apps/ios/Cortex/HostClient.swift:192-198 claim reply must include the read scope to become an iPhone pairing
+Check that cortex-host is running and that this phone is on the same network. …	apps/ios/Cortex/Models.swift:358-361 reachability error recovery instruction
+Asks the agent to remember this approval without a session limit from Cortex	apps/ios/Cortex/Views/Parts.swift:233-242 packages/host/src/agents/acp.js:262-279 packages/host/src/agents/codex-app-server.js:223-260 hint names the offered choice without guaranteeing persistence
+Asks the agent to remember this approval for its session	apps/ios/Cortex/Views/Parts.swift:233-242 packages/host/src/agents/acp.js:262-279 packages/host/src/agents/codex-app-server.js:223-260 hint names the offered choice without guaranteeing persistence
+Cortex runs coding agents on your own computer.	apps/ios/Cortex/Views/Screens.swift:20-26,98-100,530-534 packages/host/src/hub.js:198-207 pairing explanation or local session form label
+On the computer	apps/ios/Cortex/Views/Screens.swift:20-26,98-100,530-534 packages/host/src/hub.js:198-207 pairing explanation or local session form label
+A successful pairing saves the device token in this phone’s Keychain.	apps/ios/Cortex/AppModel.swift:102-120 apps/ios/Cortex/HostClient.swift:102-116,192-198 successful pairing checks read scope and saves the device token to Keychain
+Start an agent in a folder on your computer.	apps/ios/Cortex/Views/Screens.swift:20-26,98-100,530-534 packages/host/src/hub.js:198-207 pairing explanation or local session form label
+Close and keep worktree	apps/ios/Cortex/Views/Screens.swift:258-273 packages/host/src/hub.js:487-523 confirmation controls and worktree action labels
+Close and remove worktree	apps/ios/Cortex/Views/Screens.swift:258-273 packages/host/src/hub.js:487-523 confirmation controls and worktree action labels
+Keep it open	apps/ios/Cortex/Views/Screens.swift:258-273 packages/host/src/hub.js:487-523 confirmation controls and worktree action labels
+Discard local files and changes in this worktree?	apps/ios/Cortex/Views/Screens.swift:258-273 packages/host/src/hub.js:487-523 confirmation controls and worktree action labels
+Discard and remove worktree	apps/ios/Cortex/Views/Screens.swift:258-273 packages/host/src/hub.js:487-523 confirmation controls and worktree action labels
+Restore files to before this turn?	apps/ios/Cortex/Views/Screens.swift:274-280 packages/host/src/checkpoints.js:484-492 restore confirmation or imperative label
+Restore files	apps/ios/Cortex/Views/Screens.swift:274-280 packages/host/src/checkpoints.js:484-492 restore confirmation or imperative label
+Folder on your computer	apps/ios/Cortex/Views/Screens.swift:20-26,98-100,530-534 packages/host/src/hub.js:198-207 pairing explanation or local session form label
+Cortex requests the selected sandbox for the Codex exec JSON fallback, which runs without Cortex approval prompts.	packages/host/src/agents/codex.js:30-40 exec sends the configured sandbox argument without a Cortex decision callback
+Remove … racer …	apps/ios/Cortex/Views/Screens.swift:661-669,719-724,896-905 racer removal label, token usage label and turn checkpoint title
+… · … tokens	apps/ios/Cortex/Views/Screens.swift:661-669,719-724,896-905 racer removal label, token usage label and turn checkpoint title
+Turn … checkpoints	apps/ios/Cortex/Views/Screens.swift:661-669,719-724,896-905 racer removal label, token usage label and turn checkpoint title
+The host returned an invalid device token.	apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:22-25,49-58 describes invalid token or unsupported decision refusal
+This approval does not offer that decision.	apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:22-25,49-58 describes invalid token or unsupported decision refusal
+Approval requested	apps/android/app/src/main/kotlin/onl/cortex/android/HostModels.kt:29-34 labels for corresponding approval event types
+Approval answered	apps/android/app/src/main/kotlin/onl/cortex/android/HostModels.kt:29-34 labels for corresponding approval event types
+Open the host’s pairing QR with a scanner that opens Cortex links, or paste the phone link below.	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:150-177 pairing instructions and review controls
+Pairing link	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:150-177 pairing instructions and review controls
+Review pairing	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:150-177 pairing instructions and review controls
+This device needs the approve scope to answer.	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:199-219 packages/host/src/ops.js:139-141 client and operation check the paired approve scope
+This HTTP address does not match a local address format.	apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:59-77,80-95 describes refusal based on the written address
+Android pairing and requests require a valid HTTPS origin, or HTTP on a local address.	apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:38-77 apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:62-80 plain HTTP warning, origin-format refusal or pairing instruction
+Open or paste a current Cortex pairing link for an HTTPS host, or for HTTP on a local address.	apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:38-77 apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:62-80 plain HTTP warning, origin-format refusal or pairing instruction
+The stored pairing key is unavailable.	apps/android/app/src/main/kotlin/onl/cortex/android/PairingStore.kt:32-40 describes a missing Android Keystore key
+The app shows that an HTTP connection is not encrypted and that the device token goes to whatever answers at that address, including after the phone moves to another network, before the person confirms.	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:117-131 the Pair dialog shows PairingInvite.cleartextWarning for an http origin before Pair; apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:62-73 every call sends the saved token to the origin as written
+For an http origin, the pairing dialog shows that the connection is not encrypted and that the device token goes to whatever answers at that address, including after the phone moves to another network, before the person confirms.	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:117-131 the Pair dialog shows PairingInvite.cleartextWarning for an http origin before Pair; apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:62-73 every call sends the saved token to the origin as written
+By default that link carries the owner token.	packages/host/src/cli.js:115 packages/host/src/client.js:12-15 url appends readToken(), the owner token file unless CORTEX_HOST_TOKEN is set
+This connection is not encrypted.	apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:56-57 warning shown only for an http origin; apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:62-66 plain HttpURLConnection to that origin adds no TLS
+Cortex sends its device token to whatever answers at this address, including after this phone moves to another network, so use it only on a network you trust.	apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:62-73 Authorization Bearer on every call when a token is saved; apps/android/app/src/main/kotlin/onl/cortex/android/PairingStore.kt:24 the saved origin is checked as written, not by network

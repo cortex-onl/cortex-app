@@ -575,3 +575,25 @@ test('the claims check indexes a test name that contains U+2028 or U+2029', (t) 
     assert.equal(result.status, 0, result.stderr);
   }
 });
+
+const sweepCheck = (cwd) => spawnSync(process.execPath, ['scripts/promise-sweep.mjs', '--check'], { cwd, encoding: 'utf8' });
+
+test('the promise sweep list is current and every unqualified data sentence has a claim tag or a bound note', () => {
+  // Site round 22 checkpoint: each round found one more unconditional privacy sentence the last sweep had not listed.
+  const result = sweepCheck(repo);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /all unqualified ones tagged or bounded/);
+});
+
+test('the promise sweep refuses a new unqualified data sentence that has no tag or bound note', (t) => {
+  const parent = mkdtempSync(join(tmpdir(), 'cortex-sweep-'));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const temp = join(parent, 'repo');
+  cpSync(repo, temp, { recursive: true, filter: (path) => !['.git', 'node_modules'].includes(basename(path)) });
+  const file = join(temp, 'site/index.md');
+  writeFileSync(file, `${readFileSync(file, 'utf8')}\nThe fixture token never leaves this machine.\n`);
+  const result = sweepCheck(temp);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /PROMISE-SWEEP\.md is stale/);
+  assert.match(result.stderr, /no claim tag or bound note: site\/index\.md:\d+: The fixture token never leaves this machine\./);
+});

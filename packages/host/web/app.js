@@ -317,7 +317,7 @@ class Timeline {
       case 'permission.requested': this.endLive(); this.add(permCard(d, false)); break;
       case 'permission.resolved': {
         const card = this.root.querySelector(`[data-perm="${d.id}"]`);
-        if (card) { card.classList.remove('need'); card.querySelector('.acts')?.replaceWith(h('p', null, d.decision === 'deny' ? (d.requested_decision ? 'Declined by Cortex. ' + (d.note || '') : 'Denied.') : d.decision === 'cancelled' ? `Cancelled. ${d.note || ''}` : d.decision === 'allow_session' && d.decision_scope === 'persistent' ? 'Persistent approval sent to the agent.' : d.decision === 'allow_session' ? 'Allowed for this session.' : 'Allowed.')); }
+        if (card) { card.classList.remove('need'); card.querySelector('.acts')?.replaceWith(h('p', null, d.decision === 'deny' ? (d.requested_decision ? 'Declined by Cortex. ' + (d.note || '') : 'Denied.') : d.decision === 'cancelled' ? `Cancelled. ${d.note || ''}` : d.decision === 'allow_session' && d.decision_scope === 'persistent' ? 'Persistent approval recorded.' : d.decision === 'allow_session' ? 'Allowed for this session.' : 'Allowed.')); }
         break;
       }
       case 'permission.auto': this.add(h('div', { class: d.decision === 'cancelled' ? 'note warn' : 'note' },
@@ -346,7 +346,7 @@ class Timeline {
       case 'turn.completed': this.endLive(); this.turnActions(d.turn); this.onBusy(false, true, ev.seq); break;
       case 'turn.failed': this.endLive(); this.add(h('div', { class: 'card fail' }, h('h3', null, d.message), h('p', null, d.fix))); this.turnActions(d.turn); this.onBusy(false, true, ev.seq); break;
       case 'git.outcome_unknown': this.add(h('div', { class: 'note warn', role: 'status' }, [d.message, d.fix].filter(Boolean).join(' '))); break;
-      case 'session.closed': this.add(h('div', { class: 'note' }, 'This session is closed. Its log stays on the host.')); this.onBusy(false, true, ev.seq); break;
+      case 'session.closed': this.add(h('div', { class: 'note' }, 'This session is closed.')); this.onBusy(false, true, ev.seq); break;
     }
   }
 }
@@ -613,9 +613,9 @@ function renderSession(id) {
 }
 
 async function closeSession(id, session) {
-  if (!confirm('Close this session? The agent process stops. The log stays on the host.')) return;
+  if (!confirm('Close this session? Cortex requests that the agent stop.')) return;
   const remove = session?.worktree && !session.worktree_removed &&
-    confirm('Remove the worktree folder? Cancel keeps the folder.');
+    confirm('Remove the worktree folder?');
   const path = '/v1/sessions/' + id + (remove ? '?worktree=remove' : '');
   try {
     try { await api('DELETE', path); }
@@ -635,9 +635,9 @@ function renderNew() {
   const agentNotes = { local: 'Local option', hosted: 'Configured model server', test: 'Scripted test agent' };
   const pick = (a, type) => h('label', { class: 'pick' }, h('input', { type, name: 'agent', value: a.id, disabled: !a.available }), h('b', null, a.label), h('span', null, a.available ? (agentNotes[a.runs] || 'Uses the agent’s own login') : 'Unavailable on this host'));
   const modes = [
-    ['ask', 'Ask', 'The local tool loop asks about edits and commands. The Codex app server starts read-only. Cortex shows complete in-folder patches for one-time approval and rechecks their paths on Allow. Cortex shows supported command approvals. Trusted Codex commands can run without asking. Ask and edits ask Codex to turn web search off and to start no MCP servers. Cortex tries to stop the turn when it sees a web search or MCP tool item. It also tries to stop the turn when a file change reported by Codex in either transport names a hard link or symbolic link in any path component inside the session folder.'],
-    ['edits', 'Edits', 'The host allows local edit requests. The Codex app server can write in the sandboxed workspace. Cortex declines explicit patch requests and shows supported command approvals. Trusted commands can run without asking. The app server records a completed edit only when the session folder still has the device and inode saved when the session was created, every parent is a real directory, an added or updated path (for a move, its new path) is a regular file with one link, and a deleted path (for a move, its old path) is gone or still a regular file with one link. The exec JSON fallback records reported edits after the folder and link checks. Ask and edits ask Codex to turn web search off and to start no MCP servers. Cortex tries to stop the turn when it sees a web search or MCP tool item. It also tries to stop the turn when a file change reported by Codex in either transport names a hard link or symbolic link in any path component inside the session folder.'],
-    ['full', 'Full', 'The host skips approval prompts. Codex runs unrestricted and keeps its web search and MCP server defaults.'],
+    ['ask', 'Ask', 'The local tool loop asks about edits and commands. Cortex requests read-only access from the Codex app server. Cortex offers one-time approval for supported patches with a complete preview and verified in-folder targets, and rechecks the paths on Allow. Cortex shows supported command approvals. Trusted Codex commands can run without asking. Ask and edits ask Codex to turn web search off and to start no MCP servers. Cortex tries to stop the turn when it sees a web search or MCP tool item. It also tries to stop the turn when a file change reported by Codex in either transport names a hard link or symbolic link in any path component inside the session folder.'],
+    ['edits', 'Edits', 'The host allows local edit requests. Cortex requests workspace-write access from the Codex app server. Cortex declines explicit patch requests and shows supported command approvals. Trusted commands can run without asking. The app server records a completed edit only when the session folder still has the device and inode saved when the session was created, every parent is a real directory, an added or updated path (for a move, its new path) is a regular file with one link, and a deleted path (for a move, its old path) is gone or still a regular file with one link. The exec JSON fallback records reported edits after the folder and link checks. Ask and edits ask Codex to turn web search off and to start no MCP servers. Cortex tries to stop the turn when it sees a web search or MCP tool item. It also tries to stop the turn when a file change reported by Codex in either transport names a hard link or symbolic link in any path component inside the session folder.'],
+    ['full', 'Full', 'The host skips approval prompts. Cortex keeps the Codex web search and MCP server defaults.'],
   ];
   const modeHelp = h('p', { class: 'note' }, modes[0][2]);
   const modeSel = h('select', { name: 'mode', 'aria-label': 'Approval mode', onchange: (e) => { modeHelp.textContent = modes.find((m) => m[0] === e.target.value)[2]; } }, modes.map((m) => h('option', { value: m[0] }, m[1])));
@@ -1259,7 +1259,7 @@ function renderDevices(adminOnly = false) {
     finally { pairButton.disabled = false; }
   } }, h('label', null, 'Device name', name),
   h('fieldset', null, h('legend', null, 'Scopes'), scopes.map((input) => h('label', { class: 'check' }, input, input.value))),
-  h('p', { class: 'note' }, 'Control grants host-account trust. It can start agents and run in full mode. Approve can allow requested agent actions. Terminal runs a shell as the host account. It can read that account’s files and owner credentials. Revoking this device invalidates only its device token.'),
+  h('p', { class: 'note' }, 'Control grants host-account trust. It can start agents and run in full mode. Approve can allow requested agent actions. Terminal runs a shell as the host account. It can read that account’s files and owner credentials. Revoking this device invalidates its device token.'),
   pairButton);
 
   main.replaceChildren(h('header', { class: 'bar' },
@@ -1323,8 +1323,8 @@ function renderMain() {
   else if (r.name === 'hosts' && !demo) renderHosts();
   else if (r.name === 'terminal' && !demo) renderTerminal(r.id);
   else main.replaceChildren(h('div', { class: 'empty' }, h('h2', null, demo ? 'Pick a recorded session' : 'Pick a session, or start one'), h('p', null, typeof window !== 'undefined' && window.CORTEX_DEMO
-    ? 'This page replays a saved session. No agent is running and nothing is sent.'
-    : 'Vendor programs use their own login on this machine. The built-in loop sends the turn to the model server selected for the session.')));
+    ? 'This page replays a saved session. No agent runs or receives input from the replay.'
+    : 'Vendor programs use their own login on this machine. When the built-in loop sends a turn, it uses the model server selected for the session.')));
   renderSide();
 }
 

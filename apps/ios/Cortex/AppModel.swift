@@ -394,7 +394,7 @@ final class TimelineModel {
                 case "cancelled": answer = "Cancelled. \(data["note"]?.string ?? "")"
                 case "allow_session":
                     answer = permission.decisionScopes?["allow_session"] == "persistent"
-                        ? "Persistent approval sent to the agent." : "Allowed for this session."
+                        ? "Persistent approval recorded." : "Allowed for this session."
                 default: answer = "Allowed."
                 }
                 items[index].entry = .approval(permission, answer: answer)
@@ -441,7 +441,7 @@ final class TimelineModel {
             items.append(.init(id: action ?? key, entry: .warning(warning.isEmpty ? "The Git action outcome is unknown." : warning)))
         case "session.closed":
             busy = false
-            items.append(.init(id: key, entry: .note("This session is closed. Its log stays on the host.")))
+            items.append(.init(id: key, entry: .note("This session is closed.")))
         default:
             break
         }

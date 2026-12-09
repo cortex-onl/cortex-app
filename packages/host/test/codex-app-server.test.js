@@ -1222,7 +1222,7 @@ test('the iPhone mode help says what the browser says about each mode', () => {
     assert.equal(phone, browser, `${mode} help`);
   }
   const ask = new RegExp('\\("ask", "[^"]+", "([^"]*)"\\)').exec(swift)[1];
-  assert.match(ask, /one-time approval and rechecks their paths on Allow/);
+  assert.match(ask, /one-time approval for supported patches with a complete preview and verified in-folder targets, and rechecks the paths on Allow/);
   assert.match(ask, /ask Codex to turn web search off and to start no MCP servers/);
   assert.match(ask, /tries to stop the turn when it sees a web search or MCP tool item/);
   assert.doesNotMatch(ask, /stops the turn/);

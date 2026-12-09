@@ -882,7 +882,7 @@ test('the pairing view warns that terminal is host-account access', () => {
   const app = readFileSync(fileURLToPath(new URL('../web/app.js', import.meta.url)), 'utf8');
   const readme = readFileSync(fileURLToPath(new URL('../../../README.md', import.meta.url)), 'utf8');
   assert.match(app, /Terminal runs a shell as the host account/);
-  assert.match(app, /Revoking this device invalidates only its device token/);
+  assert.match(app, /Revoking this device invalidates its device token/);
   assert.match(readme, /owner credentials/);
 });
 

@@ -336,7 +336,7 @@
            "full"
           ],
           "default": "ask",
-          "description": "For the built-in model loop, ask prompts for edits and commands, and edits allows file edits. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. The Codex app server starts read-only in ask, allows sandboxed workspace writes in edits and runs unrestricted in full. In ask, Cortex offers one-time approval for supported Codex patch requests with a complete preview and verified in-folder targets. Existing targets must be regular files without links. Cortex refuses other patch requests in ask. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex declines explicit patch requests in edits. Cortex shows supported Codex app-server command approvals and human checkpoints. Trusted Codex commands can run without asking. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it. Full runs without an approval wait. In ask and edits, Cortex asks Codex to turn web search off and to start no MCP servers on app-server thread start, on thread resume, and on the exec JSON fallback. This app-server protocol has no approval for an MCP tool call. Full keeps Codex's web search and MCP server defaults. In edits, the app server records a completed file change only when the session folder still has the device and inode saved when the session was created, every parent of a changed path is a real directory, an added or updated path (for a move, its new path) is a regular file with one link, and a deleted path (for a move, its old path) is either gone or still a regular file with one link. The exec JSON fallback records each file change Codex reports after the device and inode check and the link check, without that path check. Cortex checks the device and inode saved when the session was created before the Codex transport starts, before each turn, and when recording an edit, and does not replace that saved identity."
+          "description": "For the built-in model loop, ask prompts for edits and commands unless the tool was allowed for the session. Edits allows file edits. Claude Code submits actions when it asks for permission. Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. Cortex requests read-only access in ask, workspace-write access in edits and full access in full from the Codex app server. In ask, Cortex offers one-time approval for supported Codex patch requests with a complete preview and verified in-folder targets. Existing targets must be regular files without links. Cortex refuses other patch requests in ask. Cortex shows the patch. Cortex rechecks the paths when you allow. A process that can already write there could still change the paths after that check. Cortex declines explicit patch requests in edits. Cortex shows supported Codex app-server command approvals and human checkpoints. Trusted Codex commands can run without asking. The exec JSON fallback runs without Cortex approval prompts. Cortex requests the selected mode’s sandbox. Local Codex settings and configured arguments can override it. Full runs without an approval wait. In ask and edits, Cortex asks Codex to turn web search off and to start no MCP servers on app-server thread start, on thread resume, and on the exec JSON fallback. This app-server protocol has no approval for an MCP tool call. Full keeps Codex's web search and MCP server defaults. In edits, the app server records a completed file change only when the session folder still has the device and inode saved when the session was created, every parent of a changed path is a real directory, an added or updated path (for a move, its new path) is a regular file with one link, and a deleted path (for a move, its old path) is either gone or still a regular file with one link. The exec JSON fallback records each file change Codex reports after the device and inode check and the link check, without that path check. Cortex checks the device and inode saved when the session was created before the Codex transport starts, before each turn, and when recording an edit, and does not replace that saved identity."
          },
          "title": {
           "type": "string",
@@ -530,7 +530,7 @@
    },
    "delete": {
     "operationId": "sessions.close",
-    "summary": "Close the session and wait for the agent to stop before reporting success. The log stays on disk.",
+    "summary": "On the session host, close the session and wait for the managed agent process to stop before reporting success. Closing a local session keeps its log.",
     "parameters": [
      {
       "name": "id",
@@ -880,7 +880,7 @@
   "/v1/sessions/{id}/changes": {
    "get": {
     "operationId": "sessions.changes",
-    "summary": "List changes in a Git checkout since its last commit, or against an empty tree before the first commit, or between two checkpoints, which can include edits from outside the turn. Without a turn, a folder outside Git returns no patch. Return a bounded patch, and say when it stopped at its size limits. The host runs Git with some settings of its own, so the list and the patch can differ from git status and git diff: some files are listed without their contents, some repository layouts are refused with a reason, and an unusual file name, index state or setting can change how a file is shown or leave it out.",
+    "summary": "List changes in a Git checkout since its last commit, or against an empty tree before the first commit, or between two checkpoints, which can include edits from outside the turn. Without a turn, a folder outside Git returns no patch. Return a bounded patch. The review summary identifies truncation at the response character limit or the new-file limit. The host runs Git with some settings of its own, so the list and the patch can differ from git status and git diff: some files are listed without their contents, some repository layouts are refused with a reason, and an unusual file name, index state or setting can change how a file is shown or leave it out.",
     "parameters": [
      {
       "name": "id",
@@ -895,7 +895,7 @@
       "name": "max_bytes",
       "in": "query",
       "required": false,
-      "description": "Limit the patch to about this many characters. A working-tree patch includes at most 40 untracked files, and a checkpoint comparison at most 40 added files. Incomplete patches set \"truncated\".",
+      "description": "Limit the patch to about this many characters. A working-tree patch includes at most 40 untracked files, and a checkpoint comparison at most 40 added files. The response sets \"truncated\" when it reports a patch omission or limit.",
       "schema": {
        "type": "integer",
        "default": 200000
@@ -1357,7 +1357,7 @@
    },
    "delete": {
     "operationId": "sessions.purge_checkpoints",
-    "summary": "Delete this session’s stored checkpoint files and undo history from the host.",
+    "summary": "Remove this session’s checkpoints and undo history from the host’s checkpoint storage.",
     "parameters": [
      {
       "name": "id",
@@ -2060,11 +2060,11 @@
            "allow_session",
            "deny"
           ],
-          "description": "Use a choice from the pending request’s decisions when present. For Codex and ACP, allow_session uses the agent’s offered session or persistent choice. For other agents, allow_session allows the tool for the rest of the session. Allow approves this once. ACP deny cancels the request when the agent offers no one-time refusal."
+          "description": "Use a choice from the pending request’s decisions when present. For Codex and ACP, allow_session uses the agent’s offered session or persistent choice. When the request has no agent-supplied choices, allow_session allows the tool for the rest of the session. Allow requests one-time approval. ACP deny cancels the request when the agent offers no one-time refusal."
          },
          "note": {
           "type": "string",
-          "description": "A denial note sent to Claude Code or the built-in model loop."
+          "description": "A denial note for Claude Code or the built-in model loop."
          },
          "session": {
           "type": "string",
@@ -2122,7 +2122,7 @@
         "properties": {
          "prompt": {
           "type": "string",
-          "description": "The task every agent receives."
+          "description": "The task for each racer."
          },
          "cwd": {
           "type": "string",
@@ -3068,7 +3068,7 @@
            "read",
            "approve"
           ],
-          "description": "Scopes to grant. A device can grant only scopes it holds. Control grants host-account trust and can start agents in full mode. Approve can allow requested agent actions. Request git explicitly for commit, push and pull request operations. Terminal runs as the host account and can read that account’s files and owner credentials; revoking the device invalidates only its device token."
+          "description": "Scopes to grant. A device can grant only scopes it holds. Control grants host-account trust and can start agents in full mode. Approve can allow requested agent actions. Request git explicitly for commit, push and pull request operations. Terminal runs as the host account and can read that account’s files and owner credentials; revoking the device invalidates its device token."
          },
          "ttl_s": {
           "type": "integer",
@@ -3449,7 +3449,7 @@
   "/v1/peers/{name}/call": {
    "post": {
     "operationId": "peers.call",
-    "summary": "Forward a non-streaming Cortex operation on a safe /v1 route advertised with recognized scope metadata by the peer. Peer, device, terminal, event, chained delegation and delegated-memory operations are excluded. Complete replies retain the peer status and body, and non-JSON bodies use application/octet-stream. A successful forwarded plans.run or plans.cancel returns only id and status to a caller without read scope. A lost reply to a forwarded Git write, session create, spawn, close, restore or memory capture can leave its outcome unknown.",
+    "summary": "Forward a non-streaming Cortex operation on a safe /v1 route advertised with recognized scope metadata by the peer. Peer, device, terminal, event, chained delegation and delegated-memory operations are excluded. When Cortex relays the original reply, it retains the peer status and body and labels non-JSON bodies application/octet-stream. A successful forwarded plans.run or plans.cancel returns only id and status to a caller without read scope. A lost reply to a forwarded Git write, session create, spawn, close, restore or memory capture can leave its outcome unknown.",
     "parameters": [
      {
       "name": "name",

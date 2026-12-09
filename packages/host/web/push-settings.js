@@ -1,7 +1,7 @@
 import { pushEnabled, readPushSettingsState, writePushState } from './push-state.js';
 
 function unavailable() {
-  if (!window.isSecureContext) return 'Notifications need a secure connection. Open this host over HTTPS.';
+  if (!window.isSecureContext) return 'Web Push needs a secure browser context. Open this host over HTTPS.';
   if (!('serviceWorker' in navigator)) return 'This browser does not support Web Push.';
   if (!matchMedia('(display-mode: standalone)').matches && navigator.standalone !== true) {
     return 'Install Cortex as a web app and open it there to turn on notifications.';

@@ -784,7 +784,7 @@ test('the peer operations appear in OpenAPI, the host guide, MCP and the HTTP cl
   const memoryError = api.paths['/v1/sessions/{id}/memory'].post.responses.default;
   assert.deepEqual(Object.keys(memoryError.content), ['application/json']);
   assert.doesNotMatch(memoryError.description, /relayed/);
-  assert.match(guide, /non-JSON bodies use application\/octet-stream/);
+  assert.match(guide, /When Cortex relays the original reply, it retains the peer status and body and labels non-JSON bodies application\/octet-stream/);
   const options = { base: a.base, token: a.token };
   await callOp('peers.add', { name: 'here', url: a.base, token: 'x'.repeat(43) }, options);
   assert.equal((await callOp('peers.list', {}, options)).peers[0].name, 'here');

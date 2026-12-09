@@ -125,7 +125,7 @@ class ClaudeRun {
 
 export const claude = {
   id: 'claude', label: 'Claude Code', vendor: 'Anthropic', runs: 'frontier', transport: 'claude stream-json',
-  approvals: 'Every action Claude Code would prompt for is sent to you.',
+  approvals: 'Cortex can show permission requests it receives from Claude Code.',
   async detect(cfg = {}) { return cliVersion(cfg.command || 'claude'); },
   create: (session, io, cfg) => new ClaudeRun(session, io, cfg),
 };

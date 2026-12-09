@@ -30,17 +30,17 @@ const fail = (err) => {
   process.exit(1);
 };
 
-const HELP = `cortex-host ${VERSION}: run coding agents on this machine and drive them from anywhere.
+const HELP = `cortex-host ${VERSION}: run coding agents on this machine.
 
   cortex-host serve [--port 7717] [--listen 127.0.0.1] [--allow-host <name>]
-  cortex-host url                     print the browser address with the owner token (CORTEX_HOST_URL, or 127.0.0.1 and CORTEX_HOST_PORT)
+  cortex-host url                     print the browser address with a token fragment (CORTEX_HOST_URL, or 127.0.0.1 and CORTEX_HOST_PORT)
   cortex-host pair [--scopes read,approve] [--name LABEL]   create pairing links and a terminal QR
   cortex-host token                   print the host token
   cortex-host agents                  show detected agents and model lists
   cortex-host run <agent> <prompt>    start a session here and follow it [--cwd DIR] [--mode ask|edits|full] [--model M]
   cortex-host ls                      sessions on the host
   cortex-host approve <id> | deny <id> [--note TEXT]
-  cortex-host call <operation> [--field value ...]   any operation, answered as JSON
+  cortex-host call <operation> [--field value ...]   call a request-and-reply operation
   cortex-host ops                     list the operations
   cortex-host mcp                     serve the operations as MCP tools on stdio
 

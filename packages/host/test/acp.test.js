@@ -172,12 +172,12 @@ test('ACP browser approval renders missing context, locations, raw fields and pe
   assert.match(text, /rm -rf/);
   assert.match(text, /Allow persistently/);
   assert.doesNotMatch(text, /Allow for this session/);
-  assert.match(app, /Persistent approval sent to the agent/);
+  assert.match(app, /Persistent approval recorded/);
   const swift = readFileSync(new URL('../../../apps/ios/Cortex/Views/Parts.swift', import.meta.url), 'utf8');
   assert.match(swift, /Allow persistently/);
   assert.match(swift, /Preview context is incomplete/);
   const model = readFileSync(new URL('../../../apps/ios/Cortex/AppModel.swift', import.meta.url), 'utf8');
-  assert.match(model, /Persistent approval sent to the agent/);
+  assert.match(model, /Persistent approval recorded/);
   const adapter = readFileSync(new URL('../src/agents/acp.js', import.meta.url), 'utf8');
   assert.match(adapter, /Supported approval requests use the session’s Cortex approval policy/);
   assert.doesNotMatch(adapter, /Every action the agent asks permission for is sent to you/);

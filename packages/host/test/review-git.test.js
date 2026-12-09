@@ -540,7 +540,7 @@ test('the published Review sentences are upper bounds in every copy', async () =
   const review = [summary, cell('C7'), ...['README.md', 'site/index.md', 'site/index.html'].map(read).map(plain)];
   for (const text of review) {
     assert.match(text, /The host runs Git with some settings of its own, so the list and the patch can differ from `?git status`? and `?git diff`?: some files are listed without their contents, some repository layouts are refused with a reason, and an unusual file name, index state or setting can change how a file is shown or leave it out\./);
-    assert.match(text, /[Ss]ays? when it stopped at its size limits/);
+    assert.match(text, /The review summary identifies truncation at the response character limit or the new-file limit/);
   }
   const copies = [...review, cell('C26'), cell('C200'), cell('C203'), llmsTxt()];
   for (const text of copies) {

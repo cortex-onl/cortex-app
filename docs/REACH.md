@@ -2,7 +2,7 @@
 
 The host listens on `127.0.0.1` unless you name another address. This page is how to reach it from a phone on a Tailscale or WireGuard network you already run. Cortex does not open a tunnel and does not forward a port for you.
 
-The host speaks plain HTTP. Do not bind it to a public address, do not pass `0.0.0.0`, and do not forward a router port to it. Anyone who can open that HTTP address and who has the owner token or a device token can call the host.
+The host speaks plain HTTP. Do not bind it to a public address, do not pass `0.0.0.0`, and do not forward a router port to it. A client that can reach the host and pass its Host check can use an owner token or a device token within its scopes.
 
 ## Bind the host
 
@@ -24,13 +24,13 @@ node packages/host/src/cli.js serve
 
 ## Address for the phone
 
-`url` prints the browser address with the owner token. It uses `CORTEX_HOST_URL` when set, or `http://127.0.0.1` with `CORTEX_HOST_PORT` or port 7717. When starting the host with `serve --port N`, give the client the matching `CORTEX_HOST_URL` or, for loopback, set `CORTEX_HOST_PORT=N`. Set `CORTEX_HOST_URL` to the private-network URL before you print a link for the phone.
+`url` prints the browser address with a token fragment. It uses `CORTEX_HOST_URL` when set, or `http://127.0.0.1` with `CORTEX_HOST_PORT` or port 7717. When starting the host with `serve --port N`, give the client the matching `CORTEX_HOST_URL` or, for loopback, set `CORTEX_HOST_PORT=N`. Set `CORTEX_HOST_URL` to the private-network URL before you print a link for the phone.
 
 ```sh
 CORTEX_HOST_URL=http://ADDR:7717 node packages/host/src/cli.js url
 ```
 
-That link carries the owner token. It is not a pairing code. Open it in a browser that can reach `ADDR`.
+By default that link carries the owner token. It is not a pairing code. Open it in a browser that can reach `ADDR`.
 
 `pair` asks the running host for a one-time phone link, a browser link, and a QR for the phone link. The CLI sends `CORTEX_HOST_URL` as the address it calls. The links use the Host header of that call, or `public_origin` in `config.json` when you set one.
 
@@ -44,6 +44,6 @@ When the package bin `cortex-host` is on `PATH`, the same subcommands are `corte
 
 ## What this does not do
 
-This does not encrypt HTTP. On a network you do not control, terminate TLS in front of the host and set `public_origin` to that exact `https` origin so pairing links keep `https`. The host still checks Host names and still requires a token.
+This does not encrypt HTTP. On a network you do not control, terminate TLS in front of the host and set `public_origin` to that exact `https` origin so pairing links keep `https`. The host still checks Host names and requires a token for authenticated operations.
 
-This does not add a managed relay. A phone that is not on the private network cannot reach the host with these steps.
+This does not add a managed relay.
