@@ -270,8 +270,8 @@ At least one occurrence matches the topic vocabulary or refers to the previous o
 | site/index.html:43 | - | qualified |  | A recorded session you can step through |
 | site/index.html:44 | - | unqualified | site/demo/recording.js:159-285 site/index.html:40-47 recording caption | A recorded Cortex session. |
 | site/index.html:44 | - | unqualified | site/demo/demo.js:42-65 plays events up to the next recorded decision or the end after Allow. | Press Allow to step through it. |
-| site/index.html:46 | - | unqualified | site/index.html:46,52 scripts/shots.mjs:80-106 screenshot alt text, image provenance cannot be checked from the image-free packet | A phone showing an agent asking to edit greet.js, with the change as a red and green diff and the buttons Allow, Deny and Allow for this session |
-| site/index.html:52 | - | unqualified | site/index.html:46,52 scripts/shots.mjs:80-106 screenshot alt text, image provenance cannot be checked from the image-free packet | The iPhone app showing an approval request as a diff |
+| site/index.html:46 | - | unqualified | site/index.html:46,52 alt text for site/shots/web-phone-approval.png, a capture of the framed replay (site/demo) at its first recorded approval by scripts/shots.mjs; the image shows the diff and the Allow and Deny buttons. | A phone showing an agent asking to edit greet.js, with the change as a red and green diff and the buttons Allow and Deny |
+| site/index.html:52 | - | unqualified | site/index.html:46,52 alt text for site/shots/web-phone-approval.png, a capture of the framed replay (site/demo) at its first recorded approval by scripts/shots.mjs; the image shows the diff and the Allow and Deny buttons. | The browser app on a phone showing an approval request as a diff |
 | site/index.html:53 site/index.md:12 | C6 | unqualified |  | Approve. |
 | site/index.html:54 site/index.md:12 README.md:76 docs/CLAIMS.md:18 | C6 | unqualified |  | Browser and iPhone approval cards render available command text and text diffs. |
 | site/index.html:57 | - | unqualified | site/index.html:55-59 existing screenshot alt text | The iPhone app showing one changed file and its patch |

@@ -78,8 +78,8 @@ This replay does not send that request.	site/demo/demo.js:22,83-97 the replay in
 Stay on the recorded pages.	site/demo/demo.js:22,83-97 the replay intercepts fetch and refuses unsupported requests
 Cortex | Run coding agents on your own machine	packages/host/src/server.js:34-60 packages/host/src/hub.js:345-369,393-400 page title for the host process running configured adapters
 Answer requested approvals from an iPhone or a browser tab.	packages/host/web/app.js:223-266 apps/ios/Cortex/Views/Parts.swift:145-243 instruction for the two approval interfaces
-A phone showing an agent asking to edit greet.js, with the change as a red and green diff and the buttons Allow, Deny and Allow for this session	site/index.html:46,52 scripts/shots.mjs:80-106 screenshot alt text, image provenance cannot be checked from the image-free packet
-The iPhone app showing an approval request as a diff	site/index.html:46,52 scripts/shots.mjs:80-106 screenshot alt text, image provenance cannot be checked from the image-free packet
+A phone showing an agent asking to edit greet.js, with the change as a red and green diff and the buttons Allow and Deny	site/index.html:46,52 alt text for site/shots/web-phone-approval.png, a capture of the framed replay (site/demo) at its first recorded approval by scripts/shots.mjs; the image shows the diff and the Allow and Deny buttons.
+The browser app on a phone showing an approval request as a diff	site/index.html:46,52 alt text for site/shots/web-phone-approval.png, a capture of the framed replay (site/demo) at its first recorded approval by scripts/shots.mjs; the image shows the diff and the Allow and Deny buttons.
 Neither needs a token.	packages/host/src/server.js:208-223 the two GET documentation routes return before token authentication
 Approve an edit from a phone	README.md:7 packages/host/web/app.js:223-266 screenshot caption and feature label
 Set up Cortex on this machine for me.	README.md:41-54 packages/host/src/cli.js:82-104 instruction in the paste-to-agent example

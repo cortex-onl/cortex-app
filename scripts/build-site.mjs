@@ -14,7 +14,7 @@ for (const dir of ['site/demo', 'site/shots', 'docs/generated']) mkdirSync(at(di
 
 for (const name of ['app.js', 'app.css', 'tokens.css', 'icon.svg']) copyFileSync(at(`packages/host/web/${name}`), at(`site/demo/${name}`));
 for (const name of ['tokens.css', 'icon.svg']) copyFileSync(at(`packages/host/web/${name}`), at(`site/${name}`));
-for (const name of ['web-phone-approval.png', 'web-desktop-approval.png', 'ios-approval.png', 'ios-race.png', 'ios-changes.png']) copyFileSync(at(`docs/shots/${name}`), at(`site/shots/${name}`));
+for (const name of ['web-phone-approval.png', 'web-desktop-approval.png', 'ios-race.png', 'ios-changes.png']) copyFileSync(at(`docs/shots/${name}`), at(`site/shots/${name}`));
 
 writeFileSync(at('site/demo/index.html'), `<!doctype html>
 <html lang="en" data-theme="light">
