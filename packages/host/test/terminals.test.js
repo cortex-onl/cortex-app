@@ -603,6 +603,33 @@ test('terminal startup tries a later compatible launcher', { timeout: 60000 }, a
   }
 });
 
+test('a terminal open that fails before its shell starts leaves no launcher process behind', { timeout: 60000 }, async (t) => {
+  // Desk R85: a failed open stopped only the launcher's first process, so on macOS BSD script, its input relay and the
+  // shell stayed in the launcher's process group, each holding a PTY. This stand-in never prints the startup line and
+  // leaves a child in that group. After the refusal, no process of the group may remain.
+  const h = await setup(t);
+  const bin = join(h.home, 'silent-bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'script'), '#!/bin/sh\n/bin/sleep 60 &\necho "$!" > "${0%/*}/child.pid"\nwait\n');
+  chmodSync(join(bin, 'script'), 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = bin;
+  try {
+    await h.refuse(501, 'terminal_unavailable', 'POST', root, { cwd: h.project });
+    assert.deepEqual(await h.ok('GET', root), { terminals: [] });
+  } finally { process.env.PATH = path; }
+  const child = Number(readFileSync(join(bin, 'child.pid'), 'utf8'));
+  assert.ok(child > 1);
+  await gone(child);
+  assert.deepEqual(await launcherProcesses(bin), []);
+});
+
+async function launcherProcesses(marker) {
+  const { stdout } = await promisify(execFile)('/bin/ps', ['-A', '-o', 'pid=,stat=,args='],
+    { encoding: 'utf8', timeout: 5000, maxBuffer: 16 * 1024 * 1024 });
+  return stdout.split('\n').filter((line) => line.includes(marker) && !/^\s*\d+\s+Z/.test(line)).map((line) => line.trim());
+}
+
 test('terminal startup refuses a shell that exits immediately', { timeout: 60000 }, async (t) => {
   const h = await setup(t);
   const shell = process.env.SHELL;

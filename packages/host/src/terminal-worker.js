@@ -94,9 +94,13 @@ async function stop() {
   if (!hostGone) hostLifetime.write('C');
   const pty = await startup;
   let clean = pty && (linux ? !await stopLinuxPty(pty) : await stopMacPty(pty));
-  if (!pty && child.pid && !exited) {
-    // This is the worker's direct child, before a PTY could be verified.
-    try { child.kill('SIGKILL'); } catch { /* It may have just exited. */ }
+  if (!pty && child.pid && child.exitCode === null && child.signalCode === null) {
+    // Before a PTY could be verified, end the launcher's whole process group. The worker created it (detached),
+    // and its ID stays reserved while this unreaped leader exists. Killing only the leader left BSD script, its
+    // input relay and the shell holding a PTY.
+    try { process.kill(-child.pid, 'SIGKILL'); } catch {
+      try { child.kill('SIGKILL'); } catch { /* It may have just exited. */ }
+    }
   }
   if (!exited && child.pid) {
     await Promise.race([new Promise((resolve) => child.once('exit', resolve)), delay(250)]);
