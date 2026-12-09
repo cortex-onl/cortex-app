@@ -3068,7 +3068,7 @@
            "read",
            "approve"
           ],
-          "description": "Scopes to grant. A device can grant only scopes it holds. Control grants host-account trust and can start agents in full mode. Approve can allow requested agent actions. Request git explicitly for commit, push and pull request operations. Terminal runs as the host account and can read that account’s files and owner credentials; revoking the device invalidates its device token."
+          "description": "Scopes to grant. When pairing scopes are omitted, the host uses read and approve if the issuer holds both. A device can grant only scopes it holds. Control grants host-account trust and can start agents in full mode. Approve can allow requested agent actions. Request git explicitly for commit, push and pull request operations. Terminal runs as the host account and can read that account’s files and owner credentials; revoking the device invalidates its device token."
          },
          "ttl_s": {
           "type": "integer",

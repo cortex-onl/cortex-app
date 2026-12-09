@@ -41,7 +41,7 @@ export const SITE_GUIDE = [
   ['C4', 'Cortex shows supported Codex app-server command approvals and human checkpoints. The exec JSON fallback runs without Cortex approval prompts. Full runs without an approval wait.'],
   ANDROID_SOURCE,
   ['C24', 'The host listens on 127.0.0.1 unless you set --listen. docs/REACH.md is the guide for a Tailscale or WireGuard address you already run. The host speaks plain HTTP. Do not bind a public address or forward a router port.'],
-  ['C181', 'Pair a phone from Devices, or with the CLI. Each invitation expires and works once. The default scopes are read and approve.'],
+  ['C181', 'Pair a phone from Devices, or with the CLI. Each invitation expires and works once. When pairing scopes are omitted, the host uses read and approve if the issuer holds both. The admin-only Devices screen preselects admin.'],
   ['C170', 'When an approval is requested, the host can send the push service an encrypted message containing only the message type, session ID and approval ID for each eligible Web Push subscription.'],
   ['C25', OWNER_TOKEN],
 ];
@@ -64,7 +64,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p();
   p(`- Base URL: \`${base}\` (the person may give you another).`);
   p('- For `devices.claim`, omit the `Authorization` header and send the one-time pairing code in a JSON body. All other `/v1` operations require a token in the `Authorization` header. Configured browser origins can preflight without a token. The `Bearer ` prefix is accepted. A header that is only `Bearer` is empty and is refused. The owner token, printed by `node packages/host/src/cli.js token` from a checkout when `CORTEX_HOST_TOKEN` is unset, grants every scope. Device tokens grant the scopes returned at claim. At startup the host requires an existing owner token entry to be a regular file. An empty or whitespace token file is replaced, and the warning omits the new token.');
-  p('- Device pairing defaults to read and approve. Request git explicitly for commit, push and pull request operations and terminal explicitly for interactive shells and their live output.');
+  p('- When pairing scopes are omitted, the host uses read and approve if the issuer holds both. The admin-only Devices screen preselects admin. Request git explicitly for commit, push and pull request operations and terminal explicitly for interactive shells and their live output.');
   p(`- ${REFUSAL} A field error can also name the field. ${PEER_REFUSAL} ${BODY_LIMIT} ${PAIRING_BODY_LIMIT}`);
   p('- From a checkout on the host machine, use `node packages/host/src/cli.js call <operation> --field value` or `node packages/host/src/cli.js mcp` for request-and-reply operations. When the package bin is on PATH, those commands are `cortex-host call` and `cortex-host mcp`. Live event feeds are HTTP only.');
   p();
@@ -136,7 +136,7 @@ export function llmsTxt(base = 'http://127.0.0.1:7717') {
   p();
   p(OWNER_TOKEN);
   p();
-  p('By default, session metadata and event logs use plain text files under `~/.cortex/host/sessions/<id>/`. The host also attempts a Git checkpoint of the session folder before each turn and after it completes or fails, except after a turn cut short by a host restart. Checkpoints are meant to leave out files the project’s Git ignore rules cover, and can still hold some of them, including files ignored after a checkpoint was taken. Restore can overwrite, recreate or delete files in the session folder to match a checkpoint, and can overwrite or recreate an ignored file. Checkpoints are Git objects under `~/.cortex/host/checkpoints`. `CORTEX_HOST_HOME` changes the host folder.');
+  p('By default, session metadata and event logs use plain text files under `~/.cortex/host/sessions/<id>/`. The host also attempts a Git checkpoint of the session folder before each turn and after it completes or fails, except after a turn cut short by a host restart. Checkpoints are meant to leave out files the project’s Git ignore rules cover, and can still hold some of them, including files ignored after a checkpoint was taken. Restore can overwrite, recreate or delete files in the session folder to match a checkpoint, and can overwrite, recreate or delete an ignored file. Checkpoints are Git objects under `~/.cortex/host/checkpoints`. `CORTEX_HOST_HOME` changes the host folder.');
   p();
   p('The host has no telemetry, analytics or update check. To list models, the host can contact the model servers you configure and the built-in Ollama and LM Studio addresses on 127.0.0.1. When Cortex dispatches a turn, the session’s agent ID selects its adapter. If you change what that ID names, a resumed session’s next turn can go to the new server or agent. The browser and iPhone load Git status in the live Changes view of a Git checkout. When the GitHub CLI is installed, Git status can run `gh auth status`, which can make network requests. In the built-in model loop, the session’s messages, tool definitions, tool results and the folder path go to the session’s model server. If Node is set to use a proxy from the environment (`NODE_USE_ENV_PROXY`), the host’s HTTP requests, to model servers, peers and the push service included, can go through that proxy, and the proxy can read any request sent over plain HTTP.');
   p();

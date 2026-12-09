@@ -1215,13 +1215,16 @@ test('Codex records a requested allow separately when the terminal has exited', 
 test('the iPhone mode help says what the browser says about each mode', () => {
   const swift = readFileSync(new URL('../../../apps/ios/Cortex/Views/Screens.swift', import.meta.url), 'utf8');
   const web = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+  const replay = readFileSync(new URL('../../../site/demo/app.js', import.meta.url), 'utf8');
   for (const mode of ['ask', 'edits', 'full']) {
     const phone = new RegExp(`\\("${mode}", "[^"]+", "([^"]*)"\\)`).exec(swift)?.[1];
     const browser = new RegExp(`\\['${mode}', '[^']+', '([^']*)'\\]`).exec(web)?.[1];
     assert.ok(phone && browser, `${mode} help is present on both clients`);
     assert.equal(phone, browser, `${mode} help`);
+    assert.ok(replay.includes(browser), `${mode} help in the replay`);
   }
   const ask = new RegExp('\\("ask", "[^"]+", "([^"]*)"\\)').exec(swift)[1];
+  assert.ok(ask.startsWith('The local tool loop asks about edits and commands unless you allowed that tool for this session.'));
   assert.match(ask, /one-time approval for supported patches with a complete preview and verified in-folder targets, and rechecks the paths on Allow/);
   assert.match(ask, /ask Codex to turn web search off and to start no MCP servers/);
   assert.match(ask, /tries to stop the turn when it sees a web search or MCP tool item/);

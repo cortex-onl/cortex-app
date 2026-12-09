@@ -5,7 +5,7 @@ Each row is a distinct sentence (with every place it appears) that names where d
 "Qualified" means the sentence carries a qualifier from the script's list; review still checks it. An unqualified sentence carries a claim tag or a
 note in `scripts/promise-sweep-notes.tsv` naming the code that bounds it. Reviewers: report any such sentence in a published copy that is missing here.
 
-Listed: 872. Unqualified: 643. Unqualified without a claim tag: 394.
+Listed: 872. Unqualified: 640. Unqualified without a claim tag: 392.
 
 | Where | Claim | Kind | Bound (untagged, unqualified) | Sentence |
 |---|---|---|---|---|
@@ -40,6 +40,7 @@ Listed: 872. Unqualified: 643. Unqualified without a claim tag: 394.
 | site/demo/app.js:624 packages/host/web/app.js:624 | - | unqualified | packages/host/web/app.js:615-626 packages/host/src/hub.js:499-513 worktree removal and forced-removal confirmation questions | Discard the local files and changes in this worktree, including ignored files and submodules? |
 | site/demo/app.js:635 packages/host/web/app.js:635 apps/ios/Cortex/Models.swift:94 | - | unqualified | packages/host/src/agents/local.js:328-337 label for an available configured model adapter | Configured model server |
 | site/demo/app.js:636 packages/host/web/app.js:636 apps/ios/Cortex/Models.swift:96 | - | unqualified | packages/host/src/agents/claude.js:36-45 packages/host/src/agents/codex.js:33-40 packages/host/src/agents/acp.js:92-102 vendor process inherits login configuration and handles sign-in | Uses the agent’s own login |
+| site/demo/app.js:638 packages/host/web/app.js:638 apps/ios/Cortex/Views/Screens.swift:480 | - | qualified |  | The local tool loop asks about edits and commands unless you allowed that tool for this session. |
 | site/demo/app.js:638 packages/host/web/app.js:638 apps/ios/Cortex/Views/Screens.swift:480 | - | unqualified | packages/host/src/agents/codex-app-server.js:9-24,74-79,110-125 packages/host/src/agents/codex.js:30-38 sends the selected mode to Codex and leaves full-mode search and MCP settings to Codex configuration | Cortex requests read-only access from the Codex app server. |
 | site/demo/app.js:638 packages/host/web/app.js:638 apps/ios/Cortex/Views/Screens.swift:480 | - | unqualified | packages/host/src/agents/codex-app-server.js:203-267 packages/host/src/agents/codex-approval.js:130-178 offers the supported review choices and rechecks approved patch targets | Cortex offers one-time approval for supported patches with a complete preview and verified in-folder targets, and rechecks the paths on Allow. |
 | site/demo/app.js:638 packages/host/web/app.js:638 apps/ios/Cortex/Views/Screens.swift:480 | - | unqualified | packages/host/src/agents/codex-app-server.js:203-267 packages/host/src/agents/codex-approval.js:130-178 offers the supported review choices and rechecks approved patch targets | Cortex shows supported command approvals. |
@@ -131,7 +132,7 @@ Listed: 872. Unqualified: 643. Unqualified without a claim tag: 394.
 | site/index.html:121 site/index.md:55 site/llms.txt:21 README.md:195 docs/REACH.md:5 docs/SUPERIORITY.md:58 docs/generated/cortex-host.llms.txt:60 packages/host/src/docs.js:43 packages/host/src/docs.js:108 | C24 | unqualified |  | The host speaks plain HTTP. |
 | site/index.html:121 site/index.md:55 site/llms.txt:21 README.md:195 packages/host/src/docs.js:43 | C24 | unqualified |  | Do not bind a public address or forward a router port. |
 | site/index.html:122 site/index.md:56 site/llms.txt:23 docs/REACH.md:41 packages/host/src/docs.js:44 | C181 | unqualified |  | Each invitation expires and works once. |
-| site/index.html:122 site/index.md:56 site/llms.txt:23 docs/REACH.md:41 packages/host/src/docs.js:44 | C181 | unqualified |  | The default scopes are read and approve. |
+| site/index.html:122 site/index.md:56 site/llms.txt:23 README.md:215 docs/CLAIMS.md:83 docs/REACH.md:41 docs/generated/cortex-host.llms.txt:11 docs/generated/cortex-host.llms.txt:418 docs/generated/openapi.json:3071 packages/host/src/docs.js:44 packages/host/src/ops.js:191 | C181 C182 | qualified |  | When pairing scopes are omitted, the host uses read and approve if the issuer holds both. |
 | site/index.html:127 site/index.md:58 | C26 | unqualified |  | What it does with your data |
 | site/index.html:129 site/index.md:60 README.md:249 docs/CLAIMS.md:38 | C25 | unqualified |  | All other /v1 operations require a token. |
 | site/index.html:129 site/index.md:60 README.md:249 docs/CLAIMS.md:38 docs/generated/cortex-host.llms.txt:10 packages/host/src/docs.js:66 | C25 | qualified |  | Configured browser origins can preflight without a token. |
@@ -159,7 +160,7 @@ Listed: 872. Unqualified: 643. Unqualified without a claim tag: 394.
 | site/index.html:135 site/index.md:66 | C29 | unqualified |  | By default, sessions are plain text files under ~/.cortex/host/sessions. |
 | site/index.html:135 site/index.md:66 README.md:256 docs/generated/cortex-host.llms.txt:498 packages/host/src/docs.js:139 | C200 | qualified |  | The host also attempts a Git checkpoint of the session folder before each turn and after it completes or fails, except after a turn cut short by a host restart. |
 | site/index.html:135 site/index.md:66 README.md:256 docs/CLAIMS.md:56 docs/generated/cortex-host.llms.txt:498 packages/host/src/docs.js:139 | C200 | qualified |  | Checkpoints are meant to leave out files the project’s Git ignore rules cover, and can still hold some of them, including files ignored after a checkpoint was taken. |
-| site/index.html:135 site/index.md:66 README.md:256 docs/CLAIMS.md:56 docs/generated/cortex-host.llms.txt:498 packages/host/src/docs.js:139 | C200 | qualified |  | Restore can overwrite, recreate or delete files in the session folder to match a checkpoint, and can overwrite or recreate an ignored file. |
+| site/index.html:135 site/index.md:66 README.md:256 docs/CLAIMS.md:56 docs/generated/cortex-host.llms.txt:498 packages/host/src/docs.js:139 | C200 | qualified |  | Restore can overwrite, recreate or delete files in the session folder to match a checkpoint, and can overwrite, recreate or delete an ignored file. |
 | site/index.html:135 site/index.md:66 README.md:256 docs/generated/cortex-host.llms.txt:498 packages/host/src/docs.js:139 | C201 | unqualified |  | Checkpoints are Git objects under ~/.cortex/host/checkpoints. |
 | site/index.html:136 site/index.md:67 | C30 | unqualified |  | Commands from the built-in model loop run without a sandbox. |
 | site/index.html:136 site/index.md:67 README.md:257 | C3 | qualified |  | They ask in ask and edits unless you allowed that command tool for the session. |
@@ -228,7 +229,7 @@ Listed: 872. Unqualified: 643. Unqualified without a claim tag: 394.
 | README.md:104 | C202 | unqualified |  | In the browser and iPhone session timeline, Changes between checkpoints compares the folder at a turn’s start and end, and Restore to before this turn asks for confirmation. |
 | README.md:106 | C201 | qualified |  | Restore can overwrite checkpointed files and remove files added since the checkpoint. |
 | README.md:106 | C208 | qualified |  | It uses recorded file and recreated directory modes, and refuses when the original folder has been replaced or the recorded permissions cannot be applied safely. |
-| README.md:106 | C203 | qualified |  | Restore is meant to leave paths excluded by the folder’s .gitignore and the containing repository’s info/exclude alone, and can still overwrite or recreate an ignored file. |
+| README.md:106 | C203 | qualified |  | Restore is meant to leave paths excluded by the folder’s .gitignore and the containing repository’s info/exclude alone, and can still overwrite, recreate or delete an ignored file. |
 | README.md:106 | C204 | qualified |  | The host refuses restore while a turn is running or waiting for approval in the folder. |
 | README.md:106 | C205 | qualified |  | A successful restore returns a negative checkpoint number as saved_as, which you can pass as turn with at: "start" to undo it while that checkpoint is retained. |
 | README.md:106 | C209 | qualified |  | If a restore stops partway through, the host reports the undo number and blocks new turns and worktree removal in the overlapping workspace until recovery. |
@@ -319,7 +320,7 @@ Listed: 872. Unqualified: 643. Unqualified without a claim tag: 394.
 | README.md:213 | C181 | unqualified |  | Scan the QR with the iPhone Camera app to open the pairing link in Cortex, or paste the phone link into Cortex. |
 | README.md:213 | C181 | unqualified |  | An iPhone invitation must include read. |
 | README.md:213 | C182 | unqualified |  | Each invitation expires and works once across both links. |
-| README.md:215 | C182 | unqualified |  | The default scopes let the device view sessions and answer approvals. |
+| README.md:215 | C182 | unqualified |  | The read and approve scopes let the device view sessions and answer approvals. |
 | README.md:215 | C182 | qualified |  | It can start and prompt agents in full, which can run actions under the host account without an approval wait. |
 | README.md:215 | C182 | unqualified |  | It also lets a device interrupt and close sessions, start races, and restore checkpoints. |
 | README.md:215 | C182 | unqualified |  | Give admin to devices that should list, revoke or pair devices. |
@@ -438,7 +439,7 @@ Listed: 872. Unqualified: 643. Unqualified without a claim tag: 394.
 | docs/CLAIMS.md:57 | C201 | unqualified |  | Restore uses a separate bare Git repository, preserves the project repository’s metadata, and restores or removes checkpointed files |
 | docs/CLAIMS.md:58 | C202 | unqualified |  | The browser and iPhone review the folder between a turn’s checkpoints and ask before restoring. |
 | docs/CLAIMS.md:59 | C203 | qualified |  | Checkpoints are meant to omit paths excluded by the folder’s .gitignore and the containing repository’s info/exclude. |
-| docs/CLAIMS.md:59 | C203 | qualified |  | Restore is meant to leave ignored paths alone and can still overwrite or recreate an ignored file |
+| docs/CLAIMS.md:59 | C203 | qualified |  | Restore is meant to leave ignored paths alone and can still overwrite, recreate or delete an ignored file |
 | docs/CLAIMS.md:60 | C204 | qualified |  | Restore refuses while a turn runs or waits for approval in an overlapping folder |
 | docs/CLAIMS.md:61 | C205 | qualified |  | Restore saves the current checkpointable files and returns an undo number while the saved checkpoint is retained |
 | docs/CLAIMS.md:62 | C206 | unqualified |  | A skipped checkpoint records the reason. |
@@ -477,7 +478,7 @@ Listed: 872. Unqualified: 643. Unqualified without a claim tag: 394.
 | docs/CLAIMS.md:82 | C181 | unqualified |  | The iPhone accepts invitations with read and connects after a successful Keychain write |
 | docs/CLAIMS.md:83 | C182 | unqualified |  | Pairing codes expire and are single use. |
 | docs/CLAIMS.md:83 | C182 | qualified |  | The host caps failed code attempts and enforces read, approve, control, admin, git and terminal scopes with scope-limited delegation. |
-| docs/CLAIMS.md:83 | C182 | unqualified |  | The owner holds all scopes and default device pairing grants read and approve. |
+| docs/CLAIMS.md:83 | C182 | unqualified |  | The owner holds all scopes. |
 | docs/CLAIMS.md:83 | C182 | qualified |  | Approve can answer agent approval requests |
 | docs/CLAIMS.md:84 | C183 | qualified |  | The Devices view can revoke a paired token. |
 | docs/CLAIMS.md:84 | C183 | unqualified |  | On revoke the host detaches that token’s event listener before destroying the response, stops starting push deliveries for that device and rejects subsequent calls using it |
@@ -640,7 +641,6 @@ Listed: 872. Unqualified: 643. Unqualified without a claim tag: 394.
 | docs/generated/cortex-host.llms.txt:10 packages/host/src/docs.js:66 | - | qualified |  | The owner token, printed by node packages/host/src/cli.js token from a checkout when CORTEX_HOST_TOKEN is unset, grants every scope. |
 | docs/generated/cortex-host.llms.txt:10 packages/host/src/docs.js:66 | - | unqualified | packages/host/src/devices.js:56-69,121-142 scoped device record and returned device credential have the same scopes | Device tokens grant the scopes returned at claim. |
 | docs/generated/cortex-host.llms.txt:10 packages/host/src/docs.js:66 | - | unqualified | packages/host/src/owner-token.js:28-54 empty existing file gets a replacement and a fixed warning with no token value | An empty or whitespace token file is replaced, and the warning omits the new token. |
-| docs/generated/cortex-host.llms.txt:11 | - | unqualified | packages/host/src/ops.js:189-194 packages/host/src/devices.js:90-105 read and approve are the invitation default scopes | Device pairing defaults to read and approve. |
 | docs/generated/cortex-host.llms.txt:32 packages/host/src/docs.js:80 | - | unqualified | packages/host/src/docs.js:79-94 packages/host/src/hub.js:373-400,619-645 agent instructions for keeping the identifier, prompting and asking the person | Keep the returned id. |
 | docs/generated/cortex-host.llms.txt:33 packages/host/src/docs.js:81 | - | unqualified | packages/host/src/hub.js:702-733 wait enumerates attention, idle or closed and timeout reasons | It returns for a finished or failed turn, a pending approval, an idle or closed session, or a timeout. |
 | docs/generated/cortex-host.llms.txt:34 packages/host/src/docs.js:82 | - | qualified |  | If an approval is pending, tell the person what the agent wants to do (pending_permissions[].input and pending_permissions[].cwd) and send their answer with permissions.decide. |
@@ -773,7 +773,7 @@ Listed: 872. Unqualified: 643. Unqualified without a claim tag: 394.
 | docs/generated/openapi.json:3094 packages/host/src/docs.js:216 | - | unqualified | packages/host/src/server.js:238-264 pairing request uses a body code and authorization parsing rejects an empty token | Authenticate with the pairing code in the JSON body. |
 | packages/host/src/docs.js:34 | - | qualified |  | > Cortex runs supported coding agents on the machine where your code lives. |
 | packages/host/src/docs.js:66 | - | unqualified | packages/host/src/server.js:238-264 pairing request uses a body code and authorization parsing rejects an empty token | - For devices.claim, omit the Authorization header and send the one-time pairing code in a JSON body. |
-| packages/host/src/docs.js:67 | - | unqualified | packages/host/src/ops.js:189-194 packages/host/src/devices.js:90-105 read and approve are the invitation default scopes | - Device pairing defaults to read and approve. |
+| packages/host/src/docs.js:67 | - | qualified |  | - When pairing scopes are omitted, the host uses read and approve if the issuer holds both. |
 | packages/host/src/docs.js:88 | - | unqualified | packages/host/src/docs.js:79-94 packages/host/src/hub.js:373-400,619-645 agent instructions for keeping the identifier, prompting and asking the person | - The person decides approvals. |
 | packages/host/src/docs.js:89 | - | qualified |  | Usable ACP requests follow the host mode and can become prompts; automatic allowance requires an offered one-time choice. … Cortex shows the patch. |
 | packages/host/src/docs.js:92 | - | unqualified | packages/host/src/docs.js:79-94 packages/host/src/hub.js:373-400,619-645 agent instructions for keeping the identifier, prompting and asking the person | - Tell the person which model server or vendor CLI you will use. |

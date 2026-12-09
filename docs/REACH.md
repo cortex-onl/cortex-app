@@ -38,7 +38,7 @@ By default that link carries the owner token. It is not a pairing code. Open it 
 CORTEX_HOST_URL=http://ADDR:7717 node packages/host/src/cli.js pair --scopes read,approve --name "Phone"
 ```
 
-Scan the QR with the iPhone Camera app, or paste the phone link into Cortex. For a browser, open the browser link. Each invitation expires and works once. The default scopes are `read` and `approve`.
+Scan the QR with the iPhone Camera app, or paste the phone link into Cortex. For a browser, open the browser link. Each invitation expires and works once. When pairing scopes are omitted, the host uses read and approve if the issuer holds both. The admin-only Devices screen preselects admin.
 
 When the package bin `cortex-host` is on `PATH`, the same subcommands are `cortex-host serve`, `cortex-host url` and `cortex-host pair`. A source checkout does not put that name on `PATH` by itself. Use `node packages/host/src/cli.js` there.
 

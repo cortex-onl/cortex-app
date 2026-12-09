@@ -552,7 +552,7 @@ test('the published Review sentences are upper bounds in every copy', async () =
     }
   }
   for (const text of [read('README.md'), read('site/index.md'), plain(read('site/index.html')), cell('C200'), llmsTxt()]) {
-    assert.match(text, /Restore can overwrite, recreate or delete files in the session folder to match a checkpoint, and can overwrite or recreate an ignored file/);
+    assert.match(text, /Restore can overwrite, recreate or delete files in the session folder to match a checkpoint, and can overwrite, recreate or delete an ignored file/);
   }
   // Site round 21 codex F2: mode 0600 holds only where the file system enforces POSIX file modes; on Windows the host does not limit access.
   for (const text of [read('README.md'), read('site/index.md'), read('site/index.html'), llmsTxt()].map(plain)) {

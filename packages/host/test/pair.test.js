@@ -620,6 +620,12 @@ test('the device file is private and contains hashes while the list omits them',
 test('owner keeps all scopes and devices can delegate only scopes they hold', async (t) => {
   const host = await setup(t);
   const { token: admin } = await host.device(['admin']);
+  const { token: delegator } = await host.device(['admin', 'read', 'approve']);
+  const omitted = await host.call('POST', '/v1/devices/pairings', {}, { token: admin });
+  assert.equal(omitted.status, 403);
+  assert.equal(omitted.data.error.code, 'scope_missing');
+  const defaults = await host.ok('POST', '/v1/devices/pairings', {}, { token: delegator });
+  assert.deepEqual((await host.claim(defaults.code)).scopes, ['read', 'approve']);
   const { token: approver } = await host.device(['approve']);
   const { token: controller } = await host.device(['control']);
   const forbidden = await host.call('POST', '/v1/devices/pairings', { scopes: ['control'] }, { token: admin });
@@ -927,6 +933,19 @@ test('a rejected disarm shows the switch error in the Hosts view', async (t) => 
 test('public pairing guidance describes HTTPS and the authority of a scoped device', () => {
   const readme = readFileSync(new URL('../../../README.md', import.meta.url), 'utf8');
   const cliSource = readFileSync(cli, 'utf8');
+  const defaults = 'When pairing scopes are omitted, the host uses read and approve if the issuer holds both.';
+  const devices = 'The admin-only Devices screen preselects admin.';
+  for (const file of ['README.md', 'docs/CLAIMS.md', 'docs/REACH.md', 'site/index.html', 'site/index.md',
+    'site/llms.txt', 'packages/host/src/docs.js', 'docs/generated/cortex-host.llms.txt']) {
+    const copy = readFileSync(new URL('../../../' + file, import.meta.url), 'utf8');
+    assert.ok(copy.includes(defaults), file);
+    assert.ok(copy.includes(devices), file);
+    assert.doesNotMatch(copy, /The default scopes are read and approve|Device pairing defaults to read and approve/, file);
+  }
+  for (const file of ['packages/host/src/ops.js', 'docs/generated/openapi.json']) {
+    const copy = readFileSync(new URL('../../../' + file, import.meta.url), 'utf8');
+    assert.ok(copy.includes(defaults), file);
+  }
   assert.match(readme, /Use HTTPS when pairing over a network/);
   assert.match(readme, /HTTP sends the pairing code, device token and host traffic in plaintext/);
   assert.match(readme, /preserve the public Host and Origin/);
@@ -974,6 +993,8 @@ test('the browser Devices view lists, displays the pairing QR and revokes', asyn
   await form.handlers.submit({ preventDefault() {} });
   const qr = await view.waitFor((node) => node.tag === 'img' && node.attrs.get('alt') === 'Phone pairing QR');
   assert.match(decodeURIComponent(qr.attrs.get('src')), /^data:image\/svg\+xml,<svg /);
+  const browserLink = await view.waitFor((node) => node.tag === 'input' && node.value?.includes('#pair='));
+  assert.deepEqual((await host.claim(new URL(browserLink.value).hash.slice('#pair='.length))).scopes, ['admin']);
   const revoke = await view.waitFor((node) => node.tag === 'button' && node.children.some((child) => child.text === 'Revoke'));
   await revoke.handlers.click();
   assert.equal((await host.ok('GET', '/v1/devices')).devices.find(({ id }) => id === device.id).revoked_at !== null, true);

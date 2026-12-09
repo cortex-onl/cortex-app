@@ -491,6 +491,42 @@ test('repository-local excludes apply below the root of a linked worktree', asyn
   assert.equal(read(repo, '.git/info/exclude'), exclude);
 });
 
+test('restoring a start checkpoint can delete a file ignored only by linked worktree config', async () => {
+  const repo = workspace();
+  const cwd = workspace();
+  git(repo, 'init', '-q');
+  git(repo, 'config', 'extensions.worktreeConfig', 'true');
+  git(repo, 'config', '--local', 'core.ignorecase', 'false');
+  write(repo, '.gitignore', 'extra.txt\n');
+  git(repo, 'add', '.gitignore');
+  git(repo, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'ignore fixture');
+  git(repo, 'worktree', 'add', '--detach', cwd);
+  git(cwd, 'config', '--worktree', 'core.ignorecase', 'true');
+  assert.equal(git(cwd, 'config', '--local', 'core.ignorecase').toString().trim(), 'false');
+  assert.equal(git(cwd, 'config', '--worktree', 'core.ignorecase').toString().trim(), 'true');
+
+  const path = await session(cwd, 'mock');
+  assert.equal((await turn(path)).reason, 'turn_completed');
+  assert.ok((await checkpoints(path)).checkpoints.some((entry) => entry.turn === 1 && entry.at === 'start'));
+  const contents = 'ignored worktree fixture\n';
+  write(cwd, 'Extra.txt', contents);
+  assert.equal(git(cwd, 'check-ignore', 'Extra.txt').toString().trim(), 'Extra.txt');
+  const { saved_as } = await restore(path, 1, 'start');
+  assert.ok(!existsSync(join(cwd, 'Extra.txt')));
+  await restore(path, saved_as, 'start');
+  assert.equal(read(cwd, 'Extra.txt'), contents);
+
+  const clause = /can (?:still )?overwrite, recreate or delete an ignored file/g;
+  for (const [file, count] of [
+    ['README.md', 2], ['docs/CLAIMS.md', 2], ['packages/host/src/docs.js', 1],
+    ['docs/generated/cortex-host.llms.txt', 1], ['site/index.html', 1], ['site/index.md', 1],
+  ]) {
+    const copy = readFileSync(new URL('../../../' + file, import.meta.url), 'utf8');
+    assert.equal([...copy.matchAll(clause)].length, count, file);
+    assert.doesNotMatch(copy, /overwrite or recreate an ignored file/, file);
+  }
+});
+
 test('restore refuses to replace an empty ignored directory', async () => {
   const cwd = workspace();
   write(cwd, 'slot', 'checkpointed file');
