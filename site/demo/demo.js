@@ -1,5 +1,5 @@
-// Replay the saved session in this page. The browser app’s /v1 calls are answered here,
-// step by step, from the recording.
+// Replay the saved session in this page. The browser app’s /v1 calls are answered here.
+// Deny events are simulated in the page.
 (() => {
   const R = window.CORTEX_RECORDING;
   window.CORTEX_DEMO = true;

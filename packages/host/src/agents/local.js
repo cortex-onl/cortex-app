@@ -79,7 +79,7 @@ class LocalRun {
       content: `You are a coding agent working in the folder ${session.cwd} on the user's own machine. Use the tools to read files, change files and run commands. Paths are relative to that folder. Read before you edit. Keep answers short. When the task is done, say what you did and what you verified.`,
     }];
     this.children = new Set();
-    // The address this session's conversation goes to, recorded just before its first completion request. If the
+    // The model server address saved before the first completion request. If the
     // configured address for the same ID changes later, the session sends nothing to the new one, so its saved
     // history and tool results stay with the server they were sent to (site round 17 codex F5). A session saved
     // with history but no record cannot say where that history went, so it sends nothing (site round 18 codex F4).
@@ -147,7 +147,7 @@ class LocalRun {
       this.server = this.def.base_url;
     }
     if (this.server !== this.def.base_url) {
-      const e = new Error(`This session's conversation went to ${this.server}, and ${this.def.label} is now configured at ${this.def.base_url}, so nothing was sent.`);
+      const e = new Error(`This session is bound to ${this.server}, and ${this.def.label} is now configured at ${this.def.base_url}, so nothing was sent.`);
       e.code = 'model_server_changed'; e.fix = 'Start a new session to use the new address, or set the address back.';
       throw e;
     }

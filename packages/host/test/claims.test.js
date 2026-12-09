@@ -597,3 +597,72 @@ test('the promise sweep refuses a new unqualified data sentence that has no tag 
   assert.match(result.stderr, /PROMISE-SWEEP\.md is stale/);
   assert.match(result.stderr, /no claim tag or bound note: site\/index\.md:\d+: The fixture token never leaves this machine\./);
 });
+
+test('the promise sweep lists the round 23 findings in their published copies', () => {
+  const list = readFileSync(join(repo, 'docs/PROMISE-SWEEP.md'), 'utf8').split('\n');
+  const findings = [
+    ['Cortex requests that the agent stop.', 'site/demo/app.js', 'packages/host/web/app.js', 'apps/ios/Cortex/Views/Screens.swift'],
+    ['In a Git checkout, see the session folder’s changes since the last commit, or against an empty tree before the first commit, as a bounded patch.', 'site/index.html', 'site/index.md', 'README.md'],
+    ['Return a bounded patch.', 'packages/host/src/ops.js', 'docs/generated/cortex-host.llms.txt', 'docs/generated/openapi.json'],
+    ['Review a bounded patch of the changes in a Git checkout since its last commit, as described under Review', 'site/index.html', 'site/index.md'],
+    ['The claim call POST /v1/pair accepts a one-time code in the JSON body.', 'site/index.html', 'site/index.md', 'README.md'],
+    ['CORTEX_HOST_HOME changes the host folder.', 'site/index.html', 'site/index.md'],
+    ['They go ahead in full.', 'site/index.html', 'site/index.md'],
+    ['The site configuration sets a Content Security Policy with a same-origin default.', 'site/index.html', 'site/index.md', 'docs/CLAIMS.md'],
+    ['The local tool loop asks about edits and commands unless you allowed that tool for this session.', 'site/demo/app.js', 'packages/host/web/app.js', 'apps/ios/Cortex/Views/Screens.swift'],
+    ['Control grants host-account trust.', 'site/demo/app.js', 'packages/host/web/app.js'],
+    ['Terminal runs a shell as the host account.', 'site/demo/app.js', 'packages/host/web/app.js'],
+    ['Ask and edits ask Codex to turn web search off and to start no MCP servers.', 'site/demo/app.js', 'packages/host/web/app.js', 'apps/ios/Cortex/Views/Screens.swift'],
+    ['The exec JSON fallback records reported edits after the folder and link checks.', 'site/demo/app.js', 'packages/host/web/app.js', 'apps/ios/Cortex/Views/Screens.swift'],
+    ['The choice is kept in this browser and nowhere else.', 'site/site.js'],
+    ['Live event feeds use HTTP.', 'site/index.html', 'site/index.md', 'README.md'],
+    ['Use HTTP for live event feeds.', 'site/llms.txt', 'packages/host/src/docs.js'],
+    ['The host rechecks the recorded folder’s identity before file I/O.', 'README.md', 'packages/host/src/docs.js', 'docs/generated/cortex-host.llms.txt'],
+    ['Every ancestor of the push directory is checked.', 'packages/host/src/docs.js', 'docs/generated/cortex-host.llms.txt'],
+    ['That request carries the method id.', 'packages/host/src/docs.js', 'docs/generated/cortex-host.llms.txt'],
+    ['If you change what that ID names, a resumed session’s next turn can go to the new server or agent.', 'site/index.html', 'site/index.md', 'README.md', 'docs/CLAIMS.md', 'packages/host/src/docs.js', 'docs/generated/cortex-host.llms.txt'],
+    ['Replay the saved session in this page.', 'site/demo/demo.js'],
+    ['The browser app’s /v1 calls are answered here.', 'site/demo/demo.js'],
+    ['Deny events are simulated in the page.', 'site/demo/demo.js'],
+    ['The recorded person allowed this, so the recording has nothing after a refusal.', 'site/demo/demo.js'],
+    ['Web Push opens a session link on the origin that sent the notification.', 'site/demo/app.js', 'packages/host/web/app.js'],
+    ['Keep the current pairing for a malformed link.', 'site/demo/app.js', 'packages/host/web/app.js'],
+    ['onClean commits the new token only after the old worker record is disarmed or gone.', 'site/demo/app.js', 'packages/host/web/app.js'],
+    ['A failed disarm write throws before that and leaves the page token unchanged.', 'site/demo/app.js', 'packages/host/web/app.js'],
+    ['Never caches /v1 data.', 'packages/host/web/sw.js'],
+    ["The installed app and its worker share one record in the origin's IndexedDB.", 'packages/host/web/push-state.js'],
+    ['The token lives in the keychain.', 'apps/ios/Cortex/HostClient.swift'],
+  ];
+  for (const [sentence, ...files] of findings) {
+    const row = list.find((line) => line.endsWith(` | ${sentence} |`));
+    assert.ok(row, sentence);
+    const locations = row.split(' | ')[0].slice(2).split(' ');
+    for (const file of files) assert.ok(locations.some((location) => location.startsWith(file + ':')), `${file}: ${sentence}`);
+  }
+});
+
+test('the promise sweep follows nearby data references and reads comments without mistaking a URL for one', (t) => {
+  const parent = mkdtempSync(join(tmpdir(), 'cortex-sweep-'));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const temp = join(parent, 'repo');
+  cpSync(repo, temp, { recursive: true, filter: (path) => !['.git', 'node_modules'].includes(basename(path)) });
+  for (const [file, source] of [
+    ['site/fixture.js', 'const url = "https://fixture.invalid/never";\n// The browser records the fixture.\n// It goes there.\n\n// They do so separately.'],
+    ['apps/ios/Cortex/SweepFixture.swift', 'let url = #"https://fixture.invalid/never"#\n/// The Swift fixture ignores the result.\n/// That one stays.'],
+    ['apps/android/app/src/main/SweepFixture.kt', 'val url = """https://fixture.invalid/never"""\n/* The Kotlin fixture closes the stream.\n * That one goes away. */'],
+    ['site/fixture.html', '<!-- The HTML fixture reads a credential. --><p>They do so elsewhere.</p>'],
+    ['site/fixture.md', 'The fixture sends the data. <!-- claim:C25 -->\nThat one goes there.\n\nIt goes elsewhere.'],
+  ]) writeFileSync(join(temp, file), source);
+  const result = spawnSync(process.execPath, ['scripts/promise-sweep.mjs'], { cwd: temp, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const list = readFileSync(join(temp, 'docs/PROMISE-SWEEP.md'), 'utf8');
+  for (const sentence of ['The browser records the fixture.', 'It goes there.', 'The Swift fixture ignores the result.',
+    'That one stays.', 'The Kotlin fixture closes the stream.', 'That one goes away.',
+    'The HTML fixture reads a credential.', 'That one goes there.']) {
+    assert.ok(list.includes(` | ${sentence} |`), sentence);
+  }
+  assert.match(list, /site\/fixture\.js:3 .* It goes there\./);
+  for (const nonSentence of ['fixture.invalid/never', 'They do so separately.', 'They do so elsewhere.', 'It goes elsewhere.']) {
+    assert.ok(!list.includes(nonSentence), nonSentence);
+  }
+});

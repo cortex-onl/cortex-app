@@ -214,9 +214,8 @@ export function isPairingClaim(op) {
 }
 
 /**
- * A local agent named without a model gets the largest one installed. Vendor agents choose their own. A cached
- * scan can predate the model server starting, so a scan that found no model is repeated once before refusing
- * (site round 17 codex F3).
+ * A local agent named without a model uses its configured default or the first model from a fresh scan.
+ * Vendor agents choose their own.
  */
 export async function pickModel(adapters, config, agentId) {
   const adapter = adapters.get(agentId);
@@ -224,7 +223,7 @@ export async function pickModel(adapters, config, agentId) {
   const configured = config.agents?.[agentId]?.model;
   if (configured) return configured;
   const first = (list) => list.find((a) => a.id === agentId)?.models?.[0];
-  // A fresh scan, so a cached list cannot name a model the server no longer serves (site round 18 codex F6).
+  // Request a fresh scan instead of using the cached model list.
   const model = first(await detectAgents(adapters, config, { fresh: true }));
   if (!model) {
     throw new ApiError(400, 'missing_field', `${adapter.label} needs a model and none was found on this machine.`,

@@ -65,7 +65,7 @@ struct RootView: View {
     }
 }
 
-/// A refusal, in the host's own words: what went wrong, then what to do about it.
+/// A refusal in the host's own words, followed by a fix when supplied.
 struct FailureBanner: View {
     let failure: ApiFailure
     let dismiss: () -> Void

@@ -1,5 +1,5 @@
-// One adapter for every agent that speaks the Agent Client Protocol (JSON-RPC over stdio):
-// Grok Build, Cursor Agent, Gemini CLI, OpenCode, and any other ACP agent named in the config.
+// Agent Client Protocol adapter for agents configured to use JSON-RPC over stdio.
+// Includes Grok Build, Cursor Agent, Gemini CLI, and OpenCode definitions.
 import { cliVersion, start, retryableStop } from './proc.js';
 import { approvalInput, arrayOf, locationEntries, mergePreviews } from './acp-preview.js';
 import { requireSessionWorkspace } from '../session-workspace.js';
@@ -108,7 +108,7 @@ class AcpRun {
       signal.throwIfAborted();
       const method = arrayOf(init.authMethods).find((m) => typeof m?.id === 'string' && /cached|token|key/i.test(m.id));
       const signIn = (cause) => {
-        const e = new Error(`${def.label} is not signed in on this machine (${detail(cause)}).`);
+        const e = new Error(`Cortex could not open an ACP session with ${def.label} (${detail(cause)}).`);
         e.code = 'agent_not_signed_in'; e.fix = `Run \`${def.login || def.command}\` in a terminal on this machine and sign in, then send the message again.`;
         return e;
       };
@@ -227,7 +227,7 @@ class AcpRun {
     }
   }
 
-  /** Record an action the approval flow did not authorize. The host cannot stop a native ACP process. */
+  /** Record an action the approval flow did not authorize. The host receives this update after the action completed. */
   #unasked(u) {
     const known = this.tools.get(u.toolCallId) || {};
     const kind = KIND[u.kind || known.kind];

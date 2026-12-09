@@ -199,7 +199,6 @@ The Bearer  prefix is accepted.	packages/host/src/server.js:236-258 normal authe
 A header that is only Bearer is empty and is refused.	packages/host/src/server.js:238-264 pairing request uses a body code and authorization parsing rejects an empty token
 Device tokens grant the scopes returned at claim.	packages/host/src/devices.js:56-69,121-142 scoped device record and returned device credential have the same scopes
 An empty or whitespace token file is replaced, and the warning omits the new token.	packages/host/src/owner-token.js:28-54 empty existing file gets a replacement and a fixed warning with no token value
-Device pairing defaults to read and approve.	packages/host/src/ops.js:189-194 packages/host/src/devices.js:90-105 read and approve are the invitation default scopes
 Keep the returned id.	packages/host/src/docs.js:79-94 packages/host/src/hub.js:373-400,619-645 agent instructions for keeping the identifier, prompting and asking the person
 It returns for a finished or failed turn, a pending approval, an idle or closed session, or a timeout.	packages/host/src/hub.js:702-733 wait enumerates attention, idle or closed and timeout reasons
 Send a follow-up with sessions.prompt, or finish with sessions.close.	packages/host/src/docs.js:79-94 packages/host/src/hub.js:373-400,619-645 agent instructions for keeping the identifier, prompting and asking the person
@@ -223,7 +222,6 @@ Absolute path of a workspace separate from saved profile folders.	packages/host/
 Leave out to create an idle session.	packages/host/src/ops.js:61-73,278-287 packages/host/src/hub.js:198-206 direct creation instructions and reserved peer argument
 Edits allows file edits.	packages/host/src/hub.js:589-595 packages/host/src/agents/local.js:217-236 edits mode auto-allows built-in file edit requests
 Direct clients should not send it.	packages/host/src/ops.js:61-73,278-287 packages/host/src/hub.js:198-206 direct creation instructions and reserved peer argument
-Only sessions in this state. waiting means an approval is pending.	packages/host/src/hub.js:108-121,171-192 list state filter and permission-request transition
 Send a message to an idle session.	packages/host/src/hub.js:373-400 prompt verifies idle state before starting the turn
 Read the session log after the event cursor.	packages/host/src/hub.js:159-163 packages/host/src/store.js:73-82 session log replay filters by sequence
 Compare the folder at this turn’s start and end checkpoints.	packages/host/src/ops.js:289-294 packages/host/src/checkpoints.js:433-447 turn input selects start and end checkpoint comparison
@@ -304,7 +302,6 @@ Stored events after the requested sequence.	packages/host/src/hub.js:159-163 pac
 Terminal output is sent as text/event-stream.	packages/host/src/server.js:180-193,266-269 terminal response selects the separate text/event-stream transport
 Authenticate with the pairing code in the JSON body.	packages/host/src/server.js:238-264 pairing request uses a body code and authorization parsing rejects an empty token
 - For devices.claim, omit the Authorization header and send the one-time pairing code in a JSON body.	packages/host/src/server.js:238-264 pairing request uses a body code and authorization parsing rejects an empty token
-- Device pairing defaults to read and approve.	packages/host/src/ops.js:189-194 packages/host/src/devices.js:90-105 read and approve are the invitation default scopes
 - The person decides approvals.	packages/host/src/docs.js:79-94 packages/host/src/hub.js:373-400,619-645 agent instructions for keeping the identifier, prompting and asking the person
 - Tell the person which model server or vendor CLI you will use.	packages/host/src/docs.js:79-94 packages/host/src/hub.js:373-400,619-645 agent instructions for keeping the identifier, prompting and asking the person
 node packages/host/src/cli.js serve --listen ADDR --port 7717 --allow-host NAME	packages/host/src/docs.js:102-106,125-129 packages/host/src/cli.js:105-116 example invocation and HTTP authentication instructions
@@ -393,3 +390,328 @@ For an http origin, the pairing dialog shows that the connection is not encrypte
 By default that link carries the owner token.	packages/host/src/cli.js:115 packages/host/src/client.js:12-15 url appends readToken(), the owner token file unless CORTEX_HOST_TOKEN is set
 This connection is not encrypted.	apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:56-57 warning shown only for an http origin; apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:62-66 plain HttpURLConnection to that origin adds no TLS
 Cortex sends its device token to whatever answers at this address, including after this phone moves to another network, so use it only on a network you trust.	apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:62-73 Authorization Bearer on every call when a token is saved; apps/android/app/src/main/kotlin/onl/cortex/android/PairingStore.kt:24 the saved origin is checked as written, not by network
+Every color, space, radius and duration comes from tokens.css.	packages/host/web/tokens.css:3-98 scripts/build-site.mjs:15-16 palette variables and generated theme CSS, unrelated to credentials
+data:	packages/host/web/app.js:92-113 SSE field name, consumed by the browser reader
+Stopped with an error	packages/host/web/app.js:130-134 label selected for a failed turn
+This session is closed.	packages/host/web/app.js:344-353 closed-session status copy
+Reading branch changes…	packages/host/web/app.js:510-521 loading label before the branch comparison returns
+Reading the folder…	packages/host/web/app.js:575-589 loading label before the folder comparison returns
+Close this session?	packages/host/web/app.js:606-622 confirmation labels the close action and precedes DELETE
+Cortex requests that the agent stop.	packages/host/src/hub.js:471-484,518-523 closing a session with a managed run calls close and waits for it
+Ask and edits ask Codex to turn web search off and to start no MCP servers.	packages/host/src/agents/codex-app-server.js:110-127 packages/host/src/agents/codex.js:29-35 app server and fallback request those settings in ask and edits
+Cortex requests workspace-write access from the Codex app server.	packages/host/src/agents/codex-app-server.js:110-127 app server requests workspace-write in edits
+The exec JSON fallback records reported edits after the folder and link checks.	packages/host/src/agents/codex.js:74-77,92-101 fallback logs a reported change after the mode-appropriate link check and workspace identity check
+Control grants host-account trust.	packages/host/src/ops.js:57-82 packages/host/src/hub.js:589-595 control includes full-mode creation and prompts
+Terminal runs a shell as the host account.	packages/host/src/ops.js:172-186 packages/host/src/terminals.js:236-255 terminal uses the host account and its shell
+Pick a recorded session	packages/host/web/app.js:1320-1327 heading for the recorded session picker
+It uses the same operations an agent uses (see /llms.txt): JSON calls plus one event stream per open session.	packages/host/web/app.js:82-126,1523-1536 browser uses JSON routes and follows the session event feed
+private mode	packages/host/web/app.js:18 local storage failures are tolerated
+Try the original credential.	packages/host/web/app.js:19-35 fallback selection uses the former credential
+Web Push opens a session link on the origin that sent the notification.	packages/host/web/sw.js:42-52 packages/host/web/app.js:36-43 worker opens a link on its own origin and the app selects that origin's pairing
+Keep the current pairing for a malformed link.	packages/host/web/app.js:53-66 malformed fragment does not call savePairing
+Everything else is shown as written.	packages/host/web/app.js:136-145 legacy prefixes are handled specially; remaining output is passed through
+The replay answers session and race starts with 409, so it offers no way to start one.	packages/host/web/app.js:374-389 site/demo/demo.js:102-108 replay prevents session and race creation
+Older replay frames must not override the session snapshot.	packages/host/web/app.js:536-552 comparison with the loaded sequence skips older frames
+The replay refuses Close, Send and Stop, so it does not offer them (site round 9 codex F3).	packages/host/web/app.js:600-612 site/demo/demo.js:101-118 live-only controls and refused replay routes
+onClean commits the new token only after the old worker record is disarmed or gone.	packages/host/web/app.js:1170-1178,1471-1487 packages/host/web/push-settings.js:84-99 pairing callback runs after disarm or finding no record to disarm
+A failed disarm write throws before that and leaves the page token unchanged.	packages/host/web/app.js:1170-1178,1471-1487 packages/host/web/push-settings.js:84-99 pairing callback runs after disarm or finding no record to disarm
+A token-switch error is shown before refresh, and again after the view is replaced.	packages/host/web/app.js:1427-1441 preserves the error message during the refresh
+Android needs the installable shell on the connect screen.	packages/host/web/app.js:1536-1546 registers the worker before boot for Android
+The recording note above the client, and the room it takes from the client's full-height layout.	site/demo/demo.css:1-5 defines the note and offsets its footprint in the demo
+id: … event: … data: …	site/demo/demo.js:19-21 local SSE serialization
+This recording only played Allow.	site/demo/recording.js:354-366,416-426 site/demo/demo.js:11-15,48-65 recorded decisions are Allow; replay begins at an approval and simulates stopping after Deny
+Press "Start over" to replay it.	scripts/build-site.mjs:33-38 site/demo/demo.js:120-123 the Start over button resets the page
+That is not in the recording.	site/demo/demo.js:103-112 scoped recorded change data and labels for snapshots and reconstructed previews
+No changes snapshot was recorded for this session.	site/demo/demo.js:103-112 scoped recorded change data and labels for snapshots and reconstructed previews
+Reconstructed view before the recorded edit.	site/demo/demo.js:103-112 scoped recorded change data and labels for snapshots and reconstructed previews
+Replay the saved session in this page.	site/demo/demo.js:4-15,25-46 plays the stored edit session
+The browser app’s /v1 calls are answered here.	site/demo/demo.js:88-119 replaces fetch and answers requests with local Responses
+Deny events are simulated in the page.	site/demo/demo.js:54-65 creates synthetic permission.resolved and turn.failed events on Deny
+the last event the page has been given: the replay opens on the first approval	site/demo/recording.js:354-366,416-426 site/demo/demo.js:11-15,48-65 recorded decisions are Allow; replay begins at an approval and simulates stopping after Deny
+The recorded person allowed this, so the recording has nothing after a refusal.	site/demo/recording.js:354-366,416-426 site/demo/demo.js:11-15,48-65 recorded decisions are Allow; replay begins at an approval and simulates stopping after Deny
+Say so and stop.	site/demo/recording.js:354-366,416-426 site/demo/demo.js:11-15,48-65 recorded decisions are Allow; replay begins at an approval and simulates stopping after Deny
+the page stopped listening	site/demo/demo.js:67-76 closed/cancelled ReadableStream paths, implementation notes
+already closed	site/demo/demo.js:67-76 closed/cancelled ReadableStream paths, implementation notes
+Cortex, a recorded session	scripts/build-site.mjs:19-40 recording page title, loading label and script dependencies
+Loading the recording…	scripts/build-site.mjs:19-40 recording page title, loading label and script dependencies
+The replay needs JavaScript.	scripts/build-site.mjs:19-40 recording page title, loading label and script dependencies
+A real session, saved by scripts/record-demo.mjs on 2026-11-29.	scripts/record-demo.mjs:30-43 site/demo/demo.js:4-15 records event payloads and reads them for the replay
+Replayed by demo.js.	scripts/record-demo.mjs:30-43 site/demo/demo.js:4-15 replays the saved event payloads
+Design tokens: light by default, with a first-class dark theme.	packages/host/web/tokens.css:3-98 scripts/build-site.mjs:15-16 palette variables and generated theme CSS, unrelated to credentials
+BEGIN GENERATED house-theme tokens	packages/host/web/tokens.css:3-98 scripts/build-site.mjs:15-16 palette variables and generated theme CSS, unrelated to credentials
+END GENERATED house-theme tokens	packages/host/web/tokens.css:3-98 scripts/build-site.mjs:15-16 palette variables and generated theme CSS, unrelated to credentials
+Print is always light: the print palette is in the generated block above.	packages/host/web/tokens.css:15-37,135-138 print theme rules override both interactive themes
+A recorded Cortex session.	site/demo/recording.js:159-285 site/index.html:40-47 recording caption
+llms.txt index.md Replay	site/index.html:146-150 footer navigation labels
+The source is at https://github.com/cortex-onl/cortex-app.	packages/host/src/docs.js:31-51 generated site guide links to the source and replay
+Open the replay.	packages/host/src/docs.js:31-51 generated site guide links to the source and replay
+Read the host’s guide for its operations, and point an OpenAPI client at your own host.	packages/host/src/docs.js:54-120,180-230 packages/host/src/server.js:219-220 host serves both API references
+Use HTTP for live event feeds.	packages/host/src/ops.js:79-83,208-209 packages/host/src/server.js:300-308 packages/host/src/client.js:17-20 live streams over HTTP and stream-only operation restrictions
+Colors, space, radius, type and motion come from tokens.css.	site/site.css:2-64 scripts/build-site.mjs:15-16 the landing stylesheet uses copied theme variables
+The choice is kept in this browser and nowhere else.	site/site.js:3-14 theme uses browser localStorage and the same-origin page and iframe DOM
+The replay on this page is the same site, so it follows the same choice.	site/site.js:8-14 a landing-page theme selection applies to the available same-origin replay document
+Read the scorecard.	scripts/check-claims.mjs:353-358 link to scorecard review, an instruction rather than a data handling claim
+Record both command outputs and check the case results.	apps/android/app/src/androidTest/kotlin/onl/cortex/android/CortexTestRunner.kt:12-45 local test receipt instructions
+For the web app, use Chrome on Android to install the HTTPS host and launch it from the home screen.	packages/host/web/manifest.webmanifest:1-14 packages/host/web/sw.js:4-10 installed web shell and HTTPS test guidance
+It is not the gate.	apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:39-56,104-133 apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:68-81 Kotlin validates the supplied origin before opening the connection
+It accepts https for any host.	apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:39-56,104-133 apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:68-81 Kotlin validates the supplied origin before opening the connection
+The gate checks the address as written.	apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:39-56,104-133 apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:68-81 Kotlin validates the supplied origin before opening the connection
+Limits we state	scripts/check-claims.mjs:353-360 evidence-section heading
+The site’s recorded turns are the ones present in the recording (C5, C9, C10, C11).	scripts/record-demo.mjs:30-39 site/demo/demo.js:25-40 replay consumes the stored event arrays
+Row 30 is not scored; its sources were read 2026-12-01.	scripts/check-claims.mjs:164-235,239-299 scorecard source, read-date or check metadata for the comparison, no product operation
+T3 Code rows come from T3 Code's own README and docs, its server's package manifest (row 7) or its server source at a named commit (row 5), as read on the date in the row.	scripts/check-claims.mjs:164-235,239-299 scorecard source, read-date or check metadata for the comparison, no product operation
+Its T3 Code side needs a reading of T3 Code's session code that this pass did not do.	scripts/check-claims.mjs:164-235,239-299 scorecard source, read-date or check metadata for the comparison, no product operation
+T3 Code’s session and orchestration code was not read for this row.	scripts/check-claims.mjs:164-235,239-299 scorecard source, read-date or check metadata for the comparison, no product operation
+Read 2026-12-01: https://github.com/pingdotgg/t3code/blob/main/README.md and https://github.com/pingdotgg/t3code/blob/main/docs/user/README.md	scripts/check-claims.mjs:164-235,239-299 scorecard source, read-date or check metadata for the comparison, no product operation
+Read 2026-11-30: https://github.com/pingdotgg/t3code/blob/main/docs/user/faq.md and https://github.com/pingdotgg/t3code/blob/main/docs/user/text-generation.md	scripts/check-claims.mjs:164-235,239-299 scorecard source, read-date or check metadata for the comparison, no product operation
+Test "a local model reads a file through the built-in tools, with no account anywhere" in packages/host/test/host.test.js and rg -n -F '"agent": "ollama"' site/demo/recording.js	packages/host/test/host.test.js:567-605 site/demo/recording.js:159-285 proof locator for a local-model test and recording
+That memory figure is an earlier measurement, not recomputed in this pass.	scripts/check-claims.mjs:400-409 the executable scorecard check refreshes line counts only; memory figures are historical
+Read 2026-12-01: https://github.com/pingdotgg/t3code/blob/main/docs/internals/01_architecture.md and https://github.com/pingdotgg/t3code/blob/main/apps/server/package.json	scripts/check-claims.mjs:164-235,239-299 scorecard source, read-date or check metadata for the comparison, no product operation
+Read 2026-11-30: https://github.com/pingdotgg/t3code/blob/main/docs/internals/01_architecture.md	scripts/check-claims.mjs:164-235,239-299 scorecard citations and read dates, no product operation
+The routes, the host’s /llms.txt, OpenAPI and MCP tools come from one operations list.	packages/host/src/ops.js:45-209 packages/host/src/docs.js:54-120,180-205 packages/host/src/mcp.js:8-31 consumers share OPS
+Read 2026-12-01: https://github.com/pingdotgg/t3code/blob/main/docs/user/outside-agents.md	scripts/check-claims.mjs:164-235,239-299 scorecard source, read-date or check metadata for the comparison, no product operation
+Read 2026-12-01: https://github.com/pingdotgg/t3code/blob/main/docs/user/outside-agents.md and https://github.com/pingdotgg/t3code/blob/89ba000739860234ab35d78ea70b9084c81d23c7/apps/server/src/mcp/McpHttpServer.ts	scripts/check-claims.mjs:164-235,239-299 scorecard source, read-date or check metadata for the comparison, no product operation
+Read 2026-12-01: https://github.com/pingdotgg/t3code/blob/main/docs/user/thread-sidebar.md	scripts/check-claims.mjs:164-235,239-299 scorecard citations and read dates, no product operation
+The recording has completed Claude Code and Codex turns.	site/demo/recording.js:159-285 scripts/record-demo.mjs:30-43 provider outcomes in the saved recording and how to inspect them
+Read 2026-11-30: https://github.com/pingdotgg/t3code/blob/main/README.md	scripts/check-claims.mjs:164-235,239-299 scorecard source, read-date or check metadata for the comparison, no product operation
+rg -n '"agent": "claude"' site/demo/recording.js and the same file for "agent": "codex"	site/demo/recording.js:159-285 scripts/record-demo.mjs:30-43 provider outcomes in the saved recording and how to inspect them
+Read 2026-11-30: https://github.com/pingdotgg/t3code/blob/main/docs/user/faq.md	scripts/check-claims.mjs:164-235,239-299 scorecard citations and read dates, no product operation
+Opt-in Web Push for eligible subscriptions in the installed web app on supported phones.	packages/host/web/push-settings.js:147-177,255-273 packages/host/src/push.js:193-216 opt-in browser registration followed by eligible delivery
+Control grants trust in the host account.	packages/host/src/ops.js:57-82 packages/host/src/hub.js:589-595 control can create and run full-mode sessions
+Read 2026-11-30: https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md	scripts/check-claims.mjs:164-235,239-299 scorecard source, read-date or check metadata for the comparison, no product operation
+Read 2026-11-30: https://github.com/pingdotgg/t3code/blob/main/docs/internals/01_architecture.md and https://github.com/pingdotgg/t3code/blob/main/docs/user/composer.md	scripts/check-claims.mjs:164-235,239-299 scorecard source, read-date or check metadata for the comparison, no product operation
+Read 2026-11-30: https://github.com/pingdotgg/t3code/blob/main/README.md and https://github.com/pingdotgg/t3code/blob/main/docs/user/source-control.md	scripts/check-claims.mjs:164-235,239-299 scorecard source, read-date or check metadata for the comparison, no product operation
+Read 2026-12-01: https://github.com/pingdotgg/t3code/blob/main/docs/user/workflows.md	scripts/check-claims.mjs:164-235,239-299 scorecard source, read-date or check metadata for the comparison, no product operation
+Read 2026-12-01: https://github.com/pingdotgg/t3code/blob/main/docs/user/thread-sidebar.md and https://github.com/pingdotgg/t3code/blob/main/docs/user/source-control.md	scripts/check-claims.mjs:164-235,239-299 scorecard citations and read dates, no product operation
+Standalone web app in Chrome on Android over HTTPS.	packages/host/web/manifest.webmanifest:1-14 packages/host/web/sw.js:4-10 installed web app manifest and shell
+What closes it: a Google Play listing.	scripts/check-claims.mjs:164-235,276-299 scorecard criteria and historical review records, no assertion that a capability exists
+It reads the Git index for its file list.	scripts/package.mjs:35-49 file list comes from git ls-files
+What closes it: a public download.	scripts/check-claims.mjs:164-235,276-299 scorecard criteria and historical review records, no assertion that a capability exists
+Recorded provider runs	scripts/record-demo.mjs:30-43 site/demo/recording.js:159-285 recorded provider and detection inventory
+The shipped replay in site/demo/recording.js includes finished Claude Code and Codex exec JSON turns and lists Cursor Agent as detected.	scripts/record-demo.mjs:30-43 site/demo/recording.js:159-285 recorded provider and detection inventory
+What closes it: a completed recorded turn for each missing provider.	scripts/check-claims.mjs:164-235,276-299 scorecard criteria and historical review records, no assertion that a capability exists
+The packager reads the Git index for its file list and writes the executable and an npm tarball into a new local directory.	scripts/package.mjs:35-49,97-157 Git file selection, local staging and package output
+sh scripts/install.sh accepts a local executable or an HTTP or HTTPS URL.	scripts/install.sh:36-47,63-90 source forms and mandatory independent digest for plain HTTP stated in the following sentence
+What closes it: a public repository download, the owner's decision.	scripts/check-claims.mjs:164-235,276-299 scorecard criteria and historical review records, no assertion that a capability exists
+A star count was not recorded in this pass.	scripts/check-claims.mjs:164-235,276-299 scorecard criteria and historical review records, no assertion that a capability exists
+What closes it: ship, then earn it.	scripts/check-claims.mjs:164-235,276-299 scorecard criteria and historical review records, no assertion that a capability exists
+What closes it: an Apple push key.	scripts/check-claims.mjs:164-235,276-299 scorecard criteria and historical review records, no assertion that a capability exists
+Write the header exactly as | # | Row | Cortex | T3 Code | Check | and the next line exactly as |---|---|---|---|---|.	scripts/check-claims.mjs:164-235,239-340 instructions for maintaining the scorecard and checking sources
+For Ahead today and Level, write Read YYYY-MM-DD:  followed immediately by a bare URL.	scripts/check-claims.mjs:164-235,239-340 instructions for maintaining the scorecard and checking sources
+Use https://github.com/pingdotgg/t3code/blob/REF/PATH with an optional line anchor such as #L1-L9.	scripts/check-claims.mjs:164-235,239-340 instructions for maintaining the scorecard and checking sources
+Write the ref with ASCII letters, digits, dots, underscores, or hyphens.	scripts/check-claims.mjs:164-235,239-340 instructions for maintaining the scorecard and checking sources
+To attach preceding names to a file, write in followed by the file path in its own code span.	scripts/check-claims.mjs:164-235,239-340 instructions for maintaining the scorecard and checking sources
+Move a row to Ahead today or Level only after the named check passes and you have read the T3 Code sources for the row.	scripts/check-claims.mjs:164-235,239-340 instructions for maintaining the scorecard and checking sources
+Read T3 Code's primary sources again before changing a row about T3 Code, and update the read date.	scripts/check-claims.mjs:164-235,239-340 instructions for maintaining the scorecard and checking sources
+For a claimed gap, cite the source and describe the search or reading behind the claim.	scripts/check-claims.mjs:164-235,239-340 instructions for maintaining the scorecard and checking sources
+This guide, the HTTP routes and OpenAPI use the same operations list.	packages/host/src/ops.js:45-209 packages/host/src/docs.js:54-120,180-205 packages/host/src/server.js:243-267 consumers share OPS
+Request git explicitly for commit, push and pull request operations and terminal explicitly for interactive shells and their live output.	packages/host/src/ops.js:87-100,172-186,188-197 packages/host/src/devices.js:85-91 scope gating for Git and terminal
+Live event feeds are HTTP only.	packages/host/src/ops.js:79-83,181-182,208-209 packages/host/src/server.js:267,300-308 packages/host/src/client.js:17-20 HTTP feeds and stream-only restrictions
+Read the last message.completed event for the full answer.	packages/host/src/hub.js:187-191 packages/host/src/agents/local.js:239-242 the completion event is the guide's final-answer locator
+The host lists agent-specific keys in profiles.list.	packages/host/src/ops.js:51-55 packages/host/src/profiles.js:10,81-114 named configuration keys and validation
+The supported keys are CLAUDE_CONFIG_DIR, CODEX_HOME, GEMINI_CLI_HOME, XDG_CONFIG_HOME, HOME.	packages/host/src/ops.js:51-55 packages/host/src/profiles.js:10,81-114 named configuration keys and validation
+Request text/event-stream to replay and follow live events.	packages/host/src/server.js:91-150,267,300-308 HTTP event streams replay after the event cursor
+Return a bounded patch.	packages/host/src/changes.js:5,8-49,108-134 bounded working-tree and checkpoint patches
+Limit the patch to about this many characters.	packages/host/src/changes.js:5,8-49,108-134 bounded working-tree and checkpoint patches
+Read the branch, upstream, available ahead and behind counts, staged and unstaged files, and five recent commits.	packages/host/src/gitops.js:325-396 status reads branch, counts, index and recent history
+sessions.close	packages/host/src/hub.js:471-484,518-523 packages/host/src/ops.js:111,300 close operation and confirmation of managed run stop
+On the session host, close the session and wait for the managed agent process to stop before reporting success.	packages/host/src/hub.js:471-484,518-523 packages/host/src/ops.js:111,300 close operation and confirmation of managed run stop
+Get sessions with their current state and links between recorded plan sessions and spawned children.	packages/host/src/plans.js:227-252 packages/host/src/ops.js:128-129,303 graph selection and plan filter
+Limit the graph to this plan and descendants of its sessions.	packages/host/src/plans.js:227-252 packages/host/src/ops.js:128-129,303 graph selection and plan filter
+Each prerequisite must finish its first turn with end_turn or stop_sequence.	packages/host/src/plans.js:10,270-298 prerequisite stop reason check
+Compare one bounded racer snapshot at a time with the race base and list the files each pair changed in common.	packages/host/src/changes.js:85-94 packages/host/src/merge.js:452-496 per-racer bounded patch and common edited paths
+Validate the HTTPS or single-mailbox mailto VAPID contact and get the base64url public key for browser push.	packages/host/src/push.js:40-60,76-103 VAPID contact and subscription key handling
+The browser subscription keys as an object with base64url p256dh and auth fields.	packages/host/src/push.js:40-60,76-103 VAPID contact and subscription key handling
+On macOS or Linux, open an interactive shell through a compatible system script program, in a session folder or an existing folder.	packages/host/src/terminals.js:22-68,227-277 platform script discovery, shell dimensions and returned metadata
+Returns the terminal ID, folder, shell and process ID.	packages/host/src/terminals.js:22-68,227-277 platform script discovery, shell dimensions and returned metadata
+Columns to set on a new PTY and pass to its shell as COLUMNS.	packages/host/src/terminals.js:22-68,227-277 platform script discovery, shell dimensions and returned metadata
+Rows to set on a new PTY and pass to its shell as LINES.	packages/host/src/terminals.js:22-68,227-277 platform script discovery, shell dimensions and returned metadata
+terminals.write	packages/host/src/ops.js:179-180 packages/host/src/terminals.js:319-331 terminal input operation name and guard
+Stream terminal output over HTTP as text/event-stream with base64 data objects.	packages/host/src/server.js:173-201 packages/host/src/terminals.js:169-211 SSE output encoding and replay
+Record columns and rows for a later terminal opened without them.	packages/host/src/terminals.js:227-229,334-339 resize records defaults for later opens
+terminals.close	packages/host/src/terminals.js:83-109,340-360 close requires managed worker stop
+Close a terminal after confirming its managed PTY processes stopped.	packages/host/src/terminals.js:83-109,340-360 close requires managed worker stop
+Queue memory proposals from a local session with no turn in progress, within the export limits, and return the candidates and summary.	packages/host/src/memory.js:129-169 packages/host/src/ops.js:283-297 local session validation and bounded export before proposal
+HTTP or HTTPS origin of the peer.	packages/host/src/peers.js:28-46 peer origins require http or https
+That request carries the method id.	packages/host/src/agents/acp.js:104-117 the advertised method id is the authenticate request's methodId parameter
+Run coding agents on one machine and drive them over HTTP.	packages/host/src/server.js:207-267 host operations exposed over HTTP
+SSE frames have an event: line with the event type and a data: line with a JSON event object, followed by a blank line.	packages/host/src/util.js:8-11 packages/host/src/server.js:91-150,300-308 SSE frames and cursorless ephemeral events
+Live ephemeral events omit id: and have ephemeral: true in data.	packages/host/src/util.js:8-11 packages/host/src/server.js:91-150,300-308 SSE frames and cursorless ephemeral events
+On a delegated session, the stream also carries this host’s Git outcome warnings as frames without id: that have ephemeral: true and outcome_seq in data.	packages/host/src/util.js:8-11 packages/host/src/server.js:91-150,300-308 SSE frames and cursorless ephemeral events
+Step ids whose first turns must finish with end_turn or stop_sequence.	packages/host/src/plans.js:10,270-298 prerequisite stop reason check
+Each output frame has an event: output line and a data: line with a JSON object, followed by a blank line.	packages/host/src/server.js:173-201 packages/host/src/terminals.js:169-211 SSE output encoding and replay
+The object has encoding set to base64 and data containing the base64-encoded terminal bytes.	packages/host/src/server.js:173-201 packages/host/src/terminals.js:169-211 SSE output encoding and replay
+CORTEX_HOST_URL=http://ADDR:7717 node packages/host/src/cli.js url	packages/host/src/cli.js:82-95,116-121 example formats a configured host address
+The origin serving this OpenAPI document.	packages/host/src/docs.js:220-230 packages/host/src/server.js:219-220 live schema uses the serving origin
+Only these operations forward to a peer (server.js); memory.propose under a session path answers locally.	packages/host/src/docs.js:165-177 packages/host/src/server.js:286-308 peer allowlist and local memory route
+The supported keys are	packages/host/src/ops.js:51-55 packages/host/src/profiles.js:10,81-114 named configuration keys and validation
+HTTP routes, OpenAPI and the host guide use this list.	packages/host/src/server.js:243-267 packages/host/src/docs.js:54-120,180-205 packages/host/src/mcp.js:8-31 protocol builders use OPS
+MCP tools and the CLI's call command use its request-and-reply operations.	packages/host/src/server.js:243-267 packages/host/src/docs.js:54-120,180-205 packages/host/src/mcp.js:8-31 protocol builders use OPS
+A claim is authorized by its invitation code.	packages/host/src/server.js:236-265 packages/host/src/devices.js:121-141 one-time code authorizes a pairing claim
+Request a fresh scan instead of using the cached model list.	packages/host/src/ops.js:221-233 packages/host/src/agents/index.js:42-61 lookup requests fresh discovery, which can join an active scan
+A local session with the same ID says nothing about that remote parent, so a forwarded spawn without a profile still needs a peer that advertises identity-bound spawning.	packages/host/src/ops.js:359-366 packages/host/src/peers.js:249-264 remotely delegated spawn validates advertised capability
+cortex-host mcp serve the operations as MCP tools on stdio	packages/host/src/cli.js:45,104 packages/host/src/mcp.js:8-31 command help for stdio tool listing
+Agents: read …/llms.txt.	packages/host/src/cli.js:45-48 packages/host/src/server.js:219 guide locator in command help
+cortex-host … on http://…:…	packages/host/src/cli.js:82-95 serve startup address and guide output
+agents: http://…:…/llms.txt	packages/host/src/cli.js:82-95 serve startup address and guide output
+Let child close handlers and their kill timers run before the final shutdown deadline.	packages/host/src/cli.js:88-106 shutdown waits for child cleanup before exit
+grok login	packages/host/src/agents/acp.js:8-15,104-118 login hints for the corresponding ACP agent
+cursor-agent login	packages/host/src/agents/acp.js:8-15,104-118 login hints for the corresponding ACP agent
+opencode auth login	packages/host/src/agents/acp.js:8-15,104-118 login hints for the corresponding ACP agent
+Run … in a terminal on this machine and sign in, then send the message again.	packages/host/src/agents/acp.js:8-15,104-118 login hints for the corresponding ACP agent
+cortex-host: ACP permission handler failed: …	packages/host/src/agents/acp.js:153-161 logs a rejected permission handler
+Run … in a terminal on this machine to see the same condition, fix it there, then send the message again.	packages/host/src/agents/acp.js:286-303 agent failure diagnosis
+The ACP session closed.	packages/host/src/agents/acp.js:322-350 ACP close and outstanding turn handling
+The host never starts an interactive login: that is the person's act, in their own terminal.	packages/host/src/agents/acp.js:104-118 uses a stored credential or tells the person to sign in
+Record an action the approval flow did not authorize.	packages/host/src/agents/acp.js:223-246 audits completed actions without required permission
+The host receives this update after the action completed.	packages/host/src/agents/acp.js:223-246 audits completed actions without required permission
+Run claude in a terminal on this machine to check that it starts and is signed in, then send the message again.	packages/host/src/agents/claude.js:17-35 invokes the configured CLI in streaming mode; the fix is returned if it exits
+Claude Code, driven through the CLI's own streaming JSON mode on the person's machine under the person's login.	packages/host/src/agents/claude.js:17-35 invokes the configured CLI in streaming mode; the fix is returned if it exits
+Approvals arrive as control requests and are answered from whichever surface the person (or an agent) is on.	packages/host/src/agents/claude.js:63-102 packages/host/src/hub.js:580-649 CLI approval and routing through the host
+Run codex in a terminal on this machine to check that it starts and is signed in, then send the message again.	packages/host/src/agents/codex.js:38-49 troubleshooting hint following an actual fallback agent error
+Codex process cleanup	packages/host/src/agents/codex.js:50-67 records the stop error
+Codex process cleanup failed: …	packages/host/src/agents/codex.js:50-67 records the stop error
+Codex started a web search or MCP tool call in ask or edits.	packages/host/src/agents/codex.js:50-76 detects reported network tools or linked changes and attempts stop
+Codex network tool	packages/host/src/agents/codex.js:50-76 detects reported network tools or linked changes and attempts stop
+Codex started a file change on a hard link or symbolic link.	packages/host/src/agents/codex.js:50-76 detects reported network tools or linked changes and attempts stop
+shell: …	packages/host/src/agents/codex.js:84-86 command event label
+Cortex requests the mode’s Codex sandbox without approval prompts.	packages/host/src/agents/codex.js:29-36,140-141 requests sandbox flags and runs the fallback without host approval prompts
+A group left by the previous turn's process must be confirmed stopped before a new process starts.	packages/host/src/agents/codex.js:20-28 awaits previous process stop and checks whether the run was closed or interrupted
+Close or interrupt during that wait ends the turn before any process starts (HARDEN-U codex r1 F2).	packages/host/src/agents/codex.js:20-28 awaits previous process stop and checks whether the run was closed or interrupted
+Read a text file in the project folder.	packages/host/src/agents/local.js:92-113,246-250 workspace-bound read and line numbering
+Search file contents in the project for a regular expression.	packages/host/src/agents/local.js:92-113,256-263 workspace-bound search
+Run a shell command in the project folder and return its output.	packages/host/src/agents/local.js:92-113,264-308 shell uses the recorded project directory and bounds output
+Use the tools to read files, change files and run commands.	packages/host/src/agents/local.js:76-80,154-163 model instructions, not claims of what the model will do
+Read before you edit.	packages/host/src/agents/local.js:76-80,154-163 model instructions, not claims of what the model will do
+Keep answers short.	packages/host/src/agents/local.js:76-80,154-163 model instructions, not claims of what the model will do
+Start a new session to continue with this model server.	packages/host/src/agents/local.js:139-175 model request validation and errors with suggested fixes
+This session is bound to …, and … is now configured at …, so nothing was sent.	packages/host/src/agents/local.js:139-175 model request validation and errors with suggested fixes
+Start the model server, then send the message again.	packages/host/src/agents/local.js:139-175 model request validation and errors with suggested fixes
+Check the model name against agents.list, then send the message again.	packages/host/src/agents/local.js:139-175 model request validation and errors with suggested fixes
+Send them again as one JSON object.	packages/host/src/agents/local.js:196-214 invalid tool input guidance
+configured model server	packages/host/src/agents/local.js:334-350 default label for a configured model server
+A built-in agent for a model server: a tool loop against an OpenAI-compatible endpoint (Ollama, LM Studio, llama.cpp, MLX, or a hosted endpoint named in the config).	packages/host/src/agents/local.js:8-13,154-163,334-350 built-in local and configured compatible endpoints
+Because the loop is ours, every edit and every command passes through the host's approval rules.	packages/host/src/agents/local.js:217-236 packages/host/src/hub.js:589-595 edits and commands invoke the mode and per-tool approval rules
+Leave room under the hub's 8,000-character limit, including JSON escaping and the path.	packages/host/src/agents/local.js:26-29,33-72 packages/host/src/util.js:62-69 preview budget leaves room in the approval input
+The model server address saved before the first completion request.	packages/host/src/agents/local.js:139-163 model server binding is saved before fetch
+A link whose target does not exist yet is refused: a write would create that target.	packages/host/src/agents/local.js:90-107 path resolution refuses a dangling link on a checked path
+Use the recorded identity for ordinary sessions as well as planned and spawned sessions.	packages/host/src/agents/local.js:110-114,246-276 recorded identity recheck before file tools use the pathname
+Node's pathname APIs require a separate identity check just before each I/O call.	packages/host/src/agents/local.js:110-114,246-276 recorded identity recheck before file tools use the pathname
+Bound that drain separately without misreporting a completed direct command as an execution timeout.	packages/host/src/agents/local.js:296-325 separately bounds the drain after direct command completion
+already stopped	packages/host/src/agents/local.js:296-325 separately bounds the drain after direct command completion
+Send a message without the word fail.	packages/host/src/agents/mock.js:9-25 mock-only failure prompt and denied edit message
+Not written: you declined.	packages/host/src/agents/mock.js:9-25 mock-only failure prompt and denied edit message
+Open this host over HTTPS.	packages/host/web/push-settings.js:3-14 browser capability checks for secure context, Push and settings storage
+This browser does not support Web Push.	packages/host/web/push-settings.js:3-14 browser capability checks for secure context, Push and settings storage
+This browser does not support Web Push settings.	packages/host/web/push-settings.js:3-14 browser capability checks for secure context, Push and settings storage
+Disable worker actions before attempting either cleanup.	packages/host/web/push-settings.js:84-99 writes the disabled record before cleanup
+Record the ID and consent before creating the browser subscription or contacting the host.	packages/host/web/push-settings.js:147-164 records consent and id before subscribing and registering the subscription
+Ask during the click gesture, before waiting for the origin's settings lock.	packages/host/web/push-settings.js:255-273 prompt for notification permission in the click callback
+Recheck a foregrounded page after host-side removal or a missed cross-window message.	packages/host/web/push-settings.js:190-223,275-289 reconciles foreground and broadcast events
+The installed app and its worker share one record in the origin's IndexedDB.	packages/host/web/push-state.js:4-39 both consumers use the device key in the same database and store
+Never caches /v1 data.	packages/host/web/sw.js:4-10 shell-only cache excludes every pathname starting with /v1
+Close terminal	packages/host/web/terminal-view.js:51-61,92-109,203-207 terminal close UI labels and CSS class
+The terminal is closing.	packages/host/web/terminal-view.js:51-61,92-109,203-207 terminal close UI labels and CSS class
+terminal-controls terminal-keys	packages/host/web/terminal-view.js:51-61,92-109,203-207 terminal close UI labels and CSS class
+Ask the host to pair this phone with read enabled.	apps/ios/Cortex/HostClient.swift:191-198 apps/ios/Cortex/AppModel.swift:181-195 invite claim requires read before saving a phone pairing
+Runs one call and turns a refusal into the banner every screen shows.	apps/ios/Cortex/AppModel.swift:234-254 apps/ios/Cortex/CortexApp.swift:59-64 operation failures can set the shared banner
+Turns the host's event log into what a person reads.	apps/ios/Cortex/AppModel.swift:340-422 maps host events into display rows
+The token lives in the keychain.	apps/ios/Cortex/HostClient.swift:103-140 saves and reads paired tokens in Keychain
+Accepts what node packages/host/src/cli.js url prints (http://host:7717/#token=...), or cortex://pair?url=...&token=...	apps/ios/Cortex/HostClient.swift:13-38 packages/host/src/cli.js:110-122 parser accepts the URL forms documented in the comment
+The old URL is already the Keychain account for this credential.	apps/ios/Cortex/HostClient.swift:71-87 uses the previous URL as the Keychain account for migration
+Server-sent events, one line at a time.	apps/ios/Cortex/HostClient.swift:144-170 parses SSE lines
+Events from one session (replayed from after) or from the whole host.	apps/ios/Cortex/HostClient.swift:270-298 session and host event paths
+Design tokens, generated from the same source as the browser app's tokens.css.	apps/ios/Cortex/HouseTheme.swift:1-86 shared styling constants and effective theme selection, unrelated to credentials
+watchOS UI is always dark; other platforms without UIKit/AppKit get the house default.	apps/ios/Cortex/HouseTheme.swift:1-86 shared styling constants and effective theme selection, unrelated to credentials
+The shapes the host sends.	apps/ios/Cortex/Models.swift:1-94,167-233 wire model CodingKeys and free-form object decoding
+Field names are the host's own (snake_case), mapped by hand so that free-form tool input keeps its keys exactly as the agent wrote them.	apps/ios/Cortex/Models.swift:1-94,167-233 wire model CodingKeys and free-form object decoding
+One line of a patch as a person reads it: the file name once, the hunks, none of git's bookkeeping.	apps/ios/Cortex/Models.swift:298-346 diff display line parser
+A refusal from the host.	apps/ios/Cortex/Models.swift:348-365 decoded refusal envelope with optional fix
+Anything else is shown as written.	apps/ios/Cortex/Views/Parts.swift:250-264 literal display of unrecognized tool title text
+This app is the remote.	apps/ios/Cortex/Views/Screens.swift:18-40 pairing screen application role
+Close session	apps/ios/Cortex/Views/Screens.swift:249-269 close-confirmation label
+---- pairing --------------------------------------------------------------------------------------	apps/ios/Cortex/Views/Screens.swift:3-45 source section label
+The host redirected the request.	apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:68-97 rejects redirect response and reports non-success response status
+The host answered HTTP ….	apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:68-97 rejects redirect response and reports non-success response status
+Use HTTPS.	apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:9-15,39-56,104-133 origin rule and IPv4 and IPv6 loopback cases
+loopback 127/8	apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:9-15,39-56,104-133 origin rule and IPv4 and IPv6 loopback cases
+loopback ::1	apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:9-15,39-56,104-133 origin rule and IPv4 and IPv6 loopback cases
+PairingInvite is the cleartext gate.	apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:9-15,39-56,104-133 origin rule and IPv4 and IPv6 loopback cases
+Loading profiles…	packages/host/web/app.js:665-672,949-955,1013-1027,1186-1194,1212-1225,1287-1298 transient loading and reachability labels for API-backed views
+Loading plans…	packages/host/web/app.js:665-672,949-955,1013-1027,1186-1194,1212-1225,1287-1298 transient loading and reachability labels for API-backed views
+Loading plan…	packages/host/web/app.js:665-672,949-955,1013-1027,1186-1194,1212-1225,1287-1298 transient loading and reachability labels for API-backed views
+Reachable · …	packages/host/web/app.js:665-672,949-955,1013-1027,1186-1194,1212-1225,1287-1298 transient loading and reachability labels for API-backed views
+Loading devices…	packages/host/web/app.js:665-672,949-955,1013-1027,1186-1194,1212-1225,1287-1298 transient loading and reachability labels for API-backed views
+Loading terminal…	packages/host/web/app.js:665-672,949-955,1013-1027,1186-1194,1212-1225,1287-1298 transient loading and reachability labels for API-backed views
+file links are shown by name	packages/host/web/app.js:141-152 the inline renderer shows non-HTTP links, including file links, as text with a title
+Run cortex-host url for its browser address or cortex-host --help for the other CLI commands.	packages/host/src/cli.js:21-48,105-120 help and URL subcommands
+Bind the host	packages/host/src/cli.js:81-96 heading for choosing a listening address
+Add another Agent Client Protocol agent in the config.	packages/host/src/agents/index.js:20-32 adds configured ACP definitions with a command
+Delegated Git warnings after this cursor.	packages/host/src/ops.js:79-83,268-277 packages/host/src/server.js:286-309 delegated outcomes take a separate cursor and limit
+How many delegated Git warnings to return in the outcomes list (JSON only, default 100).	packages/host/src/ops.js:79-83,268-277 packages/host/src/server.js:286-309 delegated outcomes take a separate cursor and limit
+Site round 9 codex F2: a delegated session's JSON reply also carries its local Git warnings.	packages/host/src/docs.js:197-205 packages/host/src/delegated.js:159-175 delegated JSON outcome fields
+A local agent named without a model uses its configured default or the first model from a fresh scan.	packages/host/src/ops.js:221-230 configured default or first freshly scanned model
+Vendor agents choose their own.	packages/host/src/ops.js:221-224 leaves the choice to adapters without a host-selected model
+Bind each operation name to the function that performs it.	packages/host/src/ops.js:235-275 binding comment for OPS handlers
+Agent Client Protocol	packages/host/src/agents/acp.js:8-29,70-88 ACP transport, configured commands and public registry entries
+Start commands taken from the public Agent Client Protocol registry.	packages/host/src/agents/acp.js:8-29,70-88 ACP transport, configured commands and public registry entries
+Open LM Studio, load a model, and start its local server.	packages/host/src/agents/local.js:11-13,336-350 LM Studio setup hint for local model discovery
+Loading Cortex…	packages/host/web/index.html:17-18 static loading label until app.js runs
+Loading terminals…	packages/host/web/terminal-view.js:49-64 loading label before terminal list returns
+A nil message is the host's ready comment.	apps/ios/Cortex/HostClient.swift:250-267 : ready maps to a nil callback argument
+The host response is too large to load on Android.	apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:99-109 response buffering refuses above its byte limit
+Loading sessions…	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:172-185 loading label during a sessions refresh
+An all-digit or 0x host is a numeric address, not a name without a dot.	apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:80-93,182-191 numeric forms are refused and local DNS names are matched without lookup
+.local or a name without a dot	apps/android/app/src/main/kotlin/onl/cortex/android/PairingInvite.kt:80-93,182-191 numeric forms are refused and local DNS names are matched without lookup
+Agent Client Protocol adapter for agents configured to use JSON-RPC over stdio.	packages/host/src/agents/acp.js:8-15,70-88 starts the configured ACP agent and uses JSON-RPC on its standard streams
+The exec transport also serves Codex on Ollama.	packages/host/src/agents/codex.js:227-243 local adapter requests exec with the Ollama provider after discovery
+Run Codex with its Ollama provider selected.	packages/host/src/agents/codex.js:227-243 local adapter requests exec with the Ollama provider after discovery
+-- ends grep's options, so a checked folder name that starts with a hyphen stays the search target.	packages/host/src/agents/local.js:256-263 grep arguments preserve the checked folder as a literal search root
+grep still reads a lone - as standard input, so that folder is passed as ./-.	packages/host/src/agents/local.js:256-263 grep arguments preserve the checked folder as a literal search root
+A scripted agent for tests and for trying the clients with no model at all.	packages/host/src/agents/index.js:17-19 packages/host/src/agents/mock.js:8-27 mock enabled by the flag uses scripted responses
+Enabled with CORTEX_HOST_MOCK=1.	packages/host/src/agents/index.js:17-19 packages/host/src/agents/mock.js:8-27 mock enabled by the flag uses scripted responses
+waiting means an approval is pending.	packages/host/src/hub.js:176-191,597-610 the waiting state records a pending permission
+Cancelled without asking: … (…).	packages/host/web/app.js:316-326 distinction for an event cancelled without a usable approval
+The patch is incomplete.	packages/host/web/app.js:387-413 warning when the response says the patch is incomplete
+… · … tokens…	packages/host/web/app.js:857-863 token-use count from model usage fields
+Host working directory	packages/host/web/app.js:1093-1106 field placeholder for the host workspace
+The iPhone app showing one changed file and its patch	site/index.html:55-59 existing screenshot alt text
+HostClient.call runs that rule before it opens a socket.	apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:68-81 origin validated before URL connection is created
+--port and CORTEX_HOST_PORT select the port.	packages/host/src/cli.js:81-86 flags and environment choose listening port
+That is not the coding-agent loop.	docs/SUPERIORITY.md:21 scripts/check-claims.mjs:239-299 comparison classifies cited T3 Code text generation separately
+Cortex declines explicit Codex patches in edits.	packages/host/src/agents/codex-app-server.js:214-219 explicit patch request policy in edits
+Native iPhone alerts are foreground only.	apps/ios/Cortex/CortexApp.swift:48-64 apps/ios/Cortex/AppModel.swift:163-211 foreground lifecycle and haptic event handling
+It has no background push.	apps/ios/Cortex/CortexApp.swift:48-64 apps/ios/Cortex/AppModel.swift:163-211 foreground lifecycle and haptic event handling
+Named configuration folder overrides for Claude Code and Codex.	packages/host/src/profiles.js:10,71-116,309-329 named profile environment overrides
+The Workflows page follows them.	docs/SUPERIORITY.md:48 scripts/check-claims.mjs:239-299 cited comparison documentation sequence
+There is no managed tunnel.	packages/host/src/cli.js:81-96 packages/host/src/server.js:204-236 direct listener and origin processing; no managed relay path
+T3 Connect is a managed tunnel, and the docs also cover LAN, Tailscale, and managed SSH-style routes.	docs/SUPERIORITY.md:58 scripts/check-claims.mjs:239-299 cited T3 Code remote-access comparison
+Use sessions.changes to check the git patch before reporting any edits.	packages/host/src/ops.js:84-86 packages/host/src/changes.js:8-49 usage instruction for inspecting session changes
+Existing configuration folders separate from open workspaces.	packages/host/src/profiles.js:71-116,346-370 checks configuration directories and their workspace separation
+Local sessions and last observed delegated sessions, most recently active first.	packages/host/src/ops.js:279 packages/host/src/hub.js:108-121 list order and local-only peer view
+Peer callers see local sessions.	packages/host/src/ops.js:279 packages/host/src/hub.js:108-121 list order and local-only peer view
+Only consider events after this sequence number.	packages/host/src/hub.js:648-687 wait searches after the supplied sequence
+Delegated sessions also have a separate cursor for local Git outcome warnings.	packages/host/src/delegated.js:143-191 packages/host/src/hub.js:129-153 event and local outcome cursors and limits
+Return events after this sequence number.	packages/host/src/delegated.js:143-191 packages/host/src/hub.js:129-153 event and local outcome cursors and limits
+How many session events to return (JSON only).	packages/host/src/delegated.js:143-191 packages/host/src/hub.js:129-153 event and local outcome cursors and limits
+application/json returns events and next_after, and for a delegated session also outcomes and next_after_outcome.	packages/host/src/delegated.js:143-191 packages/host/src/hub.js:129-153 event and local outcome cursors and limits
+Resume them with after_outcome; Last-Event-ID does not move that cursor.	packages/host/src/delegated.js:143-191 packages/host/src/hub.js:129-153 event and local outcome cursors and limits
+Delegated sessions only: pass this as after_outcome on the next JSON request.	packages/host/src/delegated.js:143-191 packages/host/src/hub.js:129-153 event and local outcome cursors and limits
+Without a turn, a folder outside Git returns no patch.	packages/host/src/changes.js:8-17 non-Git produces a no-patch result for plain changes
+For a delegated session, switch to its peer or use sessions.wait.	packages/host/src/ops.js:314-318 packages/host/src/delegated.js:134-175 pending approvals are local; wait is forwarded for delegated sessions
+Build a Git branch from selected racer changes and return its patch or the files that conflict.	packages/host/src/ops.js:315-319 packages/host/src/merge.js:402-456 creates a patch or returns a conflict list
+The browser push subscription endpoint.	packages/host/src/push.js:23-34,111-127 subscription endpoint is validated and saved
+Defaults to the working directory of the host process.	packages/host/src/plans.js:80-112 defaults and verifies working directory when saving the plan
+… needs a model and none was found on this machine.	packages/host/src/ops.js:221-233 missing-model error after the fresh scan
+This session runs on another host.	packages/host/src/ops.js:330-341 rejects terminal open for a delegated session
+… completed this after its approval request was denied or cancelled.	packages/host/src/agents/acp.js:223-245 audit labels for an agent-reported completed action without the expected host authorization
+… did this without asking through Cortex: no usable approval request reached the host policy.	packages/host/src/agents/acp.js:223-245 audit labels for an agent-reported completed action without the expected host authorization
+… without asking: … (…).	apps/ios/Cortex/AppModel.swift:396-411 renders permission-skipped history from the host event
+The review step after an agent worked: each changed file, then the patch.	apps/ios/Cortex/Views/Screens.swift:864-912 renders the reviewed file list and patch
+The host returned too many events.	apps/android/app/src/main/kotlin/onl/cortex/android/HostClient.kt:31-42 refuses to decode over the event count limit
+Pair another host	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:170-180,202-215 pairing button and form field label
+Working directory	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:170-180,202-215 pairing button and form field label
+Memory proposals	packages/host/src/memory.js:129-169 heading for local session memory proposal handling
+Session memory proposals	packages/host/src/memory.js:129-169 scorecard label for local session memory proposal handling
+Peer, device, terminal, event, chained delegation and delegated-memory operations are excluded.	packages/host/src/peers.js:242-269,487-538 packages/host/src/ops.js:349-358 peer operation exclusions and local memory enforcement
+Needs both the Codex CLI and a running Ollama with at least one model; otherwise it is not offered.	packages/host/src/agents/codex.js:227-243 local provider detection needs a valid CLI and a nonempty Ollama model list

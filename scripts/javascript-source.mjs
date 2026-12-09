@@ -1,6 +1,7 @@
-// Lexical tokens for the proof checks. Keep source positions, skip comments and treat literals as single tokens.
+// Lexical tokens for the proof checks. Keep source positions and treat literals as single tokens.
 // The callers look for specific source forms. This scanner does not parse or run JavaScript.
-const trivia = /(?:\s+|\/\/[^\r\n\u2028\u2029]*|\/\*[\s\S]*?(?:\*\/|$))+/y;
+const whitespace = /\s+/y;
+const comment = /\/\/[^\r\n\u2028\u2029]*|\/\*[\s\S]*?(?:\*\/|$)/y;
 // ES2019 allows U+2028 and U+2029 inside a quoted string. A raw CR or LF still ends the match, so a broken
 // string is not one token. Only an unescaped matching quote ends the string.
 const quoted = /'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n])*'|"(?:\\(?:\r\n|[\s\S])|[^"\\\r\n])*"/y;
@@ -39,14 +40,14 @@ function templateEnd(source, start) {
 
 // Tokens of the expression inside each ${...}, including an expression nested in another template.
 // Brace matching above treats a nested template as one token, so these yields do not change where a template ends.
-function* interpolationTokens(source, templateStart, templateStop) {
+function* interpolationTokens(source, templateStart, templateStop, yieldComments) {
   let index = templateStart + 1;
   while (index < templateStop - 1) {
     if (source[index] === '\\') { index += 2; continue; }
     if (source[index] === '`') return;
     if (source.startsWith('${', index)) {
       const close = interpolationClose(source, index);
-      yield* tokensUntil(source, index + 2, close - 1);
+      yield* tokensUntil(source, index + 2, close - 1, yieldComments);
       index = close;
       continue;
     }
@@ -54,24 +55,31 @@ function* interpolationTokens(source, templateStart, templateStop) {
   }
 }
 
-function* tokensUntil(source, start, end) {
-  for (const token of javascriptTokens(source, start)) {
+function* tokensUntil(source, start, end, yieldComments) {
+  for (const token of javascriptTokens(source, start, false, yieldComments)) {
     if (token.start >= end) return;
     yield token;
-    if (token.kind === 'template') yield* interpolationTokens(source, token.start, token.end);
+    if (token.kind === 'template') yield* interpolationTokens(source, token.start, token.end, yieldComments);
   }
 }
 
 // Pass yieldInterpolations to also walk the code inside ${...}. Test-name indexing leaves it off so a
 // template literal stays one token, which is what the scorecard says.
-export function* javascriptTokens(source, start = 0, yieldInterpolations = false) {
+export function* javascriptTokens(source, start = 0, yieldInterpolations = false, yieldComments = false) {
   let index = start;
   let previous;
   let acceptsRegexp = true;
   const parens = [];
   while (index < source.length) {
-    const space = at(trivia, source, index);
+    const space = at(whitespace, source, index);
     if (space) { index += space.length; continue; }
+    const note = at(comment, source, index);
+    if (note) {
+      const end = index + note.length;
+      if (yieldComments) yield { text: note, kind: 'comment', start: index, end };
+      index = end;
+      continue;
+    }
     const char = source[index];
     let text;
     let kind;
@@ -96,7 +104,7 @@ export function* javascriptTokens(source, start = 0, yieldInterpolations = false
     if (text === '(') parens.push(control.test(previous));
     const end = index + text.length;
     yield { text, kind, start: index, end };
-    if (yieldInterpolations && kind === 'template') yield* interpolationTokens(source, index, end);
+    if (yieldInterpolations && kind === 'template') yield* interpolationTokens(source, index, end, yieldComments);
     acceptsRegexp = text === ')' ? Boolean(parens.pop())
       : kind === 'identifier' ? regexAfterWord.test(text)
       : kind === 'punctuation' && /^(?:[([{,=:+*/%!&|?;~^<>-]|=>)$/.test(text);

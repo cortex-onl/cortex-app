@@ -345,7 +345,7 @@ struct ProfileList: Decodable { let profiles: [AgentProfile] }
 struct TurnAccepted: Codable { let turn: Int? }
 struct Empty: Codable {}
 
-/// A refusal from the host. It always says what went wrong and how to fix it.
+/// A refusal from the host. It says what went wrong and can include a fix.
 struct ApiFailure: Error, Codable, Equatable, LocalizedError {
     let code: String
     let message: String

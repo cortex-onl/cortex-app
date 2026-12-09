@@ -348,10 +348,10 @@ export class Hub extends EventEmitter {
     if (run) return run;
     const adapter = this.adapters.get(session.agent);
     if (!adapter) throw new ApiError(409, 'agent_missing', `The agent "${session.agent}" is not installed on this host any more.`, 'Call agents.list, then start a new session with an agent that is available.');
-    // A session whose conversation went to a model server stays with it: if its ID now names an agent instead,
+    // A session bound to a model server stays with it: if its ID now names an agent instead,
     // nothing is sent (site round 18 codex F4). The built-in model loop checks the address itself.
     if (adapter.transport !== LOCAL_TRANSPORT && this.store.readJson(session.id, 'local-server.json', null)) {
-      throw new ApiError(409, 'model_server_changed', `This session's conversation went to a model server, and "${session.agent}" now names ${adapter.label}, so nothing was sent.`,
+      throw new ApiError(409, 'model_server_changed', `This session is bound to a model server, and "${session.agent}" now names ${adapter.label}, so nothing was sent.`,
         'Start a new session to use it, or set that ID back to the model server.');
     }
     const io = {

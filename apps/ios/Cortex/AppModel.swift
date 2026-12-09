@@ -55,7 +55,7 @@ struct CheckpointRestoreConfirmation {
     }
 }
 
-/// Everything the screens show about one host: who is paired, what is running, what is waiting.
+/// State for the selected host.
 @MainActor
 @Observable
 final class AppModel {
@@ -161,7 +161,7 @@ final class AppModel {
         }
     }
 
-    /// One long-lived stream of everything that happens on the host. Reconnects by itself.
+    /// Follows the host’s event stream and reconnects while the feed task is active.
     func connect() {
         feed?.cancel()
         guard let current = pairing, let client else { return }

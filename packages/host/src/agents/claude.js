@@ -1,5 +1,5 @@
 // Claude Code, driven through the CLI's own streaming JSON mode on the person's machine under
-// the person's login. One process stays alive for the whole session; approvals arrive as
+// the person's login. The session reuses a process while it is running. Approvals arrive as
 // control requests and are answered from whichever surface the person (or an agent) is on.
 import { cliVersion, start, retryableStop, kindOf, titleOf } from './proc.js';
 import { onLines, clip, newId } from '../util.js';
