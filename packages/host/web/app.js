@@ -282,7 +282,7 @@ class Timeline {
     this.add(h('div', { class: 'card', 'data-checkpoint-actions': true }, h('div', { class: 'acts' },
       h('button', { class: 'btn', disabled: !points.has('end'), onclick: () => this.onReview(turn) }, 'Changes between checkpoints'),
       h('button', { class: 'btn danger', onclick: async (event) => {
-        if (!confirm(`Restore files to their state before turn ${turn}? This can overwrite files changed since then and delete files added since then. Cortex will save a checkpoint of the current folder first, leaving out ignored files; if it cannot, nothing is restored.`)) return;
+        if (!confirm(`Restore files to their state before turn ${turn}? This can overwrite files changed since then and delete files added since then. Cortex will first save a checkpoint of the current folder, with the same ignore rules as its turn checkpoints; if it cannot, nothing is restored.`)) return;
         const button = event.currentTarget;
         button.disabled = true;
         try { await api('POST', `/v1/sessions/${this.id}/restore`, { turn, at: 'start' }); }

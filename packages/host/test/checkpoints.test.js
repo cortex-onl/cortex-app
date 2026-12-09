@@ -861,3 +861,13 @@ test('a checkpoint taken before a path was ignored still restores that path', as
   assert.equal(read(cwd, 'notes.txt'), 'captured before ignoring\n');
   assert.equal(execFileSync('git', ['-C', cwd, 'check-ignore', 'notes.txt'], { encoding: 'utf8' }).trim(), 'notes.txt');
 });
+
+test('the restore dialogs say the pre-restore checkpoint uses the turn checkpoints’ ignore rules, not that every ignored file is left out', () => {
+  // Site round 22 codex F2: a worktree's own core.ignorecase can make Git ignore a file the checkpoint saves.
+  const sentence = 'Cortex will first save a checkpoint of the current folder, with the same ignore rules as its turn checkpoints; if it cannot, nothing is restored.';
+  for (const path of ['../../../packages/host/web/app.js', '../../../site/demo/app.js', '../../../apps/ios/Cortex/Views/Screens.swift']) {
+    const source = readFileSync(new URL(path, import.meta.url), 'utf8');
+    assert.ok(source.includes(sentence), path);
+    assert.doesNotMatch(source, /leaving out ignored files/, path);
+  }
+});
