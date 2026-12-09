@@ -152,9 +152,9 @@ export async function stopLinuxPty(pty) {
   }
 }
 
-async function macProcesses(end = Date.now() + 1500) {
+async function psProcesses(end = Date.now() + 1500, selection = ['-ax']) {
   if (Date.now() >= end) throw new Error('Timed out verifying terminal processes.');
-  const { stdout } = await exec('/bin/ps', ['-ax', '-o', 'pid=', '-o', 'ppid=', '-o', 'pgid=', '-o', 'stat=', '-o', 'tty=', '-o', 'lstart='], {
+  const { stdout } = await exec('/bin/ps', [...selection, '-o', 'pid=', '-o', 'ppid=', '-o', 'pgid=', '-o', 'stat=', '-o', 'tty=', '-o', 'lstart='], {
     encoding: 'utf8', timeout: Math.min(1500, Math.max(1, end - Date.now())), maxBuffer: 4 * 1024 * 1024, env: { LC_ALL: 'C' },
   });
   const rows = new Map();
@@ -162,10 +162,33 @@ async function macProcesses(end = Date.now() + 1500) {
     const [pid, parent, group, state, tty, ...started] = line.trim().split(/\s+/);
     if (validPid(Number(pid)) && started.length) {
       rows.set(Number(pid), { pid: Number(pid), parent: Number(parent), group: Number(group),
-        tty, started: started.join(' '), zombie: /^[ZX]/.test(state) });
+        tty, started: started.join(' '), zombie: /^[ZX]/.test(state), stopped: state.startsWith('T') });
     }
   }
   return rows;
+}
+
+export async function stopLauncherGroup(worker) {
+  if (process.platform === 'win32' || !validPid(worker.pid)) return;
+  try {
+    if (!worker.kill('SIGSTOP')) return;
+    const end = Date.now() + 1500;
+    // Confirm SIGSTOP took effect before listing children. The stopped worker cannot
+    // reap a listed launcher, so that launcher's PID remains reserved through the signal.
+    let stopped;
+    while (!stopped) {
+      const row = (await psProcesses(end, ['-p', String(worker.pid)])).get(worker.pid);
+      if (row?.parent !== process.pid || row.zombie) return;
+      if (row.stopped) stopped = row;
+      else await delay(25);
+    }
+    const rows = await psProcesses(end);
+    const row = rows.get(worker.pid);
+    if (worker.exitCode !== null || worker.signalCode !== null || !sameProcess(row, stopped)
+      || row.parent !== process.pid || !row.stopped) return;
+    const launcher = [...rows.values()].find(({ pid, parent, group }) => parent === worker.pid && group === pid);
+    if (launcher) signal(-launcher.pid, 'SIGKILL');
+  } catch { /* Teardown still kills the worker if its launcher group cannot be reached. */ }
 }
 
 function inTree(row, root, rows) {
@@ -193,7 +216,7 @@ function macMembers(pty, rows) {
 }
 
 export async function captureMacPty(launcherPid, shellPid) {
-  const rows = await macProcesses();
+  const rows = await psProcesses();
   const launcher = rows.get(launcherPid);
   const shell = rows.get(shellPid);
   if (!live(launcher) || launcher.parent !== process.pid || launcher.group !== launcherPid
@@ -211,7 +234,7 @@ export async function captureMacPty(launcherPid, shellPid) {
 export async function stopMacPty(pty) {
   if (!pty) return false;
   const end = Date.now() + 5500;
-  const members = async () => macMembers(pty, await macProcesses(end));
+  const members = async () => macMembers(pty, await psProcesses(end));
   const send = async (target, name) => {
     if (Date.now() >= end) return;
     const current = (await members()).find(({ pid }) => pid === target.pid);
@@ -234,7 +257,7 @@ export async function stopMacPty(pty) {
       if (sameProcess(root, pty.launcher) && root.group === root.pid) signal(-root.pid, 'SIGKILL');
     }
     return await until(async () => {
-      const rows = await macProcesses(end);
+      const rows = await psProcesses(end);
       return macMembers(pty, rows).length === 0
         && ![...pty.known.values()].some((saved) => live(rows.get(saved.pid)) && sameProcess(rows.get(saved.pid), saved));
     }, 600);

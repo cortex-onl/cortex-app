@@ -5,7 +5,7 @@ import * as sea from 'node:sea';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { ApiError, newId } from './util.js';
-import { shellAlive, stopLinuxPty } from './terminal-processes.js';
+import { shellAlive, stopLauncherGroup, stopLinuxPty } from './terminal-processes.js';
 import { TerminalReplay } from './terminal-replay.js';
 
 const inputLimit = 64 * 1024;
@@ -88,6 +88,7 @@ async function terminate(terminal, requestStop) {
     const failed = await Promise.race([terminal.done, terminal.workerFailure.promise,
       delay(supervisorStopMs, undefined, { ref: false })]);
     if (failed && !terminal.exited) throw closeFailed('The terminal supervisor could not confirm cleanup.');
+    if (!terminal.exited) await stopLauncherGroup(child);
     if (!terminal.exited) child.kill('SIGKILL');
     if (!terminal.exited) await Promise.race([terminal.done, delay(500)]);
   }

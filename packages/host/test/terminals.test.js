@@ -624,6 +624,67 @@ test('a terminal open that fails before its shell starts leaves no launcher proc
   assert.deepEqual(await launcherProcesses(bin), []);
 });
 
+test('a failed terminal open with a stopped worker leaves no launcher group behind', { timeout: 60000 }, async (t) => {
+  const h = await setup(t);
+  const bin = join(h.home, 'stopped-worker-bin');
+  const pidFile = join(bin, 'fixture.pids');
+  mkdirSync(bin);
+  // On macOS the stand-in runs under the relay. The group leader's parent is the worker on both platforms.
+  writeFileSync(join(bin, 'script'), [
+    '#!/bin/sh',
+    'set -- $(/bin/ps -o pgid= -p "$$")',
+    'worker=$(/bin/ps -o ppid= -p "$1")',
+    '/bin/sleep 60 &',
+    'printf "%s %s %s\\n" "$worker" "$1" "$!" > "${0%/*}/fixture.pids"',
+    'wait',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = bin;
+  const end = Date.now() + 3000;
+  const opening = fetch(h.base + root, {
+    method: 'POST', signal: AbortSignal.timeout(30000),
+    headers: { authorization: `Bearer ${h.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ cwd: h.project }),
+  });
+  opening.catch(() => {}); // The response may arrive while the fixture is still being set up.
+  let worker, launcher, child;
+  try {
+    while (Date.now() < end) {
+      const pids = fs.existsSync(pidFile) ? readFileSync(pidFile, 'utf8') : '';
+      if (pids.endsWith('\n')) {
+        [worker, launcher, child] = pids.trim().split(/\s+/).map(Number);
+        break;
+      }
+      await delay(20);
+    }
+    assert.ok([worker, launcher, child].every((pid) => Number.isInteger(pid) && pid > 1), 'fixture did not report its PIDs before startup timed out');
+    assert.ok(h.manager.supervisorPids().includes(worker));
+    assert.ok(Date.now() < end, 'worker must be stopped before startup times out');
+    assert.equal(process.kill(worker, 'SIGSTOP'), true);
+    const response = await opening;
+    assert.equal(response.status, 501);
+    const { error } = await response.json();
+    assert.equal(error.code, 'terminal_unavailable');
+    assert.ok(error.fix);
+    assert.deepEqual(await h.ok('GET', root), { terminals: [] });
+    await waitGone([child, launcher]);
+    assert.equal(pidAlive(child), false, 'the launcher background child survived the refusal');
+    assert.deepEqual(await launcherProcesses(bin), []);
+  } finally {
+    try {
+      if (worker && h.manager.supervisorPids().includes(worker)) signalFixture(worker, 'SIGCONT');
+      await opening.catch(() => {});
+      // On the old host the launcher is already orphaned when the refusal arrives.
+      if (launcher > 1 && (pidAlive(launcher) || (await launcherProcesses(bin).catch(() => [])).length)) {
+        signalFixture(-launcher, 'SIGKILL');
+      }
+      if (child > 1 && pidAlive(child)) signalFixture(child, 'SIGKILL');
+      await waitGone([launcher, child].filter((pid) => pid > 1));
+    } finally { process.env.PATH = path; }
+  }
+});
+
 async function launcherProcesses(marker) {
   const { stdout } = await promisify(execFile)('/bin/ps', ['-A', '-o', 'pid=,stat=,args='],
     { encoding: 'utf8', timeout: 5000, maxBuffer: 16 * 1024 * 1024 });
