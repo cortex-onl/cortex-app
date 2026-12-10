@@ -6,6 +6,8 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
+import { sources } from '../../../scripts/promise-sweep.mjs';
+
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 const check = (cwd) => spawnSync(process.execPath, ['scripts/check-claims.mjs'], { cwd, encoding: 'utf8' });
 const row = (n) => new RegExp(`^\\| ${n} \\|.*$`, 'm');
@@ -670,13 +672,16 @@ test('the promise sweep lists the round 24 findings and their published replacem
     ['The warning relies on the agent’s reports.', 'README.md', 'packages/host/src/docs.js', 'docs/generated/cortex-host.llms.txt'],
     ['The host does not contact push services until a device is subscribed.', 'README.md'],
     ['A larger diff is replaced by a size notice.', 'README.md', 'packages/host/src/docs.js', 'docs/generated/cortex-host.llms.txt', 'docs/CLAIMS.md'],
-    ['While it plays, session status and counts are worked out from the events shown so far.',
-      'site/demo/index.html', 'site/llms.txt', 'README.md', 'packages/host/src/docs.js'],
+    ['The replay works out session status and counts from the events shown so far and the visitor’s answers.',
+      'site/demo/index.html', 'site/llms.txt', 'README.md', 'packages/host/src/docs.js', 'site/404.html', 'docs/CLAIMS.md'],
     ['To pair an iPhone, issue an invitation with read scope from Devices or with the CLI.',
       'site/index.html', 'site/index.md', 'site/llms.txt', 'packages/host/src/docs.js', 'docs/generated/cortex-host.llms.txt'],
   ]);
   assertSweepRows(list, [['… mode', 'packages/host/web/app.js', 'site/demo/app.js', 'apps/ios/Cortex/Models.swift']]);
   assert.doesNotMatch(list, /\bwaits? for you\b|Pair a phone from Devices, or with the CLI\./i);
+  for (const file of [...sources, 'scripts/record-demo.mjs']) {
+    assert.doesNotMatch(readFileSync(join(repo, file), 'utf8'), /events shown so far(?! and the visitor’s answers)/i, file);
+  }
 });
 
 test('the promise sweep follows nearby data references and reads comments without mistaking a URL for one', (t) => {
@@ -736,4 +741,69 @@ test('the promise sweep reads label fragments in JS, Swift and Kotlin interpolat
   assertSweepRows(onTopic, [[oldPairing, 'site/fixture.md']]);
   assertSweepRows(offTopic, [['Go', ...files], ['Label: …', ...files]]);
   assert.match(onTopic, /site\/fixture\.js:2 .* commands wait for you \|/);
+});
+
+test('the registry adapter status shows Untested in both site tables and the README', () => {
+  const label = 'Untested';
+  for (const [file, rowName] of [
+    ['site/index.html', /Thirteen more adapters from the public Agent Client Protocol registry/],
+    ['site/index.md', /Thirteen more adapters from the public Agent Client Protocol registry/],
+    ['README.md', /Thirteen registry adapters/],
+    ['docs/CLAIMS.md', /^\| C13 \|/],
+  ]) {
+    const rows = readFileSync(join(repo, file), 'utf8').split('\n').filter((line) => rowName.test(line));
+    assert.ok(rows.length, file);
+    for (const row of rows) assert.ok(row.includes(label), file);
+  }
+});
+
+test('the browser URL instructions state the token selection and fallback', () => {
+  const wording = 'The `url` command prints the browser address with a `#token=` fragment. It uses `CORTEX_HOST_TOKEN` when nonempty. Otherwise it uses the trimmed contents of the host token file, with an empty value if the file cannot be read.';
+  for (const file of ['README.md', 'docs/REACH.md', 'docs/CLAIMS.md', 'packages/host/src/docs.js', 'docs/generated/cortex-host.llms.txt']) {
+    const copy = readFileSync(join(repo, file), 'utf8').replace(/ <!-- claim:C40 -->/g, '');
+    assert.ok(copy.includes(wording), file);
+  }
+  const readme = readFileSync(join(repo, 'README.md'), 'utf8');
+  assert.ok(readme.includes('That address carries `CORTEX_HOST_TOKEN` when it is set, and otherwise the host token from its file when the file can be read. To connect with the link, the token must be valid for the target host. Show it to me and to nobody else.'));
+  for (const file of sources) {
+    const copy = readFileSync(join(repo, file), 'utf8').replace(/`|<\/?code>/g, '');
+    assert.doesNotMatch(copy, /url command prints the browser address with the host token|That address carries the host token/i, file);
+  }
+});
+
+test('the host guide tells readers to read the turn’s completed messages in order', () => {
+  const wording = 'Read the turn’s `message.completed` events in order.';
+  for (const file of ['packages/host/src/docs.js', 'docs/generated/cortex-host.llms.txt']) {
+    assert.ok(readFileSync(join(repo, file), 'utf8').includes(wording), file);
+  }
+  for (const file of sources) {
+    const copy = readFileSync(join(repo, file), 'utf8').replace(/`|<\/?code>/g, '');
+    assert.doesNotMatch(copy, /Read the last message\.completed event for the full answer/i, file);
+  }
+});
+
+test('the promise sweep describes the limits of its source locations', () => {
+  const list = readFileSync(join(repo, 'docs/PROMISE-SWEEP.md'), 'utf8');
+  assert.ok(list.includes('Each row groups the locations where the extractor found the same sentence or label. A rendered sentence can have additional source locations when a template inserts shared text.'));
+  assert.doesNotMatch(list, /with all its locations/i);
+});
+
+test('the promise sweep refuses note citations beyond the end of a file', (t) => {
+  const parent = mkdtempSync(join(tmpdir(), 'cortex-sweep-'));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const temp = join(parent, 'repo');
+  cpSync(repo, temp, { recursive: true, filter: (path) => !['.git', 'node_modules'].includes(basename(path)) });
+  writeFileSync(join(temp, 'range-fixture.txt'), 'one\r\ntwo\r\nthree');
+  const notes = join(temp, 'scripts/promise-sweep-notes.tsv');
+  appendFileSync(notes, 'A fixture note.\trange-fixture.txt:1,2-3 valid through the last line\n');
+  const valid = sweepCheck(temp);
+  assert.equal(valid.status, 0, valid.stderr);
+
+  appendFileSync(notes, 'A fixture range.\trange-fixture.txt:1,2-4 extends beyond the file\n' +
+    'A fixture line.\trange-fixture.txt:4 cites a nonexistent line\n');
+  const invalid = sweepCheck(temp);
+  assert.equal(invalid.status, 1, invalid.stdout);
+  assert.match(invalid.stderr, /scripts\/promise-sweep-notes\.tsv:\d+: range-fixture\.txt:1,2-4 exceeds 3 lines/);
+  assert.match(invalid.stderr, /scripts\/promise-sweep-notes\.tsv:\d+: range-fixture\.txt:4 exceeds 3 lines/);
+  assert.doesNotMatch(invalid.stderr, /PROMISE-SWEEP\.md is stale/);
 });

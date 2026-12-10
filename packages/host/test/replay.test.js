@@ -135,7 +135,13 @@ test('replay offers Allow and Deny and scopes the recorded patch to the edit ses
   const nextFrame = async () => Buffer.from((await reader.read()).value).toString('utf8');
   try {
     assert.equal(await nextFrame(), ': ready\n\n');
+    const before = (await get('/v1')).counts;
     assert.equal((await decide('allow')).status, 200);
+    const after = (await get('/v1')).counts;
+    assert.equal(after.running, before.running + 1);
+    assert.equal(after.waiting, before.waiting - 1);
+    assert.equal(after.pending_permissions, before.pending_permissions - 1);
+    assert.equal((await get(`/v1/sessions/${R.edit}`)).seq, gate.seq);
     for (const decision of ['allow', 'deny']) {
       const duplicate = await decide(decision);
       assert.equal(duplicate.status, 409);

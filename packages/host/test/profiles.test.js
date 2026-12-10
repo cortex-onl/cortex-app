@@ -18,6 +18,7 @@ import { credentialClass, credentialShaped } from '../src/profiles.js';
 import { callOp } from '../src/client.js';
 import { serveMcp } from '../src/mcp.js';
 import { createHost } from '../src/server.js';
+import { sources } from '../../../scripts/promise-sweep.mjs';
 
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
@@ -309,7 +310,20 @@ test('profile operations and racer inputs appear in OpenAPI, the host guide and 
     assert.ok(guide.includes('### profiles.' + name));
     assert.ok(tools.some((tool) => tool.name === 'cortex_profiles_' + name));
   }
-  assert.match(guide, /HOME changes everything the agent reads/);
+  const home = 'When a profile supplies HOME, Cortex sets it in the agent’s environment. The agent decides which home and configuration paths it reads.';
+  const profileSummary = api.paths['/v1/profiles/{name}'].put.summary;
+  const profileTool = tools.find((tool) => tool.name === 'cortex_profiles_set');
+  for (const copy of [guide, profileSummary, profileTool.description]) assert.ok(copy.includes(home), copy);
+  for (const file of [
+    'README.md', 'docs/CLAIMS.md', 'packages/host/src/ops.js', 'packages/host/web/app.js', 'site/demo/app.js',
+    'docs/generated/cortex-host.llms.txt', 'docs/generated/openapi.json',
+  ]) {
+    const copy = readFileSync(new URL('../../../' + file, import.meta.url), 'utf8');
+    assert.ok(copy.replace(/`| <!-- claim:C212 -->/g, '').includes(home), file);
+  }
+  for (const file of sources) {
+    assert.doesNotMatch(readFileSync(new URL('../../../' + file, import.meta.url), 'utf8'), /changes everything/i, file);
+  }
   const races = api.paths['/v1/races'].post.requestBody.content['application/json'].schema.properties;
   assert.equal(races.agents.items.oneOf[1].properties.profile.type, 'string');
   assert.equal(tools.find((tool) => tool.name === 'cortex_races_create').inputSchema.properties.agents.items.oneOf[1].properties.profile.type, 'string');

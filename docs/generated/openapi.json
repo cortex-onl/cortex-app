@@ -133,7 +133,7 @@
   "/v1/profiles/{name}": {
    "put": {
     "operationId": "profiles.set",
-    "summary": "Save configuration folder overrides in a named profile. HOME changes everything the agent reads from its home directory. The agent can still use inherited settings for login and endpoints.",
+    "summary": "Save configuration folder overrides in a named profile. When a profile supplies HOME, Cortex sets it in the agent’s environment. The agent decides which home and configuration paths it reads. The agent can still use inherited settings for login and endpoints.",
     "parameters": [
      {
       "name": "name",
@@ -950,7 +950,7 @@
   "/v1/sessions/{id}/git": {
    "get": {
     "operationId": "git.status",
-    "summary": "Read the branch, upstream, available ahead and behind counts, staged and unstaged files, and five recent commits. When the GitHub CLI is installed, Git status can run `gh auth status`, which can make network requests.",
+    "summary": "Read the branch, upstream, available ahead and behind counts, staged and unstaged files, and five recent commits. The browser and iPhone load Git status in the live Changes view of a Git checkout. The host runs `git status` in the session folder with your Git configuration, so Git can run the clean filters that configuration sets. When the GitHub CLI is installed, Git status can run `gh auth status`, which can make network requests.",
     "parameters": [
      {
       "name": "id",

@@ -24,7 +24,7 @@ node packages/host/src/cli.js serve
 
 ## Address for the phone
 
-`url` prints the browser address with a token fragment. It uses `CORTEX_HOST_URL` when set, or `http://127.0.0.1` with `CORTEX_HOST_PORT` or port 7717. When starting the host with `serve --port N`, give the client the matching `CORTEX_HOST_URL` or, for loopback, set `CORTEX_HOST_PORT=N`. Set `CORTEX_HOST_URL` to the private-network URL before you print a link for the phone.
+The `url` command prints the browser address with a `#token=` fragment. It uses `CORTEX_HOST_TOKEN` when nonempty. Otherwise it uses the trimmed contents of the host token file, with an empty value if the file cannot be read. It uses `CORTEX_HOST_URL` when set, or `http://127.0.0.1` with `CORTEX_HOST_PORT` or port 7717. When starting the host with `serve --port N`, give the client the matching `CORTEX_HOST_URL` or, for loopback, set `CORTEX_HOST_PORT=N`. Set `CORTEX_HOST_URL` to the private-network URL before you print a link for the phone.
 
 ```sh
 CORTEX_HOST_URL=http://ADDR:7717 node packages/host/src/cli.js url

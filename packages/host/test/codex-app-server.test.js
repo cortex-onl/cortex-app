@@ -12,6 +12,7 @@ import { createHost } from '../src/server.js';
 import { ACP_AGENTS, ACP_REGISTRY_AGENTS } from '../src/agents/acp.js';
 import { procHooks } from '../src/agents/proc.js';
 import { CODEX_PATCH } from '../src/ops.js';
+import { sources } from '../../../scripts/promise-sweep.mjs';
 
 const command = fileURLToPath(new URL('./fixtures/codex-app-server.js', import.meta.url));
 
@@ -142,7 +143,13 @@ test('Codex ask waits for one-time approval and applies the complete in-folder p
   const { agents } = await h.call('GET', '/v1/agents?fresh=true');
   const codex = agents.find((a) => a.id === 'codex');
   assert.equal(codex.transport, 'codex app-server (stdio)');
-  assert.match(codex.approvals, /relays Codex approval requests/);
+  assert.match(codex.approvals, /^Cortex requests read-only access in ask\./);
+  assert.match(codex.approvals, /Full runs without Cortex approval prompts\./);
+  const retired = /Cortex relays Codex approval requests it can show in full/i;
+  assert.doesNotMatch(codex.approvals, retired);
+  for (const file of sources) {
+    assert.doesNotMatch(readFileSync(new URL('../../../' + file, import.meta.url), 'utf8'), retired, file);
+  }
   // Site round 4 grok F2: the running host states the shared ask-mode patch sentence, not the older one.
   assert.ok(codex.approvals.includes(CODEX_PATCH), codex.approvals);
   assert.doesNotMatch(codex.approvals, /asks once for each in-folder patch/);

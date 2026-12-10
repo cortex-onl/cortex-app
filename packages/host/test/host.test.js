@@ -221,19 +221,22 @@ test('a Bearer header without credentials is refused even if the stored token sp
 });
 
 test('the URL command honors the serve port and the explicit host URL', () => {
-  const env = { ...process.env, CORTEX_HOST_HOME: home, CORTEX_HOST_TOKEN: token, CORTEX_HOST_PORT: '7751' };
+  const env = { ...process.env, CORTEX_HOST_HOME: home, CORTEX_HOST_TOKEN: 'override-token', CORTEX_HOST_PORT: '7751' };
   delete env.CORTEX_HOST_URL;
-  const url = () => {
+  const url = (expectedToken) => {
     const result = new URL(execFileSync(process.execPath, [CLI, 'url'], { env, encoding: 'utf8' }).trim());
-    assert.ok(result.hash === `#token=${token}`, 'the browser address carries the owner token');
+    assert.equal(result.hash, `#token=${expectedToken}`);
     return result.origin;
   };
-  assert.equal(url(), 'http://127.0.0.1:7751');
+  assert.equal(url('override-token'), 'http://127.0.0.1:7751');
+  env.CORTEX_HOST_TOKEN = '';
   env.CORTEX_HOST_URL = 'http://localhost:7752/';
-  assert.equal(url(), 'http://localhost:7752');
+  assert.equal(url(token), 'http://localhost:7752');
   delete env.CORTEX_HOST_PORT;
   delete env.CORTEX_HOST_URL;
-  assert.equal(url(), 'http://127.0.0.1:7717');
+  delete env.CORTEX_HOST_TOKEN;
+  env.CORTEX_HOST_HOME = join(root, 'absent-host');
+  assert.equal(url(''), 'http://127.0.0.1:7717');
 });
 
 test('an oversized POST receives a 413 JSON refusal before the connection closes', async () => {

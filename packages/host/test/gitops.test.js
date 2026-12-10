@@ -1,7 +1,7 @@
 // Git operations through the loopback API, with local repositories and a stand-in for gh.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { delimiter, join } from 'node:path';
@@ -19,6 +19,7 @@ const exec = promisify(execFile);
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const githubHost = 'github.example.invalid';
 const githubRemote = `git@${githubHost}:fictional/project.git`;
+const cleanFilterWarning = 'The host runs `git status` in the session folder with your Git configuration, so Git can run the clean filters that configuration sets.';
 const fakeUrl = 'https://github.example.invalid/fictional/project/pull/7';
 const write = (dir, name, value) => writeFileSync(join(dir, name), value);
 
@@ -510,6 +511,31 @@ test('Git status reports divergence, file lists and only five commit subjects', 
   assert.doesNotMatch(JSON.stringify(answer), /fixture-auth-output/);
 });
 
+test("Git status runs the checkout's clean filter and documents it", async (t) => {
+  const { root, repo, ok, session } = await setup(t);
+  const path = await session();
+  const marker = join(root, 'clean-filter-ran');
+  writeFileSync(join(root, 'mark-clean-filter'), `#!${process.execPath}
+require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran');
+process.stdin.pipe(process.stdout);
+`, { mode: 0o755 });
+  git(repo, 'config', '--local', 'filter.fixture.clean', '../mark-clean-filter');
+  git(repo, 'config', '--local', 'filter.fixture.required', 'true');
+  write(repo, '.gitattributes', 'chosen.txt filter=fixture\n');
+  // Keep the size unchanged and make the timestamp differ so Git checks the content.
+  write(repo, 'chosen.txt', 'BEFORE\n');
+  utimesSync(join(repo, 'chosen.txt'), 1, 1);
+
+  assert.equal(existsSync(marker), false);
+  const status = await ok('GET', path + '/git');
+  assert.ok(status.unstaged.includes('chosen.txt'));
+  assert.ok(existsSync(marker), 'status ran the configured clean filter');
+
+  const api = await ok('GET', '/openapi.json');
+  const summary = api.paths['/v1/sessions/{id}/git'].get.summary;
+  assert.ok(summary.includes(cleanFilterWarning), summary);
+});
+
 test('Git status represents a missing tracking ref with unavailable divergence', async (t) => {
   const { repo, ok, session } = await setup(t, { bare: true });
   git(repo, 'config', 'branch.main.remote', 'origin');
@@ -799,6 +825,8 @@ test('Git operations are generated for OpenAPI, the host guide and MCP', async (
     assert.ok(guide.includes(`### git.${name}\n`));
     assert.ok(tools.some((tool) => tool.name === 'cortex_git_' + name));
   }
+  const status = tools.find((tool) => tool.name === 'cortex_git_status');
+  assert.ok(status.description.includes(cleanFilterWarning), status.description);
   const commit = tools.find((tool) => tool.name === 'cortex_git_commit').inputSchema;
   assert.equal(commit.properties.message.maxLength, 5000);
   assert.equal(commit.properties.paths.minItems, 1);

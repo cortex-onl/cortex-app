@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { changes } from '../src/changes.js';
 import { OPS } from '../src/ops.js';
 import { which } from '../src/util.js';
+import { sources } from '../../../scripts/promise-sweep.mjs';
 const changesHref = new URL('../src/changes.js', import.meta.url).href;
 
 function rootDir(t) {
@@ -494,22 +495,25 @@ test('every published copy says Git status can contact GitHub and when a folder 
   const read = (rel) => readFileSync(join(root, rel), 'utf8');
   const { llmsTxt } = await import('../src/docs.js');
   const plain = (text) => text.replace(/<\/?code>/g, '`').replace(/ <!-- claim:C\d+ -->/g, '');
-  // Site r12 codex F4: the gh sentence says only what runs. The cut landing page keeps it without the Git status sentence.
-  const gh = /When the GitHub CLI is installed, Git status can run `gh auth status`, which can make network requests\./;
-  for (const text of [...['README.md', 'docs/CLAIMS.md'].map(read), llmsTxt()].map(plain)) {
-    assert.match(text, /The browser and iPhone load Git status in the live Changes view of a Git checkout\. When the GitHub CLI is installed, Git status can run `gh auth status`, which can make network requests\./);
+  const warning = 'The browser and iPhone load Git status in the live Changes view of a Git checkout. The host runs `git status` in the session folder with your Git configuration, so Git can run the clean filters that configuration sets. When the GitHub CLI is installed, Git status can run `gh auth status`, which can make network requests.';
+  const gh = 'When the GitHub CLI is installed, Git status can run `gh auth status`, which can make network requests.';
+  const copies = [
+    'README.md', 'site/index.md', 'site/index.html', 'docs/CLAIMS.md', 'packages/host/src/docs.js',
+    'packages/host/src/ops.js', 'docs/generated/cortex-host.llms.txt', 'docs/generated/openapi.json',
+  ];
+  for (const [label, copy] of [...copies.map((file) => [file, read(file)]), ['live guide', llmsTxt()]]) {
+    const text = plain(copy);
+    assert.ok(text.includes(warning), label);
+    assert.doesNotMatch(text, /signed in to with that sign-in/, label);
   }
-  for (const text of [...['README.md', 'site/index.md', 'site/index.html', 'docs/CLAIMS.md'].map(read), llmsTxt()].map(plain)) {
-    assert.match(text, gh);
-    assert.doesNotMatch(text, /signed in to with that sign-in/);
-  }
+  for (const file of sources) assert.ok(!plain(read(file)).replaceAll(warning, '').includes(gh), file);
   for (const rel of ['README.md', 'docs/CLAIMS.md']) {
     const text = read(rel);
     assert.match(text, /Without a turn, a folder outside Git has no patch\./, rel);
     assert.doesNotMatch(text.replaceAll('Without a turn, a folder outside Git has no patch.', ''), /A folder outside Git has no patch/, rel);
   }
   assert.match(read('README.md'), /`sessions\.changes` returns a bounded Git patch against the last commit, or an empty tree before the first commit, when no turn is requested; a folder outside Git returns no patch\./);
-  assert.match(OPS.find((op) => op.name === 'git.status').summary, gh);
+  assert.ok(OPS.find((op) => op.name === 'git.status').summary.includes(warning));
   // HARDEN-U codex r1 F1 and HARDEN-V grok r1 F1 stay open; the push copy states the remaining local-destination case.
   for (const text of [read('README.md'), read('docs/CLAIMS.md'), OPS.find((op) => op.name === 'git.push').summary]) {
     assert.match(text, /For a local destination, Cortex checks the folder before and after Git receives the push; a process that can write in that folder can still send it to another repository, and Cortex can still report the push as succeeded\./);

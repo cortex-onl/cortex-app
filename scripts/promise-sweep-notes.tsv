@@ -85,7 +85,7 @@ Approve an edit from a phone	README.md:7 packages/host/web/app.js:223-266 screen
 Set up Cortex on this machine for me.	README.md:41-54 packages/host/src/cli.js:82-104 instruction in the paste-to-agent example
 Start the host and leave it running: node packages/host/src/cli.js serve.	README.md:41-54 packages/host/src/cli.js:82-104 instruction in the paste-to-agent example
 The default address is 127.0.0.1:7717.	packages/host/src/client.js:9-11 packages/host/src/server.js:34 the default address before environment or option overrides
-That address carries the host token.	packages/host/src/cli.js:115 packages/host/src/client.js:12-15 the sample starts a host and runs url which includes the selected token fragment
+To connect with the link, the token must be valid for the target host.	packages/host/src/cli.js:115 packages/host/src/client.js:12-15 packages/host/src/server.js:236-242 the printed fragment can be empty or contain a credential the target host will reject
 Show it to me and to nobody else.	README.md:41-54 packages/host/src/cli.js:82-104 instruction in the paste-to-agent example
 Read http://127.0.0.1:7717/llms.txt for the operations the host exposes.	README.md:41-54 packages/host/src/cli.js:82-104 instruction in the paste-to-agent example
 Rules: do not install anything, do not sign in to any vendor for me, do not change the listen address, and do not approve any agent action on my behalf.	README.md:41-54 packages/host/src/cli.js:82-104 instruction in the paste-to-agent example
@@ -120,7 +120,9 @@ Do not bind it to a public address, do not pass 0.0.0.0, and do not forward a ro
 ADDR is the private-network IPv4 address of this machine, such as its Tailscale address.	packages/host/src/server.js:34-70,208-215 packages/host/src/cli.js:105-115 heading or instruction for reaching a configured host
 NAME is the Host name the phone will send.	packages/host/src/server.js:34-70,208-215 packages/host/src/cli.js:105-115 heading or instruction for reaching a configured host
 The listen address is already accepted as a Host name.	packages/host/src/server.js:62-68,208-215 listener address and selected port are included in the allowed Host set
-url prints the browser address with a token fragment.	packages/host/src/cli.js:115 packages/host/src/client.js:9-15 url interpolates the selected token into the fragment
+The url command prints the browser address with a #token= fragment.	packages/host/src/cli.js:115 packages/host/src/client.js:9-15 url formats the client address and interpolates the selected token
+It uses CORTEX_HOST_TOKEN when nonempty.	packages/host/src/cli.js:115 packages/host/src/client.js:9-15 url formats the client address and interpolates the selected token
+Otherwise it uses the trimmed contents of the host token file, with an empty value if the file cannot be read.	packages/host/src/cli.js:115 packages/host/src/client.js:9-15 url formats the client address and interpolates the selected token
 Set CORTEX_HOST_URL to the private-network URL before you print a link for the phone.	packages/host/src/server.js:34-70,208-215 packages/host/src/cli.js:105-115 heading or instruction for reaching a configured host
 It is not a pairing code.	packages/host/src/cli.js:105-115 packages/host/src/client.js:9-17 url prints the selected token in the fragment, separate from the pair command
 The CLI sends CORTEX_HOST_URL as the address it calls.	packages/host/src/client.js:9-11,30-41 CORTEX_HOST_URL takes precedence over the loopback port default
@@ -132,15 +134,15 @@ Tests "memory capture runs only on request and uses the exact proposal-only argv
 Safe default	packages/host/src/hub.js:14,218-232,578-595 scorecard label for default ask mode
 The initial default for new threads is Full access.	docs/SUPERIORITY.md:19-61 offsite scorecard comparison or source citation, see Escalations
 Read 2026-11-30: https://github.com/pingdotgg/t3code/blob/main/docs/user/permission-modes.md	docs/SUPERIORITY.md:19-61 offsite scorecard comparison or source citation, see Escalations
-Telemetry	packages/host/src/server.js:55-66 packages/host/src/agents/local.js:154-163,335-355 packages/host/src/peers.js:467-505 packages/host/src/push.js:204-215 host network entry points implement requests for the documented capabilities
-No analytics, no update check.	packages/host/src/server.js:55-66 packages/host/src/agents/local.js:154-163,335-355 packages/host/src/peers.js:467-505 packages/host/src/push.js:204-215 host network entry points implement requests for the documented capabilities
+Telemetry	packages/host/src/server.js:55-66 packages/host/src/agents/local.js:154-163,338-349 packages/host/src/peers.js:467-505 packages/host/src/push.js:204-215 host network entry points implement requests for the documented capabilities
+No analytics, no update check.	packages/host/src/server.js:55-66 packages/host/src/agents/local.js:154-163,338-349 packages/host/src/peers.js:467-505 packages/host/src/push.js:204-215 host network entry points implement requests for the documented capabilities
 Read 2026-11-30: https://github.com/pingdotgg/t3code/blob/main/docs/user/telemetry.md	docs/SUPERIORITY.md:19-61 offsite scorecard comparison or source citation, see Escalations
-rg -n -F "fetch(" packages/host/src shows model server discovery and completions, the CLI and MCP client talking to the host, opt-in Web Push delivery and requests to configured peers.	packages/host/src/server.js:55-66 packages/host/src/agents/local.js:154-163,335-355 packages/host/src/peers.js:467-505 packages/host/src/push.js:204-215 host network entry points implement requests for the documented capabilities
+rg -n -F "fetch(" packages/host/src shows model server discovery and completions, the CLI and MCP client talking to the host, opt-in Web Push delivery and requests to configured peers.	packages/host/src/server.js:55-66 packages/host/src/agents/local.js:154-163,338-349 packages/host/src/peers.js:467-505 packages/host/src/push.js:204-215 host network entry points implement requests for the documented capabilities
 The host used 67 MB and 82 MB of memory on our test machine with 15 and 6 stored sessions.	docs/SUPERIORITY.md:24 historical measurement without the original runtime capture, see Escalations
 The host stores session metadata and the event log as plain text in session.json and events.jsonl.	packages/host/src/store.js:37-59 JSON metadata and newline-delimited event output
 The log keeps a bounded replay window.	docs/SUPERIORITY.md:19-61 offsite scorecard comparison or source citation, see Escalations
 rg -n -F "join(dir, 'session.json')" packages/host/src/store.js shows the metadata write.	packages/host/src/store.js:37-59 JSON metadata and newline-delimited event output
-Outside agents drive Cortex over HTTP, MCP or cortex-host call, within their paired-device scopes.	packages/host/src/server.js:236-258 packages/host/src/devices.js:218-226 packages/host/src/mcp.js:67-97 paired credential scopes gate the HTTP operation underneath CLI and MCP
+Outside agents drive Cortex over HTTP, MCP or cortex-host call, within their paired-device scopes.	packages/host/src/server.js:236-258 packages/host/src/devices.js:218-226 packages/host/src/mcp.js:36-41 packages/host/src/client.js:17-39 MCP and CLI calls use the HTTP operation and its token and scope checks
 Host field validation names the field in its refusal.	packages/host/src/util.js:77-89 input validation builds a field error with the offending field name
 Tests "every refusal names the field and says how to fix it" and "every bad_field refusal in the host names its field" in packages/host/test/host.test.js, and "peer discovery stays at the configured origin and accepts only safe advertised routes" in packages/host/test/peers.test.js	scripts/check-claims.mjs:108-143,369-386 named fixture references rather than additional runtime claims
 Same prompt, multiple models: select several models in a new thread's model picker, and sending starts a separate thread and worktree for each model (web and desktop, Git projects).	docs/SUPERIORITY.md:19-61 offsite scorecard comparison or source citation, see Escalations
@@ -321,10 +323,10 @@ cortex-host serve [--port 7717] [--listen 127.0.0.1] [--allow-host <name>]	packa
 cortex-host url print the browser address with a token fragment (CORTEX_HOST_URL, or 127.0.0.1 and CORTEX_HOST_PORT)	packages/host/src/cli.js:115 packages/host/src/client.js:9-15 CLI usage for the selected URL and token fragment
 cortex-host pair [--scopes read,approve] [--name LABEL] create pairing links and a terminal QR	packages/host/src/cli.js:106-114 packages/host/src/devices.js:90-107 CLI pairing usage
 cortex-host token print the host token	packages/host/src/cli.js:105 packages/host/src/client.js:12-15 prints the credential selected by the CLI
-cortex-host approve <id> | deny <id> [--note TEXT]	packages/host/src/cli.js:50-60,156-162 approval reply usage or label
-cortex-host approve	packages/host/src/cli.js:50-60,156-162 approval reply usage or label
-cortex-host deny	packages/host/src/cli.js:50-60,156-162 approval reply usage or label
-Approval request	packages/host/src/cli.js:50-60,156-162 approval reply usage or label
+cortex-host approve <id> | deny <id> [--note TEXT]	packages/host/src/cli.js:50-60,149 approval reply usage or label
+cortex-host approve	packages/host/src/cli.js:50-60,149 approval reply usage or label
+cortex-host deny	packages/host/src/cli.js:50-60,149 approval reply usage or label
+Approval request	packages/host/src/cli.js:50-60,149 approval reply usage or label
 open: http://…:…/#token=…	packages/host/src/cli.js:82-90 startup label for the loopback owner-token URL
 Supported approval requests use the session’s Cortex approval policy.	site/demo/recording.js:68 packages/host/src/agents/acp.js:250-280 captured ACP catalog text agrees with the host’s usable permission-request path
 Cortex requests read-only access in ask.	packages/host/src/agents/codex-app-server.js:9-24,74-79,110-125 packages/host/src/agents/codex.js:30-38 sends the selected mode to Codex and leaves full-mode search and MCP settings to Codex configuration
@@ -348,7 +350,7 @@ Turn notifications on to subscribe again.	packages/host/web/push-settings.js:190
 Close other Cortex tabs to reconnect notifications.	packages/host/web/push-state.js:6-15 instruction shown when a Web Lock cannot be obtained
 Cortex test notification	packages/host/web/sw.js:19-39 notification titles selected by validated payload type
 Approval waiting	packages/host/web/sw.js:19-39 notification titles selected by validated payload type
-Press Shift+Tab to leave terminal keyboard input.	packages/host/web/terminal-view.js:55,245-252 keyboard navigation instruction
+Press Shift+Tab to leave terminal keyboard input.	packages/host/web/terminal-view.js:55,167-169 keyboard navigation instruction
 The host refused the event feed.	apps/ios/Cortex/AppModel.swift:183-191 describes HTTP refusal of the event stream
 Unlock the phone and check that Keychain is available.	apps/ios/Cortex/HostClient.swift:106-116 instruction after unsuccessful Keychain write
 The iPhone app requires the read scope.	apps/ios/Cortex/HostClient.swift:192-198 claim reply must include the read scope to become an iPhone pairing
@@ -415,7 +417,7 @@ The replay refuses Close, Send and Stop, so it does not offer them (site round 9
 onClean commits the new token only after the old worker record is disarmed or gone.	packages/host/web/app.js:1170-1178,1471-1487 packages/host/web/push-settings.js:84-99 pairing callback runs after disarm or finding no record to disarm
 A failed disarm write throws before that and leaves the page token unchanged.	packages/host/web/app.js:1170-1178,1471-1487 packages/host/web/push-settings.js:84-99 pairing callback runs after disarm or finding no record to disarm
 A token-switch error is shown before refresh, and again after the view is replaced.	packages/host/web/app.js:1427-1441 preserves the error message during the refresh
-Android needs the installable shell on the connect screen.	packages/host/web/app.js:1536-1546 registers the worker before boot for Android
+Android needs the installable shell on the connect screen.	packages/host/web/app.js:1535-1545 attempts service worker registration for Android before opening the app, when the context permits it
 The recording note above the client, and the room it takes from the client's full-height layout.	site/demo/demo.css:1-5 defines the note and offsets its footprint in the demo
 id: … event: … data: …	site/demo/demo.js:19-21 local SSE serialization
 This recording only played Allow.	site/demo/recording.js:354-366,416-426 site/demo/demo.js:11-15,48-65 recorded decisions are Allow; replay begins at an approval and simulates stopping after Deny
@@ -506,7 +508,7 @@ For a claimed gap, cite the source and describe the search or reading behind the
 This guide, the HTTP routes and OpenAPI use the same operations list.	packages/host/src/ops.js:45-209 packages/host/src/docs.js:54-120,180-205 packages/host/src/server.js:243-267 consumers share OPS
 Request git explicitly for commit, push and pull request operations and terminal explicitly for interactive shells and their live output.	packages/host/src/ops.js:87-100,172-186,188-197 packages/host/src/devices.js:85-91 scope gating for Git and terminal
 Live event feeds are HTTP only.	packages/host/src/ops.js:79-83,181-182,208-209 packages/host/src/server.js:267,300-308 packages/host/src/client.js:17-20 HTTP feeds and stream-only restrictions
-Read the last message.completed event for the full answer.	packages/host/src/hub.js:187-191 packages/host/src/agents/local.js:239-242 the completion event is the guide's final-answer locator
+Read the turn’s message.completed events in order.	packages/host/src/agents/claude.js:75-81 packages/host/src/cli.js:62-66 Claude completes each text block and the CLI reads the turn events in order
 The host lists agent-specific keys in profiles.list.	packages/host/src/ops.js:51-55 packages/host/src/profiles.js:10,81-114 named configuration keys and validation
 The supported keys are CLAUDE_CONFIG_DIR, CODEX_HOME, GEMINI_CLI_HOME, XDG_CONFIG_HOME, HOME.	packages/host/src/ops.js:51-55 packages/host/src/profiles.js:10,81-114 named configuration keys and validation
 Request text/event-stream to replay and follow live events.	packages/host/src/server.js:91-150,267,300-308 HTTP event streams replay after the event cursor
@@ -548,7 +550,7 @@ HTTP routes, OpenAPI and the host guide use this list.	packages/host/src/server.
 MCP tools and the CLI's call command use its request-and-reply operations.	packages/host/src/server.js:243-267 packages/host/src/docs.js:54-120,180-205 packages/host/src/mcp.js:8-31 protocol builders use OPS
 A claim is authorized by its invitation code.	packages/host/src/server.js:236-265 packages/host/src/devices.js:121-141 one-time code authorizes a pairing claim
 Request a fresh scan instead of using the cached model list.	packages/host/src/ops.js:221-233 packages/host/src/agents/index.js:42-61 lookup requests fresh discovery, which can join an active scan
-A local session with the same ID says nothing about that remote parent, so a forwarded spawn without a profile still needs a peer that advertises identity-bound spawning.	packages/host/src/ops.js:359-366 packages/host/src/peers.js:249-264 remotely delegated spawn validates advertised capability
+A local session with the same ID says nothing about that remote parent, so a forwarded spawn without a profile still needs a peer that advertises identity-bound spawning.	packages/host/src/ops.js:360-362 packages/host/src/peers.js:249-259,505-515 a raw forwarded spawn with an unknown parent requires the peer capability
 cortex-host mcp serve the operations as MCP tools on stdio	packages/host/src/cli.js:45,104 packages/host/src/mcp.js:8-31 command help for stdio tool listing
 Agents: read …/llms.txt.	packages/host/src/cli.js:45-48 packages/host/src/server.js:219 guide locator in command help
 cortex-host … on http://…:…	packages/host/src/cli.js:82-95 serve startup address and guide output
@@ -946,3 +948,5 @@ No matches.	packages/host/src/agents/local.js:252-267 returns this for an empty 
 Older events	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:228-240 labels the bounded history navigation and display.
 No older events on this page.	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:228-240 shows this for the empty older-events page.
 Waiting for events…	apps/android/app/src/main/kotlin/onl/cortex/android/MainActivity.kt:236-242 shows this for an empty recent-events view.
+When a profile supplies HOME, Cortex sets it in the agent’s environment.	packages/host/src/profiles.js:309-326 packages/host/src/hub.js:345-368 packages/host/src/agents/proc.js:18-26 a verified profile override is passed in the child environment
+The agent decides which home and configuration paths it reads.	packages/host/src/agents/proc.js:18-26 the spawn sets environment variables and supplies no agent path-resolution logic
