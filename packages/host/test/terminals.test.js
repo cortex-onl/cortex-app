@@ -697,6 +697,9 @@ test('terminal startup refuses a shell that exits immediately', { timeout: 60000
   const dead = join(h.home, 'dead-shell');
   writeFileSync(dead, '#!/bin/sh\nexit 17\n');
   chmodSync(dead, 0o755);
+  // macOS can hold the first run of a newly written executable for over 100 ms, which can outlast the host's
+  // startup check under load. Run it once here so the open below sees a shell that exits at once.
+  assert.equal(spawnSync(dead, { timeout: 10000 }).status, 17);
   process.env.SHELL = dead;
   try {
     await h.refuse(501, 'terminal_unavailable', 'POST', root, { cwd: h.project });
