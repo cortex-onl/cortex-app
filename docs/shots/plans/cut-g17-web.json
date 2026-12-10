@@ -1,0 +1,42 @@
+{
+ "base": "http://127.0.0.1:7788",
+ "note": "Capture plan for the web screenshots recaptured at CUT-G17 (a7a4e6f) from the replay at site/demo, served locally: node scripts/shots.mjs <out-dir> docs/shots/plans/cut-g17-web.json. The iOS images were captured natively and have no plan here.",
+ "shots": [
+  {
+   "name": "web-desktop-approval",
+   "path": "demo/",
+   "width": 1280,
+   "height": 800,
+   "scale": 2,
+   "mobile": false,
+   "theme": "light",
+   "scheme": "light",
+   "wait": 1000,
+   "eval": "(async () => {\nconst waitFor = async (probe) => {\n  for (let i = 0; i < 200; i++) {\n    const result = await probe();\n    if (result) return result;\n    await new Promise((resolve) => setTimeout(resolve, 100));\n  }\n  throw new Error('Timed out waiting for the recorded edit view.');\n};\nif (!window.CORTEX_DEMO || !window.CORTEX_RECORDING) throw new Error('Expected the local replay.');\nconst subtitle = () => document.querySelector('#app .mainpane h1 .sub')?.textContent.includes(' \u00b7 ask mode \u00b7 ');\nawait waitFor(() => subtitle() && [...document.querySelectorAll('#app .mainpane button')].some((button) => button.textContent === 'Allow'));\n})()"
+  },
+  {
+   "name": "web-desktop-changes",
+   "path": "demo/",
+   "width": 1280,
+   "height": 800,
+   "scale": 2,
+   "mobile": false,
+   "theme": "light",
+   "scheme": "light",
+   "wait": 1000,
+   "eval": "(async () => {\nconst waitFor = async (probe) => {\n  for (let i = 0; i < 200; i++) {\n    const result = await probe();\n    if (result) return result;\n    await new Promise((resolve) => setTimeout(resolve, 100));\n  }\n  throw new Error('Timed out waiting for the recorded edit view.');\n};\nif (!window.CORTEX_DEMO || !window.CORTEX_RECORDING) throw new Error('Expected the local replay.');\nconst subtitle = () => document.querySelector('#app .mainpane h1 .sub')?.textContent.includes(' \u00b7 ask mode \u00b7 ');\nconst session = window.CORTEX_RECORDING.edit;\nconst path = '/v1/sessions/' + session;\nconst get = async (url) => (await window.fetch(url)).json();\nconst gates = window.CORTEX_RECORDING.events[session].filter((event) => event.type === 'permission.requested');\nfor (const gate of gates) {\n  const id = gate.data.id;\n  await waitFor(async () => (await get('/v1/permissions')).permissions.some((request) => request.id === id));\n  const response = await window.fetch('/v1/permissions/' + id, { method: 'POST', body: JSON.stringify({ decision: 'allow' }) });\n  if (!response.ok) throw new Error('Could not play the recorded decision.');\n}\nawait waitFor(async () => (await get(path)).state === 'idle');\nconst button = await waitFor(() => subtitle() && [...document.querySelectorAll('#app .mainpane header button')].find((button) => button.textContent === 'Changes'));\nbutton.click();\nawait waitFor(() => document.querySelector('#app .mainpane .review-content .diff'));\n\n})()"
+  },
+  {
+   "name": "web-phone-approval",
+   "path": "demo/",
+   "width": 390,
+   "height": 844,
+   "scale": 2,
+   "mobile": true,
+   "theme": "light",
+   "scheme": "light",
+   "wait": 1000,
+   "eval": "(async () => {\nconst waitFor = async (probe) => {\n  for (let i = 0; i < 200; i++) {\n    const result = await probe();\n    if (result) return result;\n    await new Promise((resolve) => setTimeout(resolve, 100));\n  }\n  throw new Error('Timed out waiting for the recorded edit view.');\n};\nif (!window.CORTEX_DEMO || !window.CORTEX_RECORDING) throw new Error('Expected the local replay.');\nconst subtitle = () => document.querySelector('#app .mainpane h1 .sub')?.textContent.includes(' \u00b7 ask mode \u00b7 ');\nawait waitFor(() => subtitle() && [...document.querySelectorAll('#app .mainpane button')].some((button) => button.textContent === 'Allow'));\n// Render as the landing page's framed replay does (demo.js adds this class inside a frame).\ndocument.body.classList.add('framed');\n})()"
+  }
+ ]
+}
